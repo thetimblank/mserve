@@ -103,43 +103,44 @@ pub(in crate::app) fn fetch_cached(
 // PaperMC Fill v3 (paper / folia / velocity)
 // ---------------------------------------------------------------------------
 
-/// Preserves document order of the Fill `versions` object (newest-first
-/// families) instead of letting `serde_json`'s `BTreeMap` re-sort the keys.
-struct OrderedVersionFamilies(Vec<(String, Vec<String>)>);
+/// A JSON object kept in document order, instead of letting `serde_json`'s
+/// `BTreeMap` re-sort the keys (the Fill `versions` object lists families
+/// newest-first; Forge's promotions list Minecraft versions oldest-first).
+struct OrderedMap<V>(Vec<(String, V)>);
 
-impl<'de> Deserialize<'de> for OrderedVersionFamilies {
+impl<'de, V: Deserialize<'de>> Deserialize<'de> for OrderedMap<V> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
-        struct FamilyVisitor;
+        struct OrderedVisitor<V>(std::marker::PhantomData<V>);
 
-        impl<'de> Visitor<'de> for FamilyVisitor {
-            type Value = OrderedVersionFamilies;
+        impl<'de, V: Deserialize<'de>> Visitor<'de> for OrderedVisitor<V> {
+            type Value = OrderedMap<V>;
 
             fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                formatter.write_str("a versions object")
+                formatter.write_str("an object")
             }
 
             fn visit_map<M>(self, mut access: M) -> Result<Self::Value, M::Error>
             where
                 M: MapAccess<'de>,
             {
-                let mut families = Vec::new();
-                while let Some((family, versions)) = access.next_entry::<String, Vec<String>>()? {
-                    families.push((family, versions));
+                let mut entries = Vec::new();
+                while let Some(entry) = access.next_entry::<String, V>()? {
+                    entries.push(entry);
                 }
-                Ok(OrderedVersionFamilies(families))
+                Ok(OrderedMap(entries))
             }
         }
 
-        deserializer.deserialize_map(FamilyVisitor)
+        deserializer.deserialize_map(OrderedVisitor(std::marker::PhantomData))
     }
 }
 
 #[derive(Deserialize)]
 struct FillProjectResponse {
-    versions: OrderedVersionFamilies,
+    versions: OrderedMap<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -822,6 +823,246 @@ fn resolve_bungeecord(client: &reqwest::blocking::Client) -> Result<ResolvedProv
 }
 
 // ---------------------------------------------------------------------------
+// Forge (files.minecraftforge.net promotions + maven.minecraftforge.net)
+// ---------------------------------------------------------------------------
+//
+// Forge ships an installer, not a server jar: the picker lists Minecraft
+// versions, and `install_loader_server` downloads and runs the installer into
+// the new server's directory (see `loader_install.rs`).
+
+const FORGE_PROMOTIONS: &str =
+    "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
+const FORGE_MAVEN: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge";
+/// The oldest Minecraft version whose Forge builds publish an installer.
+const FORGE_MIN_INSTALLER_VERSION: [u32; 3] = [1, 5, 2];
+
+#[derive(Deserialize)]
+struct ForgePromotionsResponse {
+    /// `"<minecraft>-latest"` / `"<minecraft>-recommended"` → Forge version,
+    /// oldest Minecraft version first.
+    promos: OrderedMap<String>,
+}
+
+/// The promoted Forge builds for one Minecraft version.
+#[derive(Debug, PartialEq)]
+struct ForgePromo {
+    minecraft_version: String,
+    /// Forge's own "stable" marker.
+    recommended: Option<String>,
+    latest: Option<String>,
+}
+
+impl ForgePromo {
+    fn is_stable(&self) -> bool {
+        self.recommended.is_some()
+            && !version_is_unstable(&self.minecraft_version)
+            && !self.minecraft_version.contains("_pre")
+    }
+
+    /// The build a new server gets: recommended when there is one, else latest.
+    fn build(&self) -> Option<&str> {
+        self.recommended.as_deref().or(self.latest.as_deref())
+    }
+}
+
+/// Leading numeric parts of a version (`"1.7.10_pre4"` → `[1, 7, 10]`).
+fn numeric_version_prefix(version: &str) -> Vec<u32> {
+    let mut parts = Vec::new();
+    for segment in version.split('.') {
+        let digits: String = segment.chars().take_while(char::is_ascii_digit).collect();
+        let Ok(value) = digits.parse() else { break };
+        parts.push(value);
+        if digits.len() != segment.len() {
+            break;
+        }
+    }
+    parts
+}
+
+/// Groups the promotions by Minecraft version, newest first, dropping versions
+/// older than Forge's installer.
+fn parse_forge_promotions(text: &str) -> Result<Vec<ForgePromo>, String> {
+    let response: ForgePromotionsResponse =
+        serde_json::from_str(text).map_err(|err| err.to_string())?;
+
+    let mut promos: Vec<ForgePromo> = Vec::new();
+    for (key, forge_version) in response.promos.0 {
+        let Some((minecraft_version, kind)) = key.rsplit_once('-') else {
+            continue;
+        };
+        if numeric_version_prefix(minecraft_version).as_slice()
+            < FORGE_MIN_INSTALLER_VERSION.as_slice()
+        {
+            continue;
+        }
+        let index = match promos
+            .iter()
+            .position(|promo| promo.minecraft_version == minecraft_version)
+        {
+            Some(index) => index,
+            None => {
+                promos.push(ForgePromo {
+                    minecraft_version: minecraft_version.to_string(),
+                    recommended: None,
+                    latest: None,
+                });
+                promos.len() - 1
+            }
+        };
+        match kind {
+            "recommended" => promos[index].recommended = Some(forge_version),
+            "latest" => promos[index].latest = Some(forge_version),
+            _ => {}
+        }
+    }
+
+    promos.retain(|promo| promo.build().is_some());
+    promos.reverse();
+    Ok(promos)
+}
+
+fn forge_promotions(client: &reqwest::blocking::Client) -> Result<Vec<ForgePromo>, String> {
+    let text = fetch_cached(
+        client,
+        FORGE_PROMOTIONS,
+        "forge-promotions.json",
+        LIST_CACHE_TTL_SECS,
+    )?;
+    parse_forge_promotions(&text)
+}
+
+fn forge_list_entries(
+    client: &reqwest::blocking::Client,
+    include_unstable: bool,
+) -> Result<Vec<ProviderVersionEntry>, String> {
+    Ok(forge_promotions(client)?
+        .into_iter()
+        .filter(|promo| promo.is_stable() || include_unstable)
+        .map(|promo| ProviderVersionEntry {
+            provider: "forge".to_string(),
+            tab: "modded".to_string(),
+            stability: if promo.is_stable() {
+                "stable"
+            } else {
+                "unstable"
+            }
+            .to_string(),
+            version: promo.minecraft_version.clone(),
+            minecraft_version: promo.minecraft_version,
+        })
+        .collect())
+}
+
+/// Picks the Maven coordinate for a Forge build. Most are
+/// `<minecraft>-<forge>`, but some legacy builds carry a branch suffix
+/// (`1.7.10-10.13.4.1614-1.7.10`), so the published version list decides.
+fn pick_forge_coordinate(
+    maven_metadata: &str,
+    minecraft_version: &str,
+    forge_version: &str,
+) -> String {
+    let base = format!("{minecraft_version}-{forge_version}");
+    let suffixed = format!("{base}-");
+    let mut fallback = None;
+    for chunk in maven_metadata.split("<version>").skip(1) {
+        let Some((version, _)) = chunk.split_once("</version>") else {
+            continue;
+        };
+        let version = version.trim();
+        if version == base {
+            return base;
+        }
+        if fallback.is_none() && version.starts_with(&suffixed) {
+            fallback = Some(version.to_string());
+        }
+    }
+    fallback.unwrap_or(base)
+}
+
+/// Where to download a Forge installer, and the SHA-1 Forge publishes for it.
+pub(in crate::app) struct ForgeInstaller {
+    pub(in crate::app) url: String,
+    pub(in crate::app) sha1: Option<String>,
+}
+
+pub(in crate::app) fn forge_installer(
+    client: &reqwest::blocking::Client,
+    minecraft_version: &str,
+    forge_version: &str,
+) -> Result<ForgeInstaller, String> {
+    if !super::modpack::is_safe_version(minecraft_version)
+        || !super::modpack::is_safe_version(forge_version)
+    {
+        return Err(format!(
+            "Invalid Forge version: {minecraft_version:?} / {forge_version:?}."
+        ));
+    }
+
+    // Best-effort: without the metadata, the plain coordinate covers every
+    // modern build.
+    let coordinate = fetch_cached(
+        client,
+        &format!("{FORGE_MAVEN}/maven-metadata.xml"),
+        "forge-maven-metadata.xml",
+        LIST_CACHE_TTL_SECS,
+    )
+    .map(|metadata| pick_forge_coordinate(&metadata, minecraft_version, forge_version))
+    .unwrap_or_else(|_| format!("{minecraft_version}-{forge_version}"));
+
+    let url = format!("{FORGE_MAVEN}/{coordinate}/forge-{coordinate}-installer.jar");
+    let sha1 = fetch_text(client, &format!("{url}.sha1"))
+        .ok()
+        .map(|text| text.trim().to_lowercase())
+        .filter(|hex| hex.len() == 40 && hex.chars().all(|ch| ch.is_ascii_hexdigit()));
+
+    Ok(ForgeInstaller { url, sha1 })
+}
+
+/// The Forge build a new server of this Minecraft version gets.
+pub(in crate::app) fn resolve_forge_build(
+    client: &reqwest::blocking::Client,
+    minecraft_version: &str,
+) -> Result<(String, bool), String> {
+    let promos = forge_promotions(client)?;
+    let promo = promos
+        .iter()
+        .find(|promo| promo.minecraft_version == minecraft_version)
+        .ok_or_else(|| format!("Forge has no build for Minecraft {minecraft_version}."))?;
+    let build = promo
+        .build()
+        .ok_or_else(|| format!("Forge has no build for Minecraft {minecraft_version}."))?;
+    Ok((build.to_string(), promo.is_stable()))
+}
+
+fn resolve_forge(
+    client: &reqwest::blocking::Client,
+    version: &str,
+) -> Result<ResolvedProvider, String> {
+    let (forge_version, stable) = resolve_forge_build(client, version)?;
+    let installer = forge_installer(client, version, &forge_version)?;
+
+    // Forge follows the Minecraft version's Java requirement. Best-effort only.
+    let jdk_versions = resolve_vanilla(client, version)
+        .map(|resolved| resolved.jdk_versions)
+        .unwrap_or_default();
+
+    Ok(ResolvedProvider {
+        name: "forge".to_string(),
+        // Not a server jar: `install_loader_server` runs it and reports the
+        // real launch file.
+        file: format!("forge-{version}-{forge_version}-installer.jar"),
+        download_url: installer.url,
+        provider_version: forge_version,
+        minecraft_version: version.to_string(),
+        jdk_versions,
+        stable,
+        size_bytes: None,
+        sha256: None,
+        sha1: installer.sha1,
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
 
@@ -856,7 +1097,11 @@ fn list_provider_versions_blocking(
             Ok(entries)
         }
         "vanilla" => vanilla_list_entries(&client, include_unstable),
-        "modded" => fabric_list_entries(&client, include_unstable),
+        "modded" => {
+            let mut entries = fabric_list_entries(&client, include_unstable)?;
+            entries.extend(forge_list_entries(&client, include_unstable)?);
+            Ok(entries)
+        }
         other => Err(format!("Unsupported provider tab: {other}.")),
     }
 }
@@ -886,6 +1131,7 @@ fn resolve_provider_version_blocking(
         "bungeecord" => resolve_bungeecord(&client),
         "vanilla" => resolve_vanilla(&client, version),
         "fabric" => resolve_fabric(&client, version),
+        "forge" => resolve_forge(&client, version),
         other => Err(format!("Unsupported provider: {other}.")),
     }
 }
@@ -997,5 +1243,70 @@ mod tests {
         let manifest: MojangManifest = serde_json::from_str(json).unwrap();
         assert_eq!(manifest.versions.len(), 2);
         assert_eq!(manifest.versions[0].id, "1.21");
+    }
+
+    #[test]
+    fn forge_promotions_group_newest_first() {
+        let json = r#"{"homepage":"x","promos":{
+            "1.4.7-latest":"6.6.2.534",
+            "1.5.2-latest":"7.8.1.738",
+            "1.5.2-recommended":"7.8.1.738",
+            "1.7.10_pre4-latest":"10.12.2.1149",
+            "1.21.1-latest":"52.1.21",
+            "1.21.1-recommended":"52.1.20",
+            "1.21.9-latest":"59.0.5",
+            "26.3-latest":"66.1.9",
+            "26.3-recommended":"66.1.9"
+        }}"#;
+        let promos = parse_forge_promotions(json).unwrap();
+        let versions: Vec<&str> = promos
+            .iter()
+            .map(|promo| promo.minecraft_version.as_str())
+            .collect();
+        // 1.4.7 predates the installer, so it is dropped.
+        assert_eq!(
+            versions,
+            ["26.3", "1.21.9", "1.21.1", "1.7.10_pre4", "1.5.2"]
+        );
+
+        assert!(promos[0].is_stable());
+        assert_eq!(promos[0].build(), Some("66.1.9"));
+        // Only a "latest" promotion: offered, but as unstable.
+        assert!(!promos[1].is_stable());
+        assert_eq!(promos[1].build(), Some("59.0.5"));
+        // Recommended wins over a newer latest.
+        assert_eq!(promos[2].build(), Some("52.1.20"));
+        // A pre-release is never stable.
+        assert!(!promos[3].is_stable());
+    }
+
+    #[test]
+    fn numeric_version_prefix_stops_at_non_digits() {
+        assert_eq!(numeric_version_prefix("1.21.1"), [1, 21, 1]);
+        assert_eq!(numeric_version_prefix("26.3"), [26, 3]);
+        assert_eq!(numeric_version_prefix("1.7.10_pre4"), [1, 7, 10]);
+        assert!(numeric_version_prefix("snapshot").is_empty());
+    }
+
+    #[test]
+    fn forge_coordinate_prefers_exact_then_branch_suffix() {
+        let metadata = "<metadata><versioning><versions>\
+            <version>1.7.10-10.13.4.1614-1.7.10</version>\
+            <version>1.21.1-52.1.20</version>\
+            <version>1.21.1-52.1.2</version>\
+            </versions></versioning></metadata>";
+        assert_eq!(
+            pick_forge_coordinate(metadata, "1.21.1", "52.1.2"),
+            "1.21.1-52.1.2"
+        );
+        assert_eq!(
+            pick_forge_coordinate(metadata, "1.7.10", "10.13.4.1614"),
+            "1.7.10-10.13.4.1614-1.7.10"
+        );
+        // Unknown builds fall back to the plain coordinate.
+        assert_eq!(
+            pick_forge_coordinate(metadata, "26.3", "66.1.9"),
+            "26.3-66.1.9"
+        );
     }
 }

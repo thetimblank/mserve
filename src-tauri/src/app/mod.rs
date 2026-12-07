@@ -1008,6 +1008,7 @@ pub fn run() {
             get_modrinth_tags,
             install_modrinth_file,
             install_modrinth_modpack,
+            install_loader_server,
             initialize_server,
             import_server,
             sync_server_mserve_json,

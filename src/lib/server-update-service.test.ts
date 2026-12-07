@@ -78,3 +78,12 @@ describe('checkServerJarUpdate (paper)', () => {
 		expect(result.status).toBe('unsupported');
 	});
 });
+
+describe('checkServerJarUpdate (forge)', () => {
+	it('never offers an update, since Forge installs through its installer', async () => {
+		const forge = createProvider('forge', { provider_version: '52.0.1', minecraft_version: '1.21.1' });
+		const result = await checkServerJarUpdate(forge);
+		expect(result.status).toBe('unsupported');
+		expect(fetchRowsMock).not.toHaveBeenCalled();
+	});
+});

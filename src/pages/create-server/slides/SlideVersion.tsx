@@ -15,6 +15,7 @@ import { useJavaRuntimes } from '@/data/java-runtimes';
 import EmptyState from '@/components/empty-state';
 import {
 	downloadAndResolveJarRow,
+	resolveJarRow,
 	type DownloadServerJarProgressEvent,
 	type JarVersionRow,
 } from '@/lib/jar-download-service';
@@ -25,6 +26,7 @@ import {
 	getProviderDisplayName,
 	isServerProvider,
 	PROVIDER_NAMES,
+	providerNeedsInstaller,
 } from '@/lib/server-provider';
 import ModrinthBrowser from '@/components/modrinth/modrinth-browser';
 import { useCreateServer, type PathValidationResult } from '../CreateServerContext';
@@ -53,6 +55,9 @@ const SlideVersion: React.FC = () => {
 	const [selectedRow, setSelectedRow] = React.useState<JarVersionRow | null>(null);
 	const [isDownloading, setIsDownloading] = React.useState(false);
 	const [downloadProgress, setDownloadProgress] = React.useState(0);
+	// Forge has no server jar to download: its installer runs when the server is created.
+	const installsOnCreate = chosenProvider !== null && providerNeedsInstaller(chosenProvider);
+	const rowInstallsOnCreate = selectedRow !== null && providerNeedsInstaller(selectedRow.providerId);
 	const { runtimes, isLoading: isCheckingJavaCompatibility } = useJavaRuntimes();
 
 	const inferredProvider = React.useMemo(() => inferProviderFromJarPath(form.file), [form.file]);
@@ -142,6 +147,22 @@ const SlideVersion: React.FC = () => {
 		}
 
 		try {
+			if (selectedRow && rowInstallsOnCreate) {
+				// Pin the exact loader build now so the review shows what gets installed.
+				setIsDownloading(true);
+				try {
+					const { provider } = await resolveJarRow(selectedRow);
+					setModpack(null);
+					updateField('file', '');
+					updateField('provider', provider);
+					clearError();
+					nextSlide();
+				} finally {
+					setIsDownloading(false);
+				}
+				return;
+			}
+
 			if (selectedRow) {
 				const downloadId =
 					typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -246,7 +267,9 @@ const SlideVersion: React.FC = () => {
 			description={
 				sourceMode === 'modpack'
 					? 'Pick a Modrinth modpack and the version to install.'
-					: 'The newest stable version is tagged Latest. mserve downloads the one you pick.'
+					: installsOnCreate
+						? 'The newest stable version is tagged Latest. mserve runs its installer for you when the server is created.'
+						: 'The newest stable version is tagged Latest. mserve downloads the one you pick.'
 			}
 			actions={
 				<Button
@@ -260,14 +283,18 @@ const SlideVersion: React.FC = () => {
 						</>
 					) : isDownloading ? (
 						<>
-							<Spinner /> Downloading & Continuing...
+							<Spinner /> {rowInstallsOnCreate ? 'Checking version...' : 'Downloading & Continuing...'}
+						</>
+					) : rowInstallsOnCreate ? (
+						<>
+							Continue <ArrowRight />
 						</>
 					) : (
 						<>
 							<Download /> Download & Continue
 						</>
 					)}
-					{isDownloading && (
+					{isDownloading && !rowInstallsOnCreate && (
 						<span className='pointer-events-none absolute inset-x-0 bottom-0 h-1 w-full bg-accent/20'>
 							<span
 								className='block h-full bg-accent transition-[width] duration-150 ease-linear'

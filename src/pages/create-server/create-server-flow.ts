@@ -1,4 +1,4 @@
-import { isProxyProvider, PROVIDER_NAMES } from '@/lib/server-provider';
+import { isProxyProvider, PROVIDER_NAMES, providerNeedsInstaller } from '@/lib/server-provider';
 import type { Provider, ProviderName } from '@/lib/mserve-schema';
 
 export const CREATE_SERVER_SLIDE_INDEX = {
@@ -34,6 +34,14 @@ const PROXY_STEP_SLIDES = [
 	CREATE_SERVER_SLIDE_INDEX.autoRestart,
 	CREATE_SERVER_SLIDE_INDEX.review,
 ] as const;
+
+/**
+ * Whether creating the server runs its loader's installer (a Forge version
+ * picked from the list) instead of copying a jar. A jar chosen by hand
+ * (Advanced) is always copied as-is.
+ */
+export const createServerRunsInstaller = (provider: Provider | null | undefined, file: string): boolean =>
+	providerNeedsInstaller(provider) && !file.trim();
 
 export const getCreateServerStepSlides = (provider?: Provider | null) =>
 	isProxyProvider(provider) ? PROXY_STEP_SLIDES : DEFAULT_STEP_SLIDES;

@@ -1,5 +1,5 @@
 import { type Provider, type ProviderName } from '@/lib/mserve-schema';
-import { getProviderDescriptor } from '@/lib/server-provider';
+import { getProviderDescriptor, getProviderDisplayName } from '@/lib/server-provider';
 import {
 	fetchJarRows,
 	resolveJarRow,
@@ -135,6 +135,13 @@ export const checkServerJarUpdate = async (provider: Provider): Promise<ServerUp
 	const descriptor = getProviderDescriptor(provider.name);
 	if (!descriptor) {
 		return { status: 'unsupported', reason: 'This provider does not support update checks.' };
+	}
+	// Updating means re-running the installer (Forge), not swapping in a jar.
+	if (descriptor.needs_installer) {
+		return {
+			status: 'unsupported',
+			reason: `${getProviderDisplayName(descriptor.name)} updates need its installer, so mserve can't apply them yet.`,
+		};
 	}
 
 	const tab: JarTab = descriptor.tab;

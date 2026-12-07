@@ -23,6 +23,7 @@ describe('provider slide options', () => {
 			'folia',
 			'vanilla',
 			'fabric',
+			'forge',
 			'velocity',
 			'bungeecord',
 		]);

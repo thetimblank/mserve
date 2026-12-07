@@ -30,8 +30,8 @@ src/app/
 │   │                     background mode, set/get_server_tunnel, delete_server,
 │   │                     get_online_players (players panel)
 │   ├── setup.rs          initialize/import a server, sync & repair mserve.json
-│   ├── providers.rs      list/resolve provider versions (+ the cached-fetch and Fabric
-│   │                     helpers that modrinth.rs/modpack.rs reuse)
+│   ├── providers.rs      list/resolve provider versions (+ the cached-fetch, Fabric and
+│   │                     Forge installer helpers that modrinth.rs/modpack.rs reuse)
 │   ├── java.rs           detect_java_runtimes (registry/PATH/JAVA_HOME scan)
 │   ├── java_download.rs   download_java_runtime (+ java-download-progress event)
 │   ├── network.rs        firewall port forwarding (per-OS dispatch), local/public IP,
@@ -46,6 +46,9 @@ src/app/
 │   ├── config_files.rs   scan/read/write managed config files (whitelist.json, ops.json…)
 │   ├── modrinth.rs       Modrinth search/project/versions/tags, install_modrinth_file
 │   ├── modpack.rs        install_modrinth_modpack (.mrpack, + modpack-install-progress)
+│   ├── loader_install.rs install_loader_server: runs the Forge installer into a new
+│   │                     server's directory (+ the installer/fresh-directory helpers
+│   │                     modpack.rs shares)
 │   ├── telemetry.rs      get_server_telemetry_history
 │   ├── playit.rs         playit.gg account: get_playit_status, start_playit_claim, disconnect
 │   ├── upnp.rs           UPnP router forwarding: set/get_server_upnp, check_upnp (setup

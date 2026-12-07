@@ -1,7 +1,6 @@
-use super::super::support::{
-    Checksum, download_to_file, http_client, no_window_command, scratch_dir,
-};
-use super::providers::{fabric_server_jar, latest_fabric_installer};
+use super::super::support::{Checksum, download_to_file, http_client, scratch_dir};
+use super::loader_install::{LoaderInstall, install_into_fresh_directory, run_loader_installer};
+use super::providers::{fabric_server_jar, forge_installer, latest_fabric_installer};
 use super::run_blocking;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -16,7 +15,6 @@ use tauri::Emitter;
 const MODPACK_PROGRESS_EVENT: &str = "modpack-install-progress";
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 const NEOFORGE_MAVEN: &str = "https://maven.neoforged.net/releases/net/neoforged/neoforge";
-const FORGE_MAVEN: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge";
 const MAX_DOWNLOAD_WORKERS: usize = 8;
 
 /// Hosts the Modrinth modpack spec allows pack files to be downloaded from.
@@ -158,7 +156,7 @@ fn safe_relative_path(raw: &str) -> Option<PathBuf> {
 
 /// Loader and Minecraft versions come from the (untrusted) pack index and end up
 /// in file names and Maven URLs, so only plain version characters are allowed.
-fn is_safe_version(value: &str) -> bool {
+pub(in crate::app) fn is_safe_version(value: &str) -> bool {
     !value.is_empty()
         && !value.chars().all(|ch| ch == '.')
         && value
@@ -181,13 +179,6 @@ fn is_allowed_mrpack_host(url: &str) -> bool {
 // Loader installation
 // ---------------------------------------------------------------------------
 
-struct LoaderInstall {
-    provider_name: String,
-    loader_version: String,
-    /// Launch file relative to the server directory.
-    file: String,
-}
-
 fn install_fabric_loader(
     client: &reqwest::blocking::Client,
     directory: &Path,
@@ -203,109 +194,6 @@ fn install_fabric_loader(
         loader_version: loader_version.to_string(),
         file: file_name,
     })
-}
-
-/// Runs the Forge/NeoForge installer jar (`--installServer`) inside the server
-/// directory, then removes the installer artifacts.
-fn run_loader_installer(
-    client: &reqwest::blocking::Client,
-    directory: &Path,
-    java_executable: Option<&str>,
-    provider_name: &str,
-    installer_url: &str,
-    loader_version: &str,
-) -> Result<LoaderInstall, String> {
-    let java = java_executable
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| {
-            format!(
-                "Installing a {provider_name} modpack requires a Java runtime. Install Java first (see the Java guide)."
-            )
-        })?;
-    if !PathBuf::from(java).is_file() {
-        return Err(format!("Java executable was not found at \"{java}\"."));
-    }
-
-    let installer_path = directory.join("mserve-loader-installer.jar");
-    download_to_file(client, installer_url, &installer_path, None, |_, _| {})?;
-
-    let output = no_window_command(java)
-        .arg("-jar")
-        .arg(&installer_path)
-        .arg("--installServer")
-        .arg(directory)
-        .current_dir(directory)
-        .output()
-        .map_err(|err| format!("Failed to run the {provider_name} installer: {err}"))?;
-
-    // Best-effort cleanup of installer artifacts regardless of outcome.
-    let _ = fs::remove_file(&installer_path);
-    let _ = fs::remove_file(directory.join("mserve-loader-installer.jar.log"));
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let tail: String = stdout
-            .lines()
-            .chain(stderr.lines())
-            .rev()
-            .take(5)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join(" | ");
-        return Err(format!("The {provider_name} installer failed: {tail}"));
-    }
-
-    Ok(LoaderInstall {
-        provider_name: provider_name.to_string(),
-        loader_version: loader_version.to_string(),
-        file: resolve_post_install_launch_file(directory),
-    })
-}
-
-/// After a Forge/NeoForge install: modern versions launch through an argfile
-/// (the runtime probes for it), so the recorded jar is only a placeholder.
-/// Legacy Forge (pre-1.17) leaves a launchable `forge-*.jar` in the root.
-fn resolve_post_install_launch_file(directory: &Path) -> String {
-    let argfile_roots = [
-        directory
-            .join("libraries")
-            .join("net")
-            .join("neoforged")
-            .join("neoforge"),
-        directory
-            .join("libraries")
-            .join("net")
-            .join("minecraftforge")
-            .join("forge"),
-    ];
-    for root in argfile_roots {
-        let Ok(entries) = fs::read_dir(&root) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            if entry.path().join("win_args.txt").is_file()
-                || entry.path().join("unix_args.txt").is_file()
-            {
-                return "server.jar".to_string();
-            }
-        }
-    }
-
-    if let Ok(entries) = fs::read_dir(directory) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            let lowered = name.to_lowercase();
-            if lowered.starts_with("forge-") && lowered.ends_with(".jar") {
-                return name;
-            }
-        }
-    }
-
-    "server.jar".to_string()
 }
 
 fn install_loader(
@@ -328,20 +216,21 @@ fn install_loader(
             java_executable,
             "neoforge",
             &url,
+            None,
             loader_version,
         );
     }
 
     if let Some(loader_version) = dependencies.get("forge") {
-        // Forge maven coordinates are "<minecraft>-<forge>".
-        let coordinate = format!("{minecraft_version}-{loader_version}");
-        let url = format!("{FORGE_MAVEN}/{coordinate}/forge-{coordinate}-installer.jar");
+        let installer = forge_installer(client, minecraft_version, loader_version)?;
+        let checksum = Checksum::from_hex(Checksum::Sha1, installer.sha1.as_deref());
         return run_loader_installer(
             client,
             directory,
             java_executable,
             "forge",
-            &url,
+            &installer.url,
+            checksum.as_ref(),
             loader_version,
         );
     }
@@ -503,9 +392,6 @@ fn install_modrinth_modpack_blocking(
     payload: &InstallModpackPayload,
 ) -> Result<InstallModpackResult, String> {
     let directory = PathBuf::from(payload.directory.trim());
-    if payload.directory.trim().is_empty() {
-        return Err("Server directory is required.".to_string());
-    }
     if !is_allowed_mrpack_host(payload.url.trim()) {
         return Err(
             "Modpacks can only be downloaded from Modrinth's CDN or the hosts the .mrpack spec allows."
@@ -513,29 +399,9 @@ fn install_modrinth_modpack_blocking(
         );
     }
 
-    let existed = directory.exists();
-    if existed {
-        let is_empty_dir = directory.is_dir()
-            && fs::read_dir(&directory)
-                .map(|mut entries| entries.next().is_none())
-                .unwrap_or(false);
-        if !is_empty_dir {
-            return Err("The target directory already exists and is not empty.".to_string());
-        }
-    } else {
-        fs::create_dir_all(&directory).map_err(|err| err.to_string())?;
-    }
-
-    let result = install_into_directory(app, payload, &directory);
-    if result.is_err() {
-        // The directory was empty (or missing) before the install, so everything
-        // in it is a half-finished install; clear it so a retry can proceed.
-        let _ = fs::remove_dir_all(&directory);
-        if existed {
-            let _ = fs::create_dir_all(&directory);
-        }
-    }
-    result
+    install_into_fresh_directory(&directory, || {
+        install_into_directory(app, payload, &directory)
+    })
 }
 
 fn install_into_directory(

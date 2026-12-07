@@ -1,12 +1,18 @@
 import { ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { CREATE_SERVER_SLIDE_INDEX, createServerNeedsEula, getCreateServerStepSlides } from '../create-server-flow';
+import {
+	CREATE_SERVER_SLIDE_INDEX,
+	createServerNeedsEula,
+	createServerRunsInstaller,
+	getCreateServerStepSlides,
+} from '../create-server-flow';
 import { useCreateServer } from '../CreateServerContext';
 import { describeAutoBackup } from '../review-summary';
 import SlideShell from './SlideShell';
 import { Container } from '@/components/ui/container';
 import { formatRamLabel } from '@/lib/ram-utils';
+import { getProviderDisplayName } from '@/lib/server-provider';
 
 const SlideReview: React.FC = () => {
 	const {
@@ -67,7 +73,12 @@ const SlideReview: React.FC = () => {
 					<>
 						<div>
 							<p className='text-sm text-muted-foreground'>Jar file</p>
-							<p className='break-all'>{form.file || '(not set)'}</p>
+							<p className='break-all'>
+								{form.file ||
+									(createServerRunsInstaller(form.provider, form.file)
+										? `Installed by the ${getProviderDisplayName(form.provider?.name ?? '')} installer (build ${form.provider?.provider_version})`
+										: '(not set)')}
+							</p>
 						</div>
 						<div className='grid grid-cols-2 gap-4'>
 							<div>

@@ -16,6 +16,7 @@ import {
 	resolveJavaRequirement,
 } from '@/lib/java-compatibility';
 import type { ProviderName } from '@/lib/mserve-schema';
+import { providerNeedsInstaller } from '@/lib/server-provider';
 import { FilterBar, type FilterBarFilter } from '@/components/filter-bar';
 import { Container } from '@/components/ui/container';
 
@@ -61,9 +62,14 @@ const JarVersionSelectorPane: React.FC<JarVersionSelectorPaneProps> = ({
 }) => {
 	const { providers, stabilities } = React.useMemo(() => {
 		const filters = getJarFiltersForTab(tab);
-		return provider
-			? { ...filters, providers: filters.providers.filter((filter) => filter.id === provider) }
-			: filters;
+		return {
+			...filters,
+			providers: provider
+				? filters.providers.filter((filter) => filter.id === provider)
+				: // Browsing every provider swaps a jar in, so installer-only
+					// providers (Forge) are left out.
+					filters.providers.filter((filter) => !providerNeedsInstaller(filter.id)),
+		};
 	}, [provider, tab]);
 	const showProviders = providers.length > 1;
 	const columnCount = showProviders ? 4 : 3;

@@ -63,6 +63,7 @@ const PROVIDER_BLURBS: Partial<Record<ProviderName, string>> = {
 	folia: 'Multithreaded Paper for very busy servers.',
 	vanilla: 'The official server from Mojang.',
 	fabric: 'Lightweight mod loader.',
+	forge: 'The classic mod loader with a huge mod library.',
 	velocity: 'Modern proxy that links servers into a network.',
 	bungeecord: 'Classic proxy for server networks.',
 };
@@ -73,6 +74,7 @@ const GRID_PROVIDERS: ProviderName[] = [
 	'folia',
 	'vanilla',
 	'fabric',
+	'forge',
 	'velocity',
 	'bungeecord',
 ];
@@ -81,7 +83,7 @@ const GRID_PROVIDERS: ProviderName[] = [
 export const PROVIDER_GRID_OPTIONS: ProviderOption[] = [
 	...GRID_PROVIDERS.flatMap((name): ProviderOption[] => {
 		const descriptor = getProviderDescriptor(name);
-		// Detection-only providers (forge, neoforge, spigot) never reach the grid.
+		// Detection-only providers (neoforge, spigot) never reach the grid.
 		if (!descriptor?.selectable) return [];
 		return [
 			{

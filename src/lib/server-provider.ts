@@ -47,11 +47,17 @@ export type ProviderDescriptor = {
 	/** Sensible fallback when no live/exact requirement is known (manual flows). */
 	default_jdk_versions: number[];
 	/**
-	 * Detection-only providers (spigot, bungeecord) are recognized from jar names
+	 * Detection-only providers (spigot, neoforge) are recognized from jar names
 	 * and config files so imported servers resolve correctly, but they are NOT
 	 * offered as a choice in the create wizard (no live download API here).
 	 */
 	selectable: boolean;
+	/**
+	 * Ships an installer instead of a server jar (Forge). The wizard runs it into
+	 * the new server's folder (`install_loader_server`); it can't be swapped in
+	 * as a plain jar.
+	 */
+	needs_installer?: boolean;
 };
 
 const titleCase = (value: string) =>
@@ -149,8 +155,8 @@ const PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
 		selectable: true,
 	},
 	{
-		// Forge/NeoForge servers are created through modpack installs (their
-		// installer has to run) or detected on import — not the version picker.
+		// NeoForge servers are created through modpack installs (their installer
+		// has to run) or detected on import, not the version picker.
 		name: 'neoforge',
 		aliases: ['neoforge'],
 		description: 'Modded server using the NeoForge loader',
@@ -178,7 +184,8 @@ const PROVIDER_DESCRIPTORS: ProviderDescriptor[] = [
 		supports_tps_command: false,
 		supports_version_command: false,
 		default_jdk_versions: [17, 21],
-		selectable: false,
+		selectable: true,
+		needs_installer: true,
 	},
 	{
 		name: 'spigot',
@@ -307,6 +314,10 @@ export const createProvider = (
 		stable: merged.stable,
 	};
 };
+
+/** Whether a provider is installed by running its installer (Forge), not by copying a jar. */
+export const providerNeedsInstaller = (provider?: ProviderName | Provider | null): boolean =>
+	resolveProvider(provider ?? null)?.needs_installer === true;
 
 export const isProxyProvider = (provider?: ProviderName | Provider | null): boolean =>
 	resolveProvider(provider ?? null)?.kind === 'proxy';

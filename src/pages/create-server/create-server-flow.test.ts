@@ -3,6 +3,7 @@ import { createProvider } from '@/lib/server-provider';
 import {
 	CREATE_SERVER_SLIDE_INDEX as SLIDE,
 	createServerNeedsEula,
+	createServerRunsInstaller,
 	getCreateServerCurrentStep,
 	getCreateServerNextSlide,
 	getCreateServerPreviousSlide,
@@ -53,6 +54,7 @@ describe('createServerNeedsEula', () => {
 describe('parseCreateServerPreset', () => {
 	it('preselects a wizard-selectable provider', () => {
 		expect(parseCreateServerPreset({ provider: 'paper' })).toEqual({ source: 'software', provider: 'paper' });
+		expect(parseCreateServerPreset({ provider: 'forge' })).toEqual({ source: 'software', provider: 'forge' });
 		expect(parseCreateServerPreset({ provider: ' Velocity ', source: 'software' })).toEqual({
 			source: 'software',
 			provider: 'velocity',
@@ -64,13 +66,25 @@ describe('parseCreateServerPreset', () => {
 	});
 
 	it('ignores detection-only providers, unknown sources, and junk', () => {
-		expect(parseCreateServerPreset({ provider: 'forge' })).toBeNull();
+		expect(parseCreateServerPreset({ provider: 'neoforge' })).toBeNull();
 		expect(parseCreateServerPreset({ provider: 'spigot' })).toBeNull();
 		expect(parseCreateServerPreset({ provider: 'waterfall' })).toBeNull();
 		expect(parseCreateServerPreset({ provider: 'paper', source: 'jar' })).toBeNull();
 		expect(parseCreateServerPreset({ source: 'software' })).toBeNull();
 		expect(parseCreateServerPreset(null)).toBeNull();
 		expect(parseCreateServerPreset('paper')).toBeNull();
+	});
+});
+
+describe('createServerRunsInstaller', () => {
+	it('installs a Forge version picked from the list', () => {
+		expect(createServerRunsInstaller(createProvider('forge'), '')).toBe(true);
+	});
+
+	it('copies a hand-picked jar, and never installs jar providers', () => {
+		expect(createServerRunsInstaller(createProvider('forge'), '/srv/jars/forge-1.12.2.jar')).toBe(false);
+		expect(createServerRunsInstaller(createProvider('fabric'), '')).toBe(false);
+		expect(createServerRunsInstaller(null, '')).toBe(false);
 	});
 });
 

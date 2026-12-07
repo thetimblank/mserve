@@ -7,6 +7,8 @@ import { useJavaRuntimes } from '@/data/java-runtimes';
 import { useServers, type Server } from '@/data/servers';
 import { useUser } from '@/data/user';
 import { useStorageRecommendation } from '@/hooks/use-storage-recommendation';
+import { installLoaderServer } from '@/lib/jar-download-service';
+import { resolveServerJavaExecutable } from '@/lib/java-resolution';
 import { buildCreatedServer } from '@/lib/mserve-server-mapper';
 import type { Provider } from '@/lib/mserve-schema';
 import {
@@ -21,11 +23,12 @@ import {
 	type ServerSetupFormData,
 } from '@/lib/mserve-sync';
 import { clampRamGb } from '@/lib/ram-utils';
-import { createProvider, isProxyProvider } from '@/lib/server-provider';
+import { createProvider, getProviderDisplayName, isProxyProvider } from '@/lib/server-provider';
 import { getDefaultServersRootPath } from '@/lib/server-root-path';
 import {
 	CREATE_SERVER_SLIDE_INDEX,
 	createServerNeedsEula,
+	createServerRunsInstaller,
 	getCreateServerCurrentStep,
 	getCreateServerNextSlide,
 	getCreateServerPreviousSlide,
@@ -492,6 +495,88 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 			return;
 		}
 
+		// Installer path (Forge): the backend runs the loader's installer into the
+		// new directory, then initialize_server adopts it, like a modpack.
+		if (form.provider && createServerRunsInstaller(form.provider, form.file)) {
+			const picked = form.provider;
+			const displayName = getProviderDisplayName(picked.name);
+			// The installer runs on the Java the server will start with.
+			const java = resolveServerJavaExecutable({
+				provider: picked,
+				javaInstallation: form.java_installation,
+				globalDefault: user.java_installation_default,
+				runtimes: javaRuntimes,
+			});
+
+			setIsSubmitting(true);
+			try {
+				const createPromise = (async () => {
+					const installed = await installLoaderServer({
+						directory,
+						provider: picked,
+						javaExecutable: java.status === 'resolved' ? java.executablePath : null,
+					});
+					const provider = createProvider(installed.providerName, {
+						...picked,
+						file: installed.file,
+						provider_version: installed.loaderVersion,
+						minecraft_version: installed.minecraftVersion,
+						...(installed.jdkVersions.length > 0 ? { jdk_versions: installed.jdkVersions } : {}),
+					});
+
+					const payload: InitServerPayload = {
+						directory,
+						create_directory_if_missing: true,
+						adopt_existing_directory: true,
+						file: installed.file,
+						ram: clampRamGb(form.ram),
+						ram_mode: form.ram_mode,
+						storage_limit: Math.max(1, Number(form.storage_limit) || DEFAULT_STORAGE_LIMIT_GB),
+						auto_restart: form.auto_restart,
+						auto_backup: form.auto_backup,
+						auto_backup_interval: Math.max(1, Number(form.auto_backup_interval) || DEFAULT_AUTO_BACKUP_INTERVAL_MINUTES),
+						auto_agree_eula: form.auto_agree_eula,
+						java_installation: form.java_installation,
+						custom_flags: ['--nogui'],
+						provider,
+					};
+
+					const res = await invoke<InitServerResult>('initialize_server', { payload });
+					if (!res.ok) {
+						throw new Error(res.message || 'Failed to initialize server.');
+					}
+					return { res, provider, file: installed.file };
+				})();
+
+				const created = await toast
+					.promise(createPromise, {
+						loading: `Installing ${displayName}. This can take a few minutes...`,
+						success: () => `Server "${trimmedName}" has been created`,
+						error: (err) => getErrorMessage(err, `Failed to install ${displayName}.`),
+					})
+					.unwrap();
+				const serverId = addServer(
+					buildCreatedServer(
+						{
+							...form,
+							file: created.file,
+							provider: created.provider,
+							directory,
+							create_directory_if_missing: true,
+						},
+						created.res,
+					),
+				);
+				setCreatedServerId(serverId);
+				setSlide(DONE_SLIDE_INDEX);
+			} catch (err) {
+				setError(getErrorMessage(err, `Failed to install ${displayName}.`));
+			} finally {
+				setIsSubmitting(false);
+			}
+			return;
+		}
+
 		const file = form.file.trim();
 		if (!file) {
 			setError('Please choose a server jar file.');
@@ -593,6 +678,7 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 		serverName,
 		servers,
 		serversRootPath,
+		user.java_installation_default,
 	]);
 
 	React.useEffect(() => {

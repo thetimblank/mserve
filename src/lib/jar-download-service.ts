@@ -9,6 +9,7 @@ import {
 	getProviderDescriptor,
 	getProviderDescriptorsForTab,
 	getProviderDisplayName,
+	providerNeedsInstaller,
 } from '@/lib/server-provider';
 import { resolveJavaRequirement } from '@/lib/java-compatibility';
 
@@ -134,7 +135,7 @@ const JAR_TAB_DEFINITIONS: Record<JarTab, JarTabDefinition> = {
 		id: 'modded',
 		label: 'Modded',
 		description:
-			'Mod-loader servers (Fabric). Forge and NeoForge servers are created by installing a modpack.',
+			'Mod-loader servers (Fabric). Forge and NeoForge run an installer, so create those as a new server.',
 	},
 	proxies: {
 		id: 'proxies',
@@ -311,6 +312,12 @@ export const downloadAndResolveJarRow = async (
 	row: JarVersionRow,
 	options?: DownloadJarRowOptions,
 ): Promise<{ result: DownloadServerJarResult; provider: Provider }> => {
+	// The download would be an installer, which can't run as a server jar.
+	if (providerNeedsInstaller(row.providerId)) {
+		throw new Error(
+			`${getProviderDisplayName(row.providerId)} has to be installed, so create it as a new server instead.`,
+		);
+	}
 	const { provider, downloadUrl, sha256, sha1 } = await resolveJarRow(row);
 
 	const payload: DownloadServerJarPayload = {
@@ -325,6 +332,37 @@ export const downloadAndResolveJarRow = async (
 
 	return { result, provider: { ...provider, file: result.path } };
 };
+
+/** Raw result returned by the backend `install_loader_server` command. */
+export type InstallLoaderServerResult = {
+	directory: string;
+	providerName: ProviderName;
+	loaderVersion: string;
+	minecraftVersion: string;
+	/** Launch jar relative to the directory (a placeholder for argfile launches). */
+	file: string;
+	jdkVersions: number[];
+};
+
+/**
+ * Creates `directory` and runs a loader's installer into it (Forge), for a
+ * provider resolved by {@link resolveJarRow}. The directory must not exist yet;
+ * a failed install leaves nothing behind.
+ */
+export const installLoaderServer = (params: {
+	directory: string;
+	provider: Provider;
+	javaExecutable: string | null;
+}): Promise<InstallLoaderServerResult> =>
+	invoke<InstallLoaderServerResult>('install_loader_server', {
+		payload: {
+			directory: params.directory,
+			provider: params.provider.name,
+			minecraftVersion: params.provider.minecraft_version,
+			loaderVersion: params.provider.provider_version,
+			javaExecutable: params.javaExecutable ?? undefined,
+		},
+	});
 
 const STABLE_JAR_STABILITIES: ReadonlySet<JarStability> = new Set(['stable', 'release']);
 
