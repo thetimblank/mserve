@@ -245,30 +245,77 @@ describe('createServerPropertiesContent (characterization)', () => {
 		expect(save({ 'server-port': '1' })).toContain('server-port=1');
 	});
 
-	it('cannot save a file with no gamemode (current behaviour, possible bug: BUG-001)', () => {
+	it('saves a file with no gamemode without adding one (BUG-001)', () => {
 		const withoutGamemode = linesOf(FULL_FILE)
 			.filter((line) => !line.startsWith('gamemode='))
 			.join('\n');
-		expect(() => saveUnchanged(withoutGamemode)).toThrow('Gamemode must be one of the supported options.');
+		const output = saveUnchanged(withoutGamemode);
+		expect(output).not.toMatch(/^gamemode=/m);
 	});
 
-	it('cannot save a file with no server-port (current behaviour, possible bug: BUG-001)', () => {
+	it('saves a file with no server-port without adding one (BUG-001)', () => {
 		const withoutPort = linesOf(FULL_FILE)
 			.filter((line) => !line.startsWith('server-port='))
 			.join('\n');
-		expect(() => saveUnchanged(withoutPort)).toThrow('Server port must be between 1 and 65535.');
+		const output = saveUnchanged(withoutPort);
+		expect(output).not.toMatch(/^server-port=/m);
 	});
 
-	it('writes 0 and false for missing numeric and boolean keys, including online-mode=false (current behaviour, possible bug: BUG-001)', () => {
+	it('does not invent 0 or false for missing numeric and boolean keys, so online-mode is never turned off (BUG-001)', () => {
 		const sparse = ['difficulty=easy', 'gamemode=survival', 'server-port=25565'].join('\n');
-		const lines = linesOf(saveUnchanged(sparse));
-		expect(lines).toContain('max-players=0');
-		expect(lines).toContain('view-distance=0');
-		expect(lines).toContain('spawn-protection=0');
-		expect(lines).toContain('white-list=false');
-		expect(lines).toContain('online-mode=false');
-		expect(lines).toContain('server-ip=');
-		expect(lines).toContain('motd=');
+		const output = saveUnchanged(sparse);
+		for (const key of [
+			'max-players',
+			'view-distance',
+			'spawn-protection',
+			'white-list',
+			'online-mode',
+			'server-ip',
+		]) {
+			expect(output).not.toMatch(new RegExp(`^${key}=`, 'm'));
+		}
+		// The MOTD editor always has a value (parse adds an empty one), as before.
+		expect(linesOf(output)).toContain('motd=');
+	});
+
+	it('saves a whitelist toggle on a fresh motd-only file (BUG-001)', () => {
+		const { sourceValues, values } = parseServerPropertiesEditorState(
+			'motd=My Server\n',
+			serverProperties().featuredProperties,
+		);
+		const output = createServerPropertiesContent(
+			sourceValues,
+			{ ...values, 'white-list': 'true' },
+			serverProperties(),
+		);
+		expect(output).toBe('motd=My Server\nwhite-list=true\n');
+	});
+
+	it('keeps a blank featured value the file already had instead of rewriting it (BUG-001)', () => {
+		const blank = FULL_FILE.replace('max-players=20', 'max-players=').replace(
+			'online-mode=true',
+			'online-mode=',
+		);
+		const lines = linesOf(saveUnchanged(blank));
+		expect(lines).toContain('max-players=');
+		expect(lines).toContain('online-mode=');
+	});
+
+	it('still validates a featured key the user fills in on a file that lacked it (BUG-001)', () => {
+		const { sourceValues, values } = parseServerPropertiesEditorState(
+			'motd=x',
+			serverProperties().featuredProperties,
+		);
+		const save = (patch: Record<string, string>) =>
+			createServerPropertiesContent(sourceValues, { ...values, ...patch }, serverProperties());
+		expect(() => save({ gamemode: 'hardcore' })).toThrow('Gamemode must be one of the supported options.');
+		expect(() => save({ 'server-port': '0' })).toThrow('Server port must be between 1 and 65535.');
+		expect(linesOf(save({ 'max-players': ' 08 ', gamemode: 'creative' }))).toEqual([
+			'motd=x',
+			'max-players=8',
+			'gamemode=creative',
+			'',
+		]);
 	});
 
 	it('cannot save a pre-1.14 file with numeric gamemode/difficulty (current behaviour, possible bug: BUG-002)', () => {
