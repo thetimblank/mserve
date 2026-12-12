@@ -19,7 +19,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: `initialize_server` creates `server.properties` containing only `motd=<name>` (src-tauri/src/app/commands/setup.rs:158 → ensure_default_motd). Before the first start, open server.properties, toggle Whitelist and click Save. Or open any file that has `gamemode`, `difficulty` and `server-port` but no `online-mode` and save it.
 - How to confirm: reproduced with a scratch Vitest probe. `motd=x` plus toggling white-list throws "Gamemode must be one of the supported options." A file with only `motd`, `gamemode=survival`, `difficulty=easy` and `server-port=25565` saves as `max-players=0`, `view-distance=0`, `spawn-protection=0`, `online-mode=false`.
 - Suggested test: in properties-config.test.ts, `createServerPropertiesContent` on a motd-only map with `white-list: 'true'` must not throw and must not emit keys that weren't present, or must emit each property's `defaultValue`. Assert `online-mode` is never written as `false` unless the user set it.
-- Status: open
+- Status: fixed in fix/bug-001 (#67). A blank featured field is now "not set": it is left out when the file lacks the key, and kept blank when the file has it empty. Covered by the `(BUG-001)` tests in src/components/server-config-file-editor/properties-config.test.ts, chiefly "saves a whitelist toggle on a fresh motd-only file" and "does not invent 0 or false for missing numeric and boolean keys, so online-mode is never turned off".
 
 ## BUG-002 [high] [confirmed] Pre-1.14 servers (numeric gamemode/difficulty) can never save server.properties
 - Where: src/components/server-config-file-editor/properties-config.ts:133 (enum branch of createServerPropertiesContent); enum options in src/lib/server-config-files.ts:121-145
@@ -263,4 +263,12 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: managed servers active on every port from the search start up to 65535. The start path searches from 25565, so this needs 40,000 active servers, or a future caller that searches from a high start port.
 - How to confirm: Confirmed 2026-12-12 by `next_available_port_returns_a_claimed_65535_current_behaviour_possible_bug` in src-tauri/src/app/commands/runtime/characterization_tests.rs.
 - Suggested test: flip that test. Exhausting the range returns an error (or None) instead of a claimed port.
+- Status: open
+
+## BUG-032 [medium] [likely] velocity.toml editor writes 0/false or refuses to save when featured keys are missing
+- Where: src/components/server-config-file-editor/toml-config.ts:150 (featured-property loop), src/components/server-config-file-editor/utils.ts:83 (parsePropertyNumber turns `''` into `0`)
+- What happens: the same pattern as BUG-001. A featured key absent from velocity.toml reaches the save loop as `''`: numbers are written as `0` (`show-max-players = 0`), booleans as `false`, and an enum throws "must be one of the supported options", so Save appears to do nothing.
+- Trigger: a velocity.toml missing one of the featured keys (hand-trimmed, or from an older Velocity that lacked a newer key), then open it in the editor and save.
+- How to confirm: not run. Follows from the code: `currentValue` defaults to `''` and the number/boolean/enum branches never check for a blank value.
+- Suggested test: in a toml-config test, save a velocity.toml lacking `show-max-players` and a boolean featured key with no edits, and assert neither is written as `0`/`false` and the save doesn't throw.
 - Status: open
