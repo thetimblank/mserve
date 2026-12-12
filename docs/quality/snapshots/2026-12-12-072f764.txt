@@ -1,0 +1,3114 @@
+# Quality snapshot 2026-12-12, commit 072f764 (main), label: snapshot
+
+Notes for 2026-12-12 / 072f764:
+- Tests: Vitest 448/448 (64 files); `cargo test` 216 passed, 5 ignored (lib 213, e2e 3 + 5 ignored real-server cases). The real-server E2E matrix was not run.
+- LOC (qlty): 52,545 total (src 34,175, src-tauri 18,353, scripts 17).
+- Lint by tool (`qlty check --all --json`): knip 102, osv-scanner 99, zizmor 41, ripgrep 8. `cargo clippy --all-targets`: 0 warnings.
+- Build: `npm run build` passes (Vite chunk-size warning only). Type check: `tsc --noEmit` 0 errors.
+- Coverage: neither `@vitest/coverage-v8` nor `cargo-llvm-cov`/`tarpaulin` is installed. CLAUDE.md should list a coverage command once one is set up.
+- Raw output: this file.
+
+## qlty metrics --all --max-depth=1
+﻿qlty :      [0/3] 🤔  Planning...  0.08s
+     [1/3] 🔍  Analyzing files over all targets... 1.24s
+     [2/3] 👀  Parsing 311 files...  0.00s
+ name      | classes | funcs | fields | cyclo | complex | LCOM | lines |   LOC 
+-----------+---------+-------+--------+-------+---------+------+-------+-------
+ scripts   |       0 |     0 |      0 |     3 |       2 |    0 |    24 |    17 
+ src       |      27 |  1490 |      2 |  4852 |    6703 |    2 | 40302 | 34175 
+ src-tauri |     170 |   860 |    430 |  2238 |    1753 |    8 | 21050 | 18353 
+ TOTAL     |     197 |  2350 |    432 |  7093 |    8458 |   10 | 61376 | 52545 
+     [3/3] ✨  Reporting...  
+
+## qlty metrics --all --sort complexity --limit 10
+﻿qlty :      [0/3] 🤔  Planning...  0.12s
+     [1/3] 🔍  Analyzing files over all targets... 2.09s
+     [2/3] 👀  Parsing 311 files...  0.00s
+ name                                            | classes | funcs | fields | cyclo | complex | LCOM | lines |  LOC 
+-------------------------------------------------+---------+-------+--------+-------+---------+------+-------+------
+ src/components/motd-editor.tsx                  |       0 |    67 |      0 |   302 |     429 |    0 |  1527 | 1304 
+ src/pages/server/hooks/use-server-runtime.ts    |       0 |     4 |      0 |   104 |     293 |    0 |   673 |  563 
+ src/lib/motd-format.ts                          |       0 |    31 |      0 |   152 |     265 |    0 |   620 |  494 
+ src/components/server-runtime-monitor.tsx       |       0 |     5 |      0 |    67 |     209 |    0 |   384 |  303 
+ src/pages/create-server/CreateServerContext.tsx |       0 |    15 |      0 |    94 |     185 |    0 |   786 |  683 
+ src/data/servers.tsx                            |       2 |    32 |      0 |   152 |     176 |    0 |   619 |  487 
+ src/components/server-item-list.tsx             |       0 |    21 |      0 |    94 |     168 |    0 |   653 |  597 
+ src-tauri/src/app/support/backups.rs            |       5 |    44 |     16 |   173 |     160 |    0 |  1117 |  972 
+ src-tauri/src/app/commands/runtime.rs           |       2 |    69 |      6 |   205 |     157 |    0 |  1895 | 1673 
+ src-tauri/src/app/support/supervisor.rs         |       5 |    32 |     24 |    92 |     152 |    0 |  1091 |  947 
+     [3/3] ✨  Reporting...  
+
+## qlty check --all (summary; by tool from --json: knip 102, osv-scanner 99, zizmor 41, ripgrep 8)
+qlty : ✖ 250 issues
+✖ 140 security issues
+
+## qlty smells --all
+﻿qlty :      [0/3] 🔍  Analyzing all targets... 0.12s
+ 
+     [1/3] 👀  Checking structure of 311 files...  1.97s
+     [2/3] 🤔  Looking for duplication across 311 files...  0.70s
+
+
+src/components/close-warning-dialog.tsx
+    Function with many returns (count = 6): CloseWarningDialog
+
+          33  export const CloseWarningDialog: React.FC = () => {
+          34  	const { servers } = useServers();
+          35  	const { user } = useUser();
+          36  	const suppressRef = React.useRef(user.suppress_close_warning);
+          37  	suppressRef.current = user.suppress_close_warning;
+          38  
+              [hid 101 additional lines]
+
+    Function with high complexity (count = 27): CloseWarningDialog
+
+          33  export const CloseWarningDialog: React.FC = () => {
+          34  	const { servers } = useServers();
+          35  	const { user } = useUser();
+          36  	const suppressRef = React.useRef(user.suppress_close_warning);
+          37  	suppressRef.current = user.suppress_close_warning;
+          38  
+              [hid 101 additional lines]
+
+
+src/components/duration-picker.tsx
+    Function with many returns (count = 10): WheelColumn
+
+         220  function WheelColumn({ label, unitLabel, items, selected, valueText, onSelect, disabled }: WheelColumnProps) {
+         221  	const scrollRef = React.useRef<HTMLDivElement>(null);
+         222  	const prefersReducedMotion = useReducedMotion();
+         223  	const reducedMotionSetting = useReducedMotionSetting();
+         224  	const scrollBehavior: ScrollBehavior = prefersReducedMotion || reducedMotionSetting ? 'auto' : 'smooth';
+         225  	const selectedIndex = Math.max(0, items.indexOf(selected));
+              [hid 148 additional lines]
+
+    High total complexity (count = 79)
+
+           1  import * as React from 'react';
+           2  import { useReducedMotion } from 'motion/react';
+           3  
+           4  import { Input } from '@/components/ui/input';
+           5  import { SegmentedControl, type SegmentedControlOption } from '@/components/ui/segmented-control';
+           6  import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+              [hid 446 additional lines]
+
+    Function with high complexity (count = 44): WheelColumn
+
+         220  function WheelColumn({ label, unitLabel, items, selected, valueText, onSelect, disabled }: WheelColumnProps) {
+         221  	const scrollRef = React.useRef<HTMLDivElement>(null);
+         222  	const prefersReducedMotion = useReducedMotion();
+         223  	const reducedMotionSetting = useReducedMotionSetting();
+         224  	const scrollBehavior: ScrollBehavior = prefersReducedMotion || reducedMotionSetting ? 'auto' : 'smooth';
+         225  	const selectedIndex = Math.max(0, items.indexOf(selected));
+              [hid 148 additional lines]
+
+
+src/components/edit-server-settings-form.tsx
+    High total complexity (count = 105)
+
+           1  import React from 'react';
+           2  import { invoke } from '@tauri-apps/api/core';
+           3  import { open as openDialog } from '@tauri-apps/plugin-dialog';
+           4  import { Download, FolderOpen, Loader, RefreshCcw, RotateCcw, Save, Trash } from 'lucide-react';
+           5  import { toast } from 'sonner';
+           6  import { isStoppedStatus, type Server, useServers } from '@/data/servers';
+              [hid 981 additional lines]
+
+    Function with high complexity (count = 41): EditServerSettingsProvider
+
+         116  export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProps> = ({
+         117  	server,
+         118  	javaRuntimes,
+         119  	disabled,
+         120  	onSaved,
+         121  	onManualSync,
+              [hid 290 additional lines]
+
+    Function with high complexity (count = 24): ProviderTelemetrySettingsSection
+
+         767  export const ProviderTelemetrySettingsSection: React.FC = () => {
+         768  	const {
+         769  		server,
+         770  		settingsForm,
+         771  		updateProvider,
+         772  		updateSettingsField,
+              [hid 187 additional lines]
+
+    Found 18 lines of similar code in 2 locations (mass = 73)
+
+         209  	const pickSwapJarFile = React.useCallback(async () => {
+         210  		try {
+         211  			const selected = await openDialog({
+         212  				directory: false,
+         213  				multiple: false,
+         214  				filters: [{ extensions: ['jar'], name: 'Jar Files' }],
+              [hid 12 additional lines]
+        also found at src/components/mserve-repair-dialog.tsx
+
+    Found 16 lines of similar code in 2 locations (mass = 65)
+
+         836  						</div>
+         837  
+         838  						<div className='space-y-2'>
+         839  							<Label htmlFor='edit-provider-minecraft-version'>Minecraft version</Label>
+         840  							<Input
+         841  								id='edit-provider-minecraft-version'
+              [hid 10 additional lines]
+        also found at src/components/edit-server-settings-form.tsx
+
+    Found 16 lines of similar code in 2 locations (mass = 65)
+
+         851  						</div>
+         852  
+         853  						<div className='space-y-2'>
+         854  							<Label htmlFor='edit-provider-provider-version'>Provider version</Label>
+         855  							<Input
+         856  								id='edit-provider-provider-version'
+              [hid 10 additional lines]
+        also found at src/components/edit-server-settings-form.tsx
+
+
+src/components/help/help-slideshow.tsx
+    Function with high complexity (count = 28): HelpSlideshow
+
+          28  export const HelpSlideshow: React.FC<HelpSlideshowProps> = ({ topic, open, onOpenChange }) => {
+          29  	const navigate = useNavigate();
+          30  	const definition = HELP_TOPICS[topic];
+          31  	const [[index, direction], setIndexState] = React.useState<[number, 1 | -1]>([0, 1]);
+          32  
+          33  	// Restart from the first slide whenever the deck is (re)opened.
+              [hid 119 additional lines]
+
+
+src/components/import-server.tsx
+    Function with high complexity (count = 36): ImportServer
+
+          38  const ImportServer: React.FC<React.HTMLAttributes<HTMLButtonElement>> = ({ ...props }) => {
+          39  	const navigate = useNavigate();
+          40  	const { servers, addServer } = useServers();
+          41  	const [open, setOpen] = React.useState(false);
+          42  	const [form, setForm] = React.useState(defaultData);
+          43  	const [isSubmitting, setIsSubmitting] = React.useState(false);
+              [hid 153 additional lines]
+
+    Function with high complexity (count = 20): onSubmit
+
+          73  	const onSubmit = async (event: React.FormEvent) => {
+          74  		event.preventDefault();
+          75  		setError(null);
+          76  
+          77  		const directory = form.directory.trim();
+          78  		if (!directory) {
+              [hid 68 additional lines]
+
+
+src/components/jar-browser/jar-browser.tsx
+    Function with high complexity (count = 18): JarBrowser
+
+          34  const JarBrowser: React.FC<JarBrowserProps> = ({
+          35  	provider,
+          36  	selectedRowId,
+          37  	onSelectRow,
+          38  	onTabChange,
+          39  	onLoadingChange,
+              [hid 100 additional lines]
+
+
+src/components/jar-browser/jar-version-selector-pane.tsx
+    Function with many returns (count = 6): JarVersionSelectorPane
+
+          52  const JarVersionSelectorPane: React.FC<JarVersionSelectorPaneProps> = ({
+          53  	tab,
+          54  	provider,
+          55  	rows,
+          56  	installedMajors = [],
+          57  	isCheckingJavaCompatibility = false,
+              [hid 274 additional lines]
+
+    High total complexity (count = 63)
+
+           1  import * as React from 'react';
+           2  import { Check, CircleCheck, Loader2, X } from 'lucide-react';
+           3  import {
+           4  	filterJarRows,
+           5  	formatStabilityLabel,
+           6  	getJarFiltersForTab,
+              [hid 328 additional lines]
+
+    Function with high complexity (count = 63): JarVersionSelectorPane
+
+          52  const JarVersionSelectorPane: React.FC<JarVersionSelectorPaneProps> = ({
+          53  	tab,
+          54  	provider,
+          55  	rows,
+          56  	installedMajors = [],
+          57  	isCheckingJavaCompatibility = false,
+              [hid 274 additional lines]
+
+
+src/components/java-runtime-select.tsx
+    Function with high complexity (count = 35): JavaRuntimeSelect
+
+          49  const JavaRuntimeSelect: React.FC<JavaRuntimeSelectProps> = ({
+          50  	provider,
+          51  	javaRuntimes,
+          52  	value,
+          53  	onChange,
+          54  	disabled,
+              [hid 88 additional lines]
+
+
+src/components/logo.tsx
+    Found 18 lines of similar code in 2 locations (mass = 132)
+
+          12  		return (
+          13  			<div className={clsx('size-20 flex relative select-none overflow-hidden', className)} {...props}>
+          14  				<m.p
+          15  					initial={{ top: '149%', opacity: 0 }}
+          16  					animate={{ top: '49%', opacity: 1 }}
+          17  					transition={{ type: 'spring', duration: 0.3, bounce: 0, delay: delay }}
+              [hid 12 additional lines]
+        also found at src/components/logo.tsx
+
+    Found 28 lines of similar code in 2 locations (mass = 132)
+
+          32  	return (
+          33  		<div className={clsx('size-10 flex relative select-none overflow-hidden', className)} {...props}>
+          34  			<m.p
+          35  				initial={{ top: '99%', opacity: 0 }}
+          36  				animate={{ top: '49%', opacity: 1 }}
+          37  				transition={{
+              [hid 22 additional lines]
+        also found at src/components/logo.tsx
+
+
+src/components/modrinth/modrinth-browser.tsx
+    Function with many returns (count = 9): ModrinthBrowser
+
+          47  const ModrinthBrowser: React.FC<ModrinthBrowserProps> = ({
+          48  	projectType,
+          49  	pinnedLoaders = [],
+          50  	pinnedGameVersion = null,
+          51  	installedFiles = [],
+          52  	installLabel,
+              [hid 320 additional lines]
+
+    Complex binary expression
+
+         282  							{!isLoading && !error && result && result.hits.length === 0 && (
+
+    High total complexity (count = 57)
+
+           1  import React from 'react';
+           2  import { ChevronLeft, ChevronRight, Download, Heart } from 'lucide-react';
+           3  import EmptyState from '@/components/empty-state';
+           4  import { FilterBar, type FilterBarFilter } from '@/components/filter-bar';
+           5  import { Button } from '@/components/ui/button';
+           6  import { Container } from '@/components/ui/container';
+              [hid 369 additional lines]
+
+    Function with high complexity (count = 57): ModrinthBrowser
+
+          47  const ModrinthBrowser: React.FC<ModrinthBrowserProps> = ({
+          48  	projectType,
+          49  	pinnedLoaders = [],
+          50  	pinnedGameVersion = null,
+          51  	installedFiles = [],
+          52  	installLabel,
+              [hid 320 additional lines]
+
+
+src/components/modrinth/modrinth-project-detail.tsx
+    Function with many returns (count = 8): ModrinthProjectDetail
+
+          82  const ModrinthProjectDetail: React.FC<ModrinthProjectDetailProps> = ({
+          83  	projectType,
+          84  	hit,
+          85  	loaders,
+          86  	gameVersions,
+          87  	onBack,
+              [hid 259 additional lines]
+
+    Function with high complexity (count = 38): ModrinthProjectDetail
+
+          82  const ModrinthProjectDetail: React.FC<ModrinthProjectDetailProps> = ({
+          83  	projectType,
+          84  	hit,
+          85  	loaders,
+          86  	gameVersions,
+          87  	onBack,
+              [hid 259 additional lines]
+
+
+src/components/motd-editor.tsx
+    Function with many returns (count = 27): MotdEditor
+
+         804  const MotdEditor: React.FC<MotdEditorProps> = ({
+         805  	value,
+         806  	onChange,
+         807  	format,
+         808  	advancedMode = false,
+         809  	disabled = false,
+              [hid 716 additional lines]
+
+    Deeply nested control flow (level = 5)
+
+         323  					if (style[option.key]) {
+         324  						output += `${SECTION_SIGN}${option.legacyCode}`;
+         325  					}
+
+    Complex binary expression
+
+         203  		normalizedLeft.color === normalizedRight.color &&
+         204  		normalizedLeft.colorToken === normalizedRight.colorToken &&
+         205  		normalizedLeft.shadowColor === normalizedRight.shadowColor &&
+         206  		normalizedLeft.shadowToken === normalizedRight.shadowToken &&
+         207  		normalizedLeft.bold === normalizedRight.bold &&
+         208  		normalizedLeft.italic === normalizedRight.italic &&
+
+    Complex binary expression
+
+         289  		!normalized.color &&
+         290  		!normalized.shadowColor &&
+         291  		!normalized.bold &&
+         292  		!normalized.italic &&
+
+    High total complexity (count = 429)
+
+           1  import * as React from 'react';
+           2  import {
+           3  	AlignCenter,
+           4  	AlignLeft,
+           5  	AlignRight,
+           6  	Bold,
+              [hid 1522 additional lines]
+
+    Function with high complexity (count = 36): serializeLegacyRuns
+
+         302  const serializeLegacyRuns = (runs: MotdPreviewRun[]) => {
+         303  	let output = '';
+         304  	let previousStyle = normalizeStyle();
+         305  
+         306  	for (const run of mergeRuns(runs)) {
+         307  		const style = normalizeStyle(run.style);
+              [hid 28 additional lines]
+
+    Function with high complexity (count = 19): serializeMiniMessageRuns
+
+         349  const serializeMiniMessageRuns = (runs: MotdPreviewRun[]) =>
+         350  	mergeRuns(runs)
+         351  		.map((run) => {
+         352  			const style = normalizeStyle(run.style);
+         353  			const tags: string[] = [];
+         354  
+              [hid 23 additional lines]
+
+    Function with high complexity (count = 23): clampRawLegacyLine
+
+         654  const clampRawLegacyLine = (line: string, isFirstLine: boolean) => {
+         655  	let output = '';
+         656  	let used = 0;
+         657  	let bold = false;
+         658  
+         659  	for (let index = 0; index < line.length; index += 1) {
+              [hid 28 additional lines]
+
+    Function with high complexity (count = 38): clampRawMiniMessageLine
+
+         689  const clampRawMiniMessageLine = (line: string) => {
+         690  	let output = '';
+         691  	let used = 0;
+         692  	let bold = false;
+         693  
+         694  	for (let index = 0; index < line.length; index += 1) {
+              [hid 32 additional lines]
+
+    Function with high complexity (count = 147): MotdEditor
+
+         804  const MotdEditor: React.FC<MotdEditorProps> = ({
+         805  	value,
+         806  	onChange,
+         807  	format,
+         808  	advancedMode = false,
+         809  	disabled = false,
+              [hid 716 additional lines]
+
+    Found 16 lines of similar code in 3 locations (mass = 70)
+
+        1320  					<ButtonGroup>
+        1321  						<Tooltip>
+        1322  							<TooltipTrigger asChild>
+        1323  								<Button
+        1324  									type='button'
+        1325  									variant='secondary'
+              [hid 10 additional lines]
+        also found at src/components/motd-editor.tsx
+        also found at src/components/motd-editor.tsx
+
+    Found 16 lines of similar code in 3 locations (mass = 70)
+
+        1335  						</Tooltip>
+        1336  						<Tooltip>
+        1337  							<TooltipTrigger asChild>
+        1338  								<Button
+        1339  									type='button'
+        1340  									variant='secondary'
+              [hid 10 additional lines]
+        also found at src/components/motd-editor.tsx
+        also found at src/components/motd-editor.tsx
+
+    Found 16 lines of similar code in 3 locations (mass = 70)
+
+        1350  						</Tooltip>
+        1351  						<Tooltip>
+        1352  							<TooltipTrigger asChild>
+        1353  								<Button
+        1354  									type='button'
+        1355  									variant='secondary'
+              [hid 10 additional lines]
+        also found at src/components/motd-editor.tsx
+        also found at src/components/motd-editor.tsx
+
+
+src/components/mserve-repair-dialog.tsx
+    Function with many returns (count = 10): MserveRepairDialog
+
+          54  const MserveRepairDialog: React.FC = () => {
+          55  	const queueRef = React.useRef<RepairRequest[]>([]);
+          56  	const [activeRequest, setActiveRequest] = React.useState<RepairRequest | null>(null);
+          57  	const [form, setForm] = React.useState<ServerSetupFormData>(() => createDefaultServerSetupForm());
+          58  	const [error, setError] = React.useState<string | null>(null);
+          59  	const [isSubmitting, setIsSubmitting] = React.useState(false);
+              [hid 159 additional lines]
+
+    Function with high complexity (count = 34): MserveRepairDialog
+
+          54  const MserveRepairDialog: React.FC = () => {
+          55  	const queueRef = React.useRef<RepairRequest[]>([]);
+          56  	const [activeRequest, setActiveRequest] = React.useState<RepairRequest | null>(null);
+          57  	const [form, setForm] = React.useState<ServerSetupFormData>(() => createDefaultServerSetupForm());
+          58  	const [error, setError] = React.useState<string | null>(null);
+          59  	const [isSubmitting, setIsSubmitting] = React.useState(false);
+              [hid 159 additional lines]
+
+    Found 23 lines of similar code in 2 locations (mass = 73)
+
+         100  	const pickServerFile = async () => {
+         101  		try {
+         102  			const selected = await openDialog({
+         103  				directory: false,
+         104  				multiple: false,
+         105  				filters: [
+              [hid 17 additional lines]
+        also found at src/components/edit-server-settings-form.tsx
+
+
+src/components/native-context-menu.tsx
+    Function with many returns (count = 7): NativeContextMenu
+
+         110  export function NativeContextMenu() {
+         111  	const [menu, setMenu] = useState<MenuState | null>(null);
+         112  	const ref = useRef<HTMLDivElement | null>(null);
+         113  
+         114  	const close = useCallback(() => setMenu(null), []);
+         115  
+              [hid 83 additional lines]
+
+    Function with high complexity (count = 24): NativeContextMenu
+
+         110  export function NativeContextMenu() {
+         111  	const [menu, setMenu] = useState<MenuState | null>(null);
+         112  	const ref = useRef<HTMLDivElement | null>(null);
+         113  
+         114  	const close = useCallback(() => setMenu(null), []);
+         115  
+              [hid 83 additional lines]
+
+
+src/components/ram-selector.tsx
+    Complex binary expression
+
+         173  			{!isAuto && !isPresetValue && !snapToPreset && !showSlider && (
+
+
+src/components/server-config-file-editor/advanced-properties-section.tsx
+    Function with high complexity (count = 19): AdvancedPropertiesSection
+
+          14  export const AdvancedPropertiesSection = ({
+          15  	fileName,
+          16  	keys,
+          17  	values,
+          18  	description,
+          19  	disabled,
+              [hid 67 additional lines]
+
+
+src/components/server-config-file-editor/json-array-editor.tsx
+    Function with many returns (count = 8): JsonArrayConfigFileEditor
+
+          25  const JsonArrayConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props) => {
+          26  	const { definition } = props;
+          27  	const [columns, setColumns] = React.useState<JsonColumn[]>([]);
+          28  	const [rows, setRows] = React.useState<JsonRow[]>([]);
+          29  	const [originalRows, setOriginalRows] = React.useState<JsonRow[]>([]);
+          30  	const [isSelectionMode, setIsSelectionMode] = React.useState(false);
+              [hid 312 additional lines]
+
+    Deeply nested control flow (level = 5)
+
+         293  														) : column.kind === 'json' ? (
+         294  															<Textarea
+         295  																value={row.values[column.key] ?? ''}
+         296  																onChange={(event) =>
+         297  																	updateRowValue(row.id, column.key, event.target.value)
+         298  																}
+              [hid 14 additional lines]
+
+    High total complexity (count = 83)
+
+           1  import React from 'react';
+           2  import { ChevronLeft, ChevronRight, Plus, Trash } from 'lucide-react';
+           3  
+           4  import { Button } from '@/components/ui/button';
+           5  import { Checkbox } from '@/components/ui/checkbox';
+           6  import { Input } from '@/components/ui/input';
+              [hid 339 additional lines]
+
+    Function with high complexity (count = 83): JsonArrayConfigFileEditor
+
+          25  const JsonArrayConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props) => {
+          26  	const { definition } = props;
+          27  	const [columns, setColumns] = React.useState<JsonColumn[]>([]);
+          28  	const [rows, setRows] = React.useState<JsonRow[]>([]);
+          29  	const [originalRows, setOriginalRows] = React.useState<JsonRow[]>([]);
+          30  	const [isSelectionMode, setIsSelectionMode] = React.useState(false);
+              [hid 312 additional lines]
+
+
+src/components/server-config-file-editor/json-config.ts
+    High total complexity (count = 94)
+
+           1  import type { JsonColumn, JsonColumnKind, JsonRecord, JsonRow, PropertyValues } from './types';
+           2  import { isRecord, makeRowId, prettifyKey, sameStringRecord, stringifyStructuredValue } from './utils';
+           3  
+           4  const getJsonValueKind = (value: unknown): JsonColumnKind => {
+           5  	if (typeof value === 'number') return 'number';
+           6  	if (typeof value === 'boolean') return 'boolean';
+              [hid 222 additional lines]
+
+    Function with high complexity (count = 18): inferJsonColumnKind
+
+          11  const inferJsonColumnKind = (records: JsonRecord[], key: string): JsonColumnKind => {
+          12  	let resolvedKind: JsonColumnKind | null = null;
+          13  
+          14  	for (const record of records) {
+          15  		if (!(key in record)) continue;
+          16  
+              [hid 14 additional lines]
+
+
+src/components/server-config-file-editor/properties-config.ts
+    High total complexity (count = 89)
+
+           1  import { getEditableMotdValue, getStoredMotdValue } from '@/lib/motd-format';
+           2  import type {
+           3  	ManagedConfigPropertyDefinition,
+           4  	ManagedServerConfigFileDefinition,
+           5  } from '@/lib/server-config-files';
+           6  
+              [hid 146 additional lines]
+
+    Function with high complexity (count = 40): parsePropertiesMap
+
+          20  export const parsePropertiesMap = (content: string) => {
+          21  	const values = new Map<string, string>();
+          22  	const physicalLines = content.split(/\r?\n/);
+          23  
+          24  	for (let index = 0; index < physicalLines.length; index += 1) {
+          25  		const rawLine = physicalLines[index];
+              [hid 34 additional lines]
+
+    Function with high complexity (count = 31): createServerPropertiesContent
+
+         102  export const createServerPropertiesContent = (
+         103  	sourceValues: Map<string, string>,
+         104  	values: PropertyValues,
+         105  	definition: ManagedServerConfigFileDefinition,
+         106  ) => {
+         107  	const nextValues = new Map(sourceValues);
+              [hid 44 additional lines]
+
+
+src/components/server-config-file-editor/property-field.tsx
+    Function with many returns (count = 6): PropertyField
+
+          36  const PropertyField: React.FC<{
+          37  	property: ManagedConfigPropertyDefinition;
+          38  	value: string;
+          39  	onChange: (nextValue: string) => void;
+          40  	disabled?: boolean;
+          41  }> = ({ property, value, onChange, disabled }) => {
+              [hid 100 additional lines]
+
+    Function with high complexity (count = 24): PropertyField
+
+          36  const PropertyField: React.FC<{
+          37  	property: ManagedConfigPropertyDefinition;
+          38  	value: string;
+          39  	onChange: (nextValue: string) => void;
+          40  	disabled?: boolean;
+          41  }> = ({ property, value, onChange, disabled }) => {
+              [hid 100 additional lines]
+
+
+src/components/server-config-file-editor/toml-config.ts
+    Function with many returns (count = 6): parseTomlValue
+
+          20  const parseTomlValue = (templateValue: unknown, value: string): unknown => {
+          21  	if (typeof templateValue === 'number') {
+          22  		const parsed = Number(value.trim());
+          23  		if (!Number.isFinite(parsed)) {
+          24  			throw new Error('Numeric values must contain a valid number.');
+          25  		}
+              [hid 24 additional lines]
+
+    High total complexity (count = 99)
+
+           1  import * as TOML from '@iarna/toml';
+           2  
+           3  import { getEditableMotdValue, getStoredMotdValue } from '@/lib/motd-format';
+           4  import { patchTomlText } from '@/lib/toml-patch';
+           5  import type {
+           6  	ManagedConfigPropertyDefinition,
+              [hid 189 additional lines]
+
+    Function with high complexity (count = 26): parseVelocityEditorState
+
+          71  export const parseVelocityEditorState = (
+          72  	content: string,
+          73  	definition: ManagedServerConfigFileDefinition,
+          74  ) => {
+          75  	const parsedRoot = TOML.parse(content) as TomlRoot;
+          76  	const serversTable = isRecord(parsedRoot.servers) ? parsedRoot.servers : {};
+              [hid 40 additional lines]
+
+    Function with high complexity (count = 44): createVelocityTomlContent
+
+         118  export const createVelocityTomlContent = ({
+         119  	content,
+         120  	root,
+         121  	values,
+         122  	advancedKeys,
+         123  	featuredKeySet,
+              [hid 71 additional lines]
+
+
+src/components/server-config-file-editor/utils.ts
+    Function with many returns (count = 7): stringifyStructuredValue
+
+          31  export const stringifyStructuredValue = (value: unknown): string => {
+          32  	if (value === undefined || value === null) return '';
+          33  	if (typeof value === 'string') return value;
+          34  	if (typeof value === 'number') return String(value);
+          35  	if (typeof value === 'boolean') return value ? 'true' : 'false';
+          36  	if (Array.isArray(value)) return value.map((entry) => stringifyStructuredValue(entry)).join('\n');
+              [hid 3 additional lines]
+
+    High total complexity (count = 64)
+
+           1  import type { ManagedConfigPropertyDefinition } from '@/lib/server-config-files';
+           2  
+           3  import type { PropertyValues } from './types';
+           4  
+           5  export const isRecord = (value: unknown): value is Record<string, unknown> =>
+           6  	Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+              [hid 103 additional lines]
+
+    Function with high complexity (count = 26): createPropertyValues
+
+          44  export const createPropertyValues = (
+          45  	properties: ManagedConfigPropertyDefinition[],
+          46  	rawValues: Record<string, unknown>,
+          47  ): PropertyValues => {
+          48  	const nextValues: PropertyValues = {};
+          49  
+              [hid 32 additional lines]
+
+
+src/components/server-icon-picker.tsx
+    Function with many returns (count = 7): ServerIconPicker
+
+          36  export const ServerIconPicker: React.FC<ServerIconPickerProps> = ({
+          37  	iconUrl,
+          38  	onPickPath,
+          39  	disabled = false,
+          40  	busy = false,
+          41  	className,
+              [hid 86 additional lines]
+
+    Function with high complexity (count = 40): ServerIconPicker
+
+          36  export const ServerIconPicker: React.FC<ServerIconPickerProps> = ({
+          37  	iconUrl,
+          38  	onPickPath,
+          39  	disabled = false,
+          40  	busy = false,
+          41  	className,
+              [hid 86 additional lines]
+
+
+src/components/server-item-list.tsx
+    Function with many returns (count = 16): ServerItemList
+
+          97  const ServerItemList: React.FC<ServerItemListProps> = ({
+          98  	type,
+          99  	serverDirectory,
+         100  	icon,
+         101  	title,
+         102  	description,
+              [hid 549 additional lines]
+
+    High total complexity (count = 168)
+
+           1  import React from 'react';
+           2  import { invoke } from '@tauri-apps/api/core';
+           3  import { getCurrentWebview } from '@tauri-apps/api/webview';
+           4  import type { PhysicalPosition } from '@tauri-apps/api/dpi';
+           5  import { FileUp, HardDrive, Link, Link2, Link2Off, PackageSearch, Trash, Upload } from 'lucide-react';
+           6  import { open as openDialog } from '@tauri-apps/plugin-dialog';
+              [hid 648 additional lines]
+
+    Function with high complexity (count = 151): ServerItemList
+
+          97  const ServerItemList: React.FC<ServerItemListProps> = ({
+          98  	type,
+          99  	serverDirectory,
+         100  	icon,
+         101  	title,
+         102  	description,
+              [hid 549 additional lines]
+
+    Function with high complexity (count = 23): handleAddItem
+
+         355  	const handleAddItem = async () => {
+         356  		if (disabled || busyFile) return;
+         357  		setBusyFile('__upload__');
+         358  		try {
+         359  			const selected = await openDialog({
+         360  				multiple: true,
+              [hid 28 additional lines]
+
+    Found 23 lines of similar code in 2 locations (mass = 91)
+
+         176  	const handleDelete = async (item: Item) => {
+         177  		if (disabled || busyFile) return;
+         178  		setBusyFile(item.file);
+         179  		try {
+         180  			if (onDeleteItem) {
+         181  				await onDeleteItem(item, type);
+              [hid 17 additional lines]
+        also found at src/components/server-item-list.tsx
+
+    Found 23 lines of similar code in 2 locations (mass = 91)
+
+         200  	const handleUninstall = async (item: Item) => {
+         201  		if (disabled || busyFile) return;
+         202  		setBusyFile(item.file);
+         203  		try {
+         204  			if (onUninstallItem) {
+         205  				await onUninstallItem(item, type);
+              [hid 17 additional lines]
+        also found at src/components/server-item-list.tsx
+
+    Found 30 lines of similar code in 2 locations (mass = 127)
+
+         552  									)}
+         553  									{(type === 'plugin' || type === 'mod') && (
+         554  										<AlertDialog>
+         555  											<AlertDialogTrigger asChild>
+         556  												<Button
+         557  													variant='destructive-secondary'
+              [hid 24 additional lines]
+        also found at src/components/server-item-list.tsx
+
+    Found 30 lines of similar code in 2 locations (mass = 127)
+
+         581  									)}
+         582  									{(type === 'world' || type === 'datapack') && (
+         583  										<AlertDialog>
+         584  											<AlertDialogTrigger asChild>
+         585  												<Button
+         586  													variant='destructive-secondary'
+              [hid 24 additional lines]
+        also found at src/components/server-item-list.tsx
+
+
+src/components/server-jar-update-section.tsx
+    Function with many returns (count = 11): ServerJarUpdateSection
+
+          57  const ServerJarUpdateSection: React.FC<Props> = ({ server, disabled }) => {
+          58  	const { updateServer } = useServers();
+          59  	const { getEntry, checkServer } = useServerUpdates();
+          60  	const [isUpdating, setIsUpdating] = React.useState(false);
+          61  	const [confirmTarget, setConfirmTarget] = React.useState<ServerUpdateTarget | null>(null);
+          62  
+              [hid 184 additional lines]
+
+    High total complexity (count = 51)
+
+           1  import React from 'react';
+           2  import { invoke } from '@tauri-apps/api/core';
+           3  import { ArrowUpCircle, CircleCheck, Download, Loader, RefreshCcw, TriangleAlert } from 'lucide-react';
+           4  import { toast } from 'sonner';
+           5  import { isStoppedStatus, type Server, useServers } from '@/data/servers';
+           6  import { useServerUpdates } from '@/data/server-updates';
+              [hid 243 additional lines]
+
+    Function with high complexity (count = 51): ServerJarUpdateSection
+
+          57  const ServerJarUpdateSection: React.FC<Props> = ({ server, disabled }) => {
+          58  	const { updateServer } = useServers();
+          59  	const { getEntry, checkServer } = useServerUpdates();
+          60  	const [isUpdating, setIsUpdating] = React.useState(false);
+          61  	const [confirmTarget, setConfirmTarget] = React.useState<ServerUpdateTarget | null>(null);
+          62  
+              [hid 184 additional lines]
+
+
+src/components/server-runtime-monitor.tsx
+    Function with many returns (count = 34): ServerRuntimeMonitor
+
+          57  export const ServerRuntimeMonitor: React.FC = () => {
+          58  	const { servers, setServerStatus, updateServer, updateServerStats } = useServers();
+          59  	const { user } = useUser();
+          60  	const { runtimes } = useJavaRuntimes();
+          61  	const { ensureJava } = useJavaDownload();
+          62  
+              [hid 322 additional lines]
+
+    High total complexity (count = 209)
+
+           1  /**
+           2   * App-wide runtime monitor for servers that are *not* currently open on their
+           3   * detail page. The backend supervisor is the single source of truth for server
+           4   * state and telemetry; this component is a pure consumer of its events:
+           5   *
+           6   *  - `server-runtime-state`: drives each server's status and recovers boot
+              [hid 379 additional lines]
+
+    Function with high complexity (count = 209): ServerRuntimeMonitor
+
+          57  export const ServerRuntimeMonitor: React.FC = () => {
+          58  	const { servers, setServerStatus, updateServer, updateServerStats } = useServers();
+          59  	const { user } = useUser();
+          60  	const { runtimes } = useJavaRuntimes();
+          61  	const { ensureJava } = useJavaDownload();
+          62  
+              [hid 322 additional lines]
+
+
+src/components/server-setup-form-fields.tsx
+    Found 16 lines of similar code in 2 locations (mass = 94)
+
+          37  				<div className='space-y-2'>
+          38  					<Field>
+          39  						<Label htmlFor={`${idPrefix}-directory`}>Server Location</Label>
+          40  						<div className='flex gap-2'>
+          41  							<Input
+          42  								id={`${idPrefix}-directory`}
+              [hid 10 additional lines]
+        also found at src/components/server-setup-form-fields.tsx
+
+    Found 17 lines of similar code in 2 locations (mass = 94)
+
+          70  			)}
+          71  
+          72  			<Field>
+          73  				<Label htmlFor={`${idPrefix}-file`}>Server Jar File Location</Label>
+          74  				<div className='flex gap-2'>
+          75  					<Input
+              [hid 11 additional lines]
+        also found at src/components/server-setup-form-fields.tsx
+
+
+src/components/server-status.tsx
+    Complex binary expression
+
+          65  										hasTps && numericTps > 10 && numericTps <= 15 && 'text-red-400',
+
+    Complex binary expression
+
+          66  										hasTps && numericTps > 15 && numericTps <= 17 && 'text-orange-500',
+
+    Complex binary expression
+
+          67  										hasTps && numericTps > 17 && numericTps <= 18 && 'text-yellow-500',
+
+    Complex binary expression
+
+          68  										hasTps && numericTps > 18 && numericTps <= 19 && 'text-green-600',
+
+    Complex binary expression
+
+          69  										(!hasTps || (numericTps > 19 && numericTps <= 20)) && 'text-green-500',
+
+    Complex binary expression
+
+          78  											numericTps > 10 && numericTps <= 15 && 'text-red-400',
+
+    Complex binary expression
+
+          79  											numericTps > 15 && numericTps <= 17 && 'text-orange-500',
+
+    Complex binary expression
+
+          80  											numericTps > 17 && numericTps <= 18 && 'text-yellow-500',
+
+    Complex binary expression
+
+          81  											numericTps > 18 && numericTps <= 19 && 'text-green-600',
+
+    Complex binary expression
+
+          82  											numericTps > 19 && numericTps <= 20 && 'text-green-500',
+
+
+src/components/settings/settings-layout.tsx
+    Function with high complexity (count = 23): SettingsLayout
+
+          84  export function SettingsLayout({
+          85  	groups,
+          86  	sections,
+          87  	navigationDisabled = false,
+          88  	renderOverlay,
+          89  	searchPlaceholder = 'Search settings...',
+              [hid 166 additional lines]
+
+
+src/components/ui/chart.tsx
+    Function with many returns (count = 6): ChartTooltipContent
+
+          93  function ChartTooltipContent({
+          94  	active,
+          95  	payload,
+          96  	className,
+          97  	indicator = 'dot',
+          98  	hideLabel = false,
+              [hid 124 additional lines]
+
+    Function with high complexity (count = 29): ChartTooltipContent
+
+          93  function ChartTooltipContent({
+          94  	active,
+          95  	payload,
+          96  	className,
+          97  	indicator = 'dot',
+          98  	hideLabel = false,
+              [hid 124 additional lines]
+
+
+src/components/ui/context-menu.tsx
+    Found 22 lines of similar code in 2 locations (mass = 70)
+
+          36  function ContextMenuItem({
+          37  	className,
+          38  	inset,
+          39  	variant = 'default',
+          40  	...props
+          41  }: React.ComponentProps<typeof ContextMenuPrimitive.Item> & {
+              [hid 16 additional lines]
+        also found at src/components/ui/dropdown-menu.tsx
+
+
+src/components/ui/dropdown-menu.tsx
+    Found 22 lines of similar code in 2 locations (mass = 70)
+
+          43  function DropdownMenuItem({
+          44  	className,
+          45  	inset,
+          46  	variant = 'default',
+          47  	...props
+          48  }: React.ComponentProps<typeof DropdownMenuPrimitive.Item> & {
+              [hid 16 additional lines]
+        also found at src/components/ui/context-menu.tsx
+
+
+src/components/ui/field.tsx
+    Function with many returns (count = 6): FieldError
+
+         173  function FieldError({
+         174  	className,
+         175  	children,
+         176  	errors,
+         177  	...props
+         178  }: React.ComponentProps<'div'> & {
+              [hid 38 additional lines]
+
+
+src/components/ui/sidebar.tsx
+    Function with high complexity (count = 22): Sidebar
+
+         138  function Sidebar({
+         139  	side = 'left',
+         140  	variant = 'sidebar',
+         141  	collapsible = 'offcanvas',
+         142  	className,
+         143  	children,
+              [hid 124 additional lines]
+
+
+src/data/java-download.tsx
+    Function with many returns (count = 10): JavaDownloadProvider
+
+          63  export const JavaDownloadProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+          64  	const navigate = useNavigate();
+          65  	const { rescan } = useJavaRuntimes();
+          66  	const [state, setState] = React.useState<DialogState>(initialState);
+          67  	// Pending requests, one per major; the head is the one the dialog shows.
+          68  	const queueRef = React.useRef<JavaRequest[]>([]);
+              [hid 148 additional lines]
+
+    Complex binary expression
+
+         251  				resolution.status === 'resolved' &&
+         252  				!resolution.pinned &&
+
+    High total complexity (count = 57)
+
+           1  import React from 'react';
+           2  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+           3  import { useNavigate } from 'react-router-dom';
+           4  import { Download, ExternalLink, TriangleAlert } from 'lucide-react';
+           5  import { Button } from '@/components/ui/button';
+           6  import {
+              [hid 261 additional lines]
+
+    Function with high complexity (count = 52): JavaDownloadProvider
+
+          63  export const JavaDownloadProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+          64  	const navigate = useNavigate();
+          65  	const { rescan } = useJavaRuntimes();
+          66  	const [state, setState] = React.useState<DialogState>(initialState);
+          67  	// Pending requests, one per major; the head is the one the dialog shows.
+          68  	const queueRef = React.useRef<JavaRequest[]>([]);
+              [hid 148 additional lines]
+
+
+src/data/networks.tsx
+    Function with many returns (count = 10): NetworksProvider
+
+          53  export const NetworksProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+          54  	const { user, isReady: userReady } = useUser();
+          55  	const [networks, setNetworks] = React.useState<ManagedNetwork[]>([]);
+          56  	const [isReady, setIsReady] = React.useState(false);
+          57  	const rootPathRef = React.useRef('');
+          58  
+              [hid 107 additional lines]
+
+    High total complexity (count = 57)
+
+           1  import React from 'react';
+           2  import { toast } from 'sonner';
+           3  
+           4  import { useUser } from '@/data/user';
+           5  import { readStoredJson, writeStoredString } from '@/lib/local-storage';
+           6  import { getDefaultServersRootPath } from '@/lib/server-root-path';
+              [hid 168 additional lines]
+
+    Function with high complexity (count = 49): NetworksProvider
+
+          53  export const NetworksProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+          54  	const { user, isReady: userReady } = useUser();
+          55  	const [networks, setNetworks] = React.useState<ManagedNetwork[]>([]);
+          56  	const [isReady, setIsReady] = React.useState(false);
+          57  	const rootPathRef = React.useRef('');
+          58  
+              [hid 107 additional lines]
+
+
+src/data/server-updates.tsx
+    Function with high complexity (count = 19): ServerUpdatesProvider
+
+          24  export const ServerUpdatesProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+          25  	const { servers, isReady: serversReady } = useServers();
+          26  	const { user, isReady: userReady } = useUser();
+          27  	const [entries, setEntries] = React.useState<Record<string, ServerUpdateEntry>>({});
+          28  	const inFlightRef = React.useRef<Set<string>>(new Set());
+          29  
+              [hid 48 additional lines]
+
+
+src/data/servers.tsx
+    Function with many returns (count = 23): ServersProvider
+
+         409  export const ServersProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+         410  	const [servers, setServers] = React.useState<Server[]>([]);
+         411  	const [isReady, setIsReady] = React.useState(false);
+         412  	const lastPersistedRef = React.useRef<string | null>(null);
+         413  	const serversRef = React.useRef(servers);
+         414  	serversRef.current = servers;
+              [hid 197 additional lines]
+
+    Complex binary expression
+
+         205  	left.online === right.online &&
+         206  	left.players_online === right.players_online &&
+         207  	left.players_max === right.players_max &&
+         208  	left.server_version === right.server_version &&
+         209  	left.provider_version === right.provider_version &&
+         210  	left.tps === right.tps &&
+              [hid 3 additional lines]
+
+    Complex binary expression
+
+         457  				server.id !== config.id ||
+         458  				server.file !== config.file ||
+         459  				server.ram !== config.ram ||
+         460  				server.ram_mode !== normalizeRamMode(config.ram_mode) ||
+         461  				server.storage_limit !== config.storage_limit ||
+         462  				server.auto_backup_interval !== config.auto_backup_interval ||
+              [hid 11 additional lines]
+
+    High total complexity (count = 176)
+
+           1  import React from 'react';
+           2  import { toast } from 'sonner';
+           3  import { syncMserveJsonWithRepair } from '@/lib/mserve-sync';
+           4  import { mapSyncedConfigToServer } from '@/lib/mserve-server-mapper';
+           5  import { type MserveJsonProps, type MserveStats, type Provider } from '@/lib/mserve-schema';
+           6  import { createProvider, isProxyProvider } from '@/lib/server-provider';
+              [hid 614 additional lines]
+
+    Function with high complexity (count = 28): mergeStatsPatch
+
+         218  const mergeStatsPatch = (current: MserveStats, patch: Partial<MserveStats>): MserveStats => ({
+         219  	online: typeof patch.online === 'boolean' ? patch.online : current.online,
+         220  	players_online:
+         221  		patch.players_online === undefined ? current.players_online : toNullableNumber(patch.players_online),
+         222  	players_max: patch.players_max === undefined ? current.players_max : toNullableNumber(patch.players_max),
+         223  	server_version:
+              [hid 20 additional lines]
+
+    Function with high complexity (count = 73): ServersProvider
+
+         409  export const ServersProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+         410  	const [servers, setServers] = React.useState<Server[]>([]);
+         411  	const [isReady, setIsReady] = React.useState(false);
+         412  	const lastPersistedRef = React.useRef<string | null>(null);
+         413  	const serversRef = React.useRef(servers);
+         414  	serversRef.current = servers;
+              [hid 197 additional lines]
+
+
+src/data/user.tsx
+    High total complexity (count = 50)
+
+           1  import React from 'react';
+           2  import { hasLocalStorage, readStoredJson, toDate, writeStoredString } from '@/lib/local-storage';
+           3  
+           4  /** Experience tiers, from fewest to most options shown. */
+           5  export const EXPERIENCE_LEVELS = ['beginner', 'standard', 'advanced'] as const;
+           6  export type ExperienceLevel = (typeof EXPERIENCE_LEVELS)[number];
+              [hid 329 additional lines]
+
+
+src/hooks/use-storage-recommendation.ts
+    Function with many returns (count = 7): useStorageRecommendation
+
+          54  export function useStorageRecommendation(path: string): StorageRecommendationState {
+          55  	const { servers } = useServers();
+          56  	const target = path.trim();
+          57  	const [disk, setDisk] = React.useState<DiskSpace | null>(null);
+          58  	const [isUnavailable, setIsUnavailable] = React.useState(false);
+          59  	const [mounts, setMounts] = React.useState<{ key: string; byDirectory: Record<string, string> }>({
+              [hid 72 additional lines]
+
+    Function with high complexity (count = 26): useStorageRecommendation
+
+          54  export function useStorageRecommendation(path: string): StorageRecommendationState {
+          55  	const { servers } = useServers();
+          56  	const target = path.trim();
+          57  	const [disk, setDisk] = React.useState<DiskSpace | null>(null);
+          58  	const [isUnavailable, setIsUnavailable] = React.useState(false);
+          59  	const [mounts, setMounts] = React.useState<{ key: string; byDirectory: Record<string, string> }>({
+              [hid 72 additional lines]
+
+
+src/lib/console-events.ts
+    High total complexity (count = 56)
+
+           1  /**
+           2   * Turns raw server console lines into the beginner "Activity" feed: a pure
+           3   * pattern library over the `server-output` lines the terminal hook stores
+           4   * (`[stdout] …`, `[stderr] …`, `[system] …`, `> command`).
+           5   *
+           6   * Only lines matching a known pattern become events; everything else is hidden
+              [hid 373 additional lines]
+
+
+src/lib/java-compatibility.ts
+    Function with many returns (count = 7): parseMinecraftVersion
+
+          22  const parseMinecraftVersion = (version?: string | null): ParsedMinecraftVersion | null => {
+          23  	if (!version) return null;
+          24  	const normalized = version.trim().toLowerCase();
+          25  	if (!normalized) return null;
+          26  
+          27  	// Modern year-based snapshots: 26w03a. Checked before the legacy scheme so a
+              [hid 38 additional lines]
+
+    Function with many returns (count = 6): requirementFromMinecraftVersion
+
+          67  const requirementFromMinecraftVersion = (version: ParsedMinecraftVersion): JavaRequirement => {
+          68  	if (version.major >= 26) {
+          69  		return {
+          70  			minimumMajor: 25,
+          71  			recommendedMajor: 25,
+          72  			confidence: 'high',
+              [hid 53 additional lines]
+
+    High total complexity (count = 66)
+
+           1  import { resolveProvider } from '@/lib/server-provider';
+           2  
+           3  type JavaCompatibilityConfidence = 'high' | 'medium';
+           4  
+           5  export type JavaCompatibilityStatus = 'compatible' | 'needs-upgrade' | 'unknown';
+           6  
+              [hid 211 additional lines]
+
+    Function with high complexity (count = 42): parseMinecraftVersion
+
+          22  const parseMinecraftVersion = (version?: string | null): ParsedMinecraftVersion | null => {
+          23  	if (!version) return null;
+          24  	const normalized = version.trim().toLowerCase();
+          25  	if (!normalized) return null;
+          26  
+          27  	// Modern year-based snapshots: 26w03a. Checked before the legacy scheme so a
+              [hid 38 additional lines]
+
+
+src/lib/motd-background.ts
+    Function with high complexity (count = 23): buildMotdBackgroundGrid
+
+          29  export const buildMotdBackgroundGrid = (seed = 0x6d73): string[][] => {
+          30  	const random = createRandom(seed);
+          31  	const pickColor = () => {
+          32  		let roll = random() * TOTAL_WEIGHT;
+          33  		for (let index = 0; index < PALETTE.length; index += 1) {
+          34  			roll -= WEIGHTS[index];
+              [hid 20 additional lines]
+
+
+src/lib/motd-format.ts
+    Function with many returns (count = 13): parseMiniMessageOpeningTag
+
+         374  const parseMiniMessageOpeningTag = (
+         375  	tag: string,
+         376  ):
+         377  	| { kind: 'color'; style: MotdPreviewStyle }
+         378  	| { kind: 'shadow'; style: MotdPreviewStyle }
+         379  	| { kind: MotdDecorationKey; style: MotdPreviewStyle }
+              [hid 60 additional lines]
+
+    Function with many returns (count = 8): closeMiniMessageFrame
+
+         441  const closeMiniMessageFrame = (
+         442  	stack: Array<{ kind: string; style: MotdPreviewStyle; effect?: MotdPreviewEffect }>,
+         443  	name: string,
+         444  ) => {
+         445  	if (name === 'reset') {
+         446  		stack.splice(1);
+              [hid 42 additional lines]
+
+    High total complexity (count = 265)
+
+           1  export type MotdFormat = 'legacy' | 'minimessage';
+           2  
+           3  export type MotdAlignment = 'left' | 'center' | 'right';
+           4  
+           5  export type MotdDecorationKey = 'bold' | 'italic' | 'underlined' | 'strikethrough' | 'obfuscated';
+           6  
+              [hid 615 additional lines]
+
+    Function with high complexity (count = 18): resolveShadowColor
+
+         162  const resolveShadowColor = (value: string | undefined, alpha = 0.25): string | undefined => {
+         163  	if (!value) return undefined;
+         164  	const normalized = value.trim().toLowerCase();
+         165  	if (!normalized) return undefined;
+         166  
+         167  	if (normalized.startsWith('#')) {
+              [hid 14 additional lines]
+
+    Function with high complexity (count = 29): parseLegacyPreviewLine
+
+         284  const parseLegacyPreviewLine = (line: string): MotdPreviewLine => {
+         285  	const runs: MotdPreviewRun[] = [];
+         286  	let style = baseMotdStyle();
+         287  	let buffer = '';
+         288  
+         289  	const flush = () => {
+              [hid 47 additional lines]
+
+    Function with high complexity (count = 23): parseMiniMessageEffect
+
+         338  const parseMiniMessageEffect = (tagName: string, args: string[]): MotdPreviewEffect | null => {
+         339  	const tag = args.length > 0 ? `${tagName}:${args.join(':')}` : tagName;
+         340  
+         341  	if (tagName === 'rainbow' || tagName === 'pride') {
+         342  		const first = args[0] ?? '';
+         343  		const reverse = first.includes('!');
+              [hid 29 additional lines]
+
+    Function with high complexity (count = 40): parseMiniMessageOpeningTag
+
+         374  const parseMiniMessageOpeningTag = (
+         375  	tag: string,
+         376  ):
+         377  	| { kind: 'color'; style: MotdPreviewStyle }
+         378  	| { kind: 'shadow'; style: MotdPreviewStyle }
+         379  	| { kind: MotdDecorationKey; style: MotdPreviewStyle }
+              [hid 60 additional lines]
+
+    Function with high complexity (count = 19): closeMiniMessageFrame
+
+         441  const closeMiniMessageFrame = (
+         442  	stack: Array<{ kind: string; style: MotdPreviewStyle; effect?: MotdPreviewEffect }>,
+         443  	name: string,
+         444  ) => {
+         445  	if (name === 'reset') {
+         446  		stack.splice(1);
+              [hid 42 additional lines]
+
+    Function with high complexity (count = 61): parseMiniMessagePreviewLine
+
+         490  const parseMiniMessagePreviewLine = (line: string): MotdPreviewLine => {
+         491  	const runs: MotdPreviewRun[] = [];
+         492  	const stack: Array<{ kind: string; style: MotdPreviewStyle; effect?: MotdPreviewEffect }> = [
+         493  		{ kind: 'base', style: baseMotdStyle() },
+         494  	];
+         495  	let buffer = '';
+              [hid 89 additional lines]
+
+
+src/lib/network-config-engine.ts
+    High total complexity (count = 132)
+
+           1  /**
+           2   * The engine that turns a {@link ManagedNetwork} into concrete config-file
+           3   * edits and writes them. It reuses the app's existing config parsers/serializers
+           4   * and Tauri file commands so the network system stays consistent with the
+           5   * standalone config editors.
+           6   */
+              [hid 503 additional lines]
+
+    Function with high complexity (count = 19): buildPaperGlobalChange
+
+         167  const buildPaperGlobalChange = (
+         168  	server: Server,
+         169  	secret: string,
+         170  	existing: string | null,
+         171  ): NetworkFileChange | null => {
+         172  	const parsed = existing ? (parseYaml(existing) as Record<string, unknown> | null) : null;
+              [hid 36 additional lines]
+
+    Function with high complexity (count = 40): buildVelocityChange
+
+         210  const buildVelocityChange = (
+         211  	proxy: Server,
+         212  	network: ManagedNetwork,
+         213  	members: { member: NetworkMember; server: Server }[],
+         214  	aliasMap: Map<string, string>,
+         215  	existing: string | null,
+              [hid 94 additional lines]
+
+    Function with high complexity (count = 22): planNetworkApply
+
+         339  export const planNetworkApply = async (
+         340  	network: ManagedNetwork,
+         341  	servers: Server[],
+         342  ): Promise<NetworkApplyPlan> => {
+         343  	const byId = serverMapById(servers);
+         344  	const proxy = network.proxyServerId ? byId.get(network.proxyServerId) : undefined;
+              [hid 40 additional lines]
+
+    Function with high complexity (count = 26): diagnoseNetwork
+
+         401  export const diagnoseNetwork = (
+         402  	network: ManagedNetwork,
+         403  	servers: Server[],
+         404  	allNetworks: ManagedNetwork[] = [],
+         405  ): NetworkDiagnostic[] => {
+         406  	const byId = serverMapById(servers);
+              [hid 90 additional lines]
+
+
+src/lib/network-schema.ts
+    High total complexity (count = 81)
+
+           1  /**
+           2   * Schema + helpers for server "networks": a proxy (Velocity) plus the backend
+           3   * servers wired behind it. A network is the source of truth the app uses to
+           4   * automatically assign backend ports and write Velocity modern-forwarding config
+           5   * across the proxy and each backend. See {@link file://./network-config-engine.ts}.
+           6   */
+              [hid 263 additional lines]
+
+    Function with high complexity (count = 21): assignMemberPorts
+
+         178  const assignMemberPorts = (
+         179  	members: NetworkMember[],
+         180  	basePort: number,
+         181  	reserved: number[] = [],
+         182  ): NetworkMember[] => {
+         183  	const used = new Set<number>(reserved.filter((port) => port >= 1 && port <= 65535));
+              [hid 21 additional lines]
+
+
+src/lib/player-actions.ts
+    Function with many returns (count = 10): buildPlayerActionCommand
+
+          78  export const buildPlayerActionCommand = (action: PlayerAction, player: string): string | null => {
+          79  	if (!isValidPlayerName(player)) return null;
+          80  	switch (action.kind) {
+          81  		case 'op':
+          82  			return `op ${player}`;
+          83  		case 'deop':
+              [hid 17 additional lines]
+
+    Function with many returns (count = 9): describePlayerAction
+
+         103  export const describePlayerAction = (action: PlayerAction, player: string): string => {
+         104  	switch (action.kind) {
+         105  		case 'op':
+         106  			return `${player} is now an operator.`;
+         107  		case 'deop':
+         108  			return `${player} is no longer an operator.`;
+              [hid 16 additional lines]
+
+
+src/lib/server-controls.ts
+    Found 20 lines of similar code in 2 locations (mass = 108)
+
+         141  export const waitForServerReady = async (
+         142  	server: Pick<Server, 'directory'>,
+         143  	options?: { timeoutMs?: number; pollMs?: number },
+         144  ): Promise<boolean> => {
+         145  	const timeoutMs = options?.timeoutMs ?? 120_000;
+         146  	const pollMs = options?.pollMs ?? 1500;
+              [hid 14 additional lines]
+        also found at src/lib/server-controls.ts
+
+    Found 20 lines of similar code in 2 locations (mass = 108)
+
+         167  export const waitForServerStopped = async (
+         168  	server: Pick<Server, 'directory'>,
+         169  	options?: { timeoutMs?: number; pollMs?: number },
+         170  ): Promise<boolean> => {
+         171  	const timeoutMs = options?.timeoutMs ?? 30_000;
+         172  	const pollMs = options?.pollMs ?? 500;
+              [hid 14 additional lines]
+        also found at src/lib/server-controls.ts
+
+
+src/lib/server-item-filters.ts
+    Function with many returns (count = 10): filterServerItems
+
+          39  export const filterServerItems = <T extends FilterableItem>(items: readonly T[], query: ServerItemQuery): T[] => {
+          40  	const term = query.search.trim().toLowerCase();
+          41  
+          42  	const filtered = items.filter((item) => {
+          43  		if (term) {
+          44  			const name = (item.name ?? '').toLowerCase();
+              [hid 27 additional lines]
+
+    Function with high complexity (count = 35): filterServerItems
+
+          39  export const filterServerItems = <T extends FilterableItem>(items: readonly T[], query: ServerItemQuery): T[] => {
+          40  	const term = query.search.trim().toLowerCase();
+          41  
+          42  	const filtered = items.filter((item) => {
+          43  		if (term) {
+          44  			const name = (item.name ?? '').toLowerCase();
+              [hid 27 additional lines]
+
+
+src/lib/server-security-audit.ts
+    Function with high complexity (count = 41): auditServerProperties
+
+          61  export const auditServerProperties = (
+          62  	props: Map<string, string>,
+          63  	ctx: SecurityAuditContext,
+          64  ): SecurityFinding[] => {
+          65  	const findings: SecurityFinding[] = [];
+          66  
+              [hid 218 additional lines]
+
+    Found 17 lines of similar code in 3 locations (mass = 75)
+
+          77  	} else if (!isTrue(onlineMode)) {
+          78  		findings.push({
+          79  			id: 'online-mode',
+          80  			severity: 'critical',
+          81  			title: 'Online mode is off',
+          82  			explanation:
+              [hid 11 additional lines]
+        also found at src/lib/server-security-audit.ts
+        also found at src/lib/server-security-audit.ts
+
+    Found 17 lines of similar code in 3 locations (mass = 75)
+
+         138  	if (!isTrue(secureProfile)) {
+         139  		findings.push({
+         140  			id: 'enforce-secure-profile',
+         141  			severity: 'warn',
+         142  			title: 'Secure chat profiles are not enforced',
+         143  			explanation:
+              [hid 11 additional lines]
+        also found at src/lib/server-security-audit.ts
+        also found at src/lib/server-security-audit.ts
+
+    Found 18 lines of similar code in 3 locations (mass = 75)
+
+         178  	if (!isTrue(preventProxy)) {
+         179  		findings.push({
+         180  			id: 'prevent-proxy-connections',
+         181  			severity: 'info',
+         182  			title: 'Proxy/VPN connections are allowed',
+         183  			explanation:
+              [hid 12 additional lines]
+        also found at src/lib/server-security-audit.ts
+        also found at src/lib/server-security-audit.ts
+
+
+src/lib/server-start-recovery.ts
+    Function with many returns (count = 7): recoverFromBootCrash
+
+         118  export const recoverFromBootCrash = async (
+         119  	recovery: StartRecovery,
+         120  	server: RecoveryServer,
+         121  	env: RecoveryEnvironment,
+         122  ): Promise<RecoveryOutcome> => {
+         123  	if (recovery.everRunning) return { kind: 'none' };
+              [hid 60 additional lines]
+
+    Function with high complexity (count = 24): recoverFromBootCrash
+
+         118  export const recoverFromBootCrash = async (
+         119  	recovery: StartRecovery,
+         120  	server: RecoveryServer,
+         121  	env: RecoveryEnvironment,
+         122  ): Promise<RecoveryOutcome> => {
+         123  	if (recovery.everRunning) return { kind: 'none' };
+              [hid 60 additional lines]
+
+
+src/lib/server-telemetry.ts
+    Function with many returns (count = 6): mapRuntimeStateToStatus
+
+          22  export const mapRuntimeStateToStatus = (state: ServerRuntimeState): ServerStatus => {
+          23  	switch (state) {
+          24  		case 'starting':
+          25  			return 'starting';
+          26  		case 'online':
+          27  		case 'running-external':
+              [hid 12 additional lines]
+
+
+src/lib/server-update-service.ts
+    Function with many returns (count = 6): checkServerJarUpdate
+
+         134  export const checkServerJarUpdate = async (provider: Provider): Promise<ServerUpdateCheck> => {
+         135  	const descriptor = getProviderDescriptor(provider.name);
+         136  	if (!descriptor) {
+         137  		return { status: 'unsupported', reason: 'This provider does not support update checks.' };
+         138  	}
+         139  	// Updating means re-running the installer (Forge), not swapping in a jar.
+              [hid 67 additional lines]
+
+    High total complexity (count = 64)
+
+           1  import { type Provider, type ProviderName } from '@/lib/mserve-schema';
+           2  import { getProviderDescriptor, getProviderDisplayName } from '@/lib/server-provider';
+           3  import {
+           4  	fetchJarRows,
+           5  	resolveJarRow,
+           6  	type JarStability,
+              [hid 226 additional lines]
+
+
+src/lib/telemetry-alerts.ts
+    Function with many parameters (count = 6): stepWatch
+
+          88  const stepWatch = (
+          89  	watch: MetricWatch,
+          90  	isBad: boolean,
+          91  	isRecovered: boolean,
+          92  	now: number,
+          93  	options: TelemetryAlertOptions,
+              [hid 2 additional lines]
+
+
+src/lib/toml-patch.ts
+    Function with many returns (count = 7): patchTomlText
+
+         147  export const patchTomlText = (original: string, next: TomlTable): string | null => {
+         148  	let previous: TomlTable;
+         149  	try {
+         150  		previous = TOML.parse(original);
+         151  	} catch {
+         152  		return null;
+              [hid 65 additional lines]
+
+    High total complexity (count = 135)
+
+           1  import * as TOML from '@iarna/toml';
+           2  
+           3  type TomlTable = Record<string, unknown>;
+           4  
+           5  type KeyLocation = {
+           6  	/** First and last line of the `key = value` entry (values can span lines). */
+              [hid 212 additional lines]
+
+    Function with high complexity (count = 36): indexDocument
+
+          69  const indexDocument = (lines: string[]) => {
+          70  	const sections = new Map<string, Section>([['', { header: -1, lastEntry: -1, keys: new Map() }]]);
+          71  	let current: Section | null = sections.get('') ?? null;
+          72  
+          73  	for (let index = 0; index < lines.length; index += 1) {
+          74  		const line = lines[index];
+              [hid 37 additional lines]
+
+    Function with high complexity (count = 27): diffRoots
+
+         116  const diffRoots = (previous: TomlTable, next: TomlTable): Edit[] | null => {
+         117  	const edits: Edit[] = [];
+         118  	const diffTable = (section: string, before: TomlTable, after: TomlTable) => {
+         119  		for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+         120  			const had = Object.prototype.hasOwnProperty.call(before, key);
+         121  			const has = Object.prototype.hasOwnProperty.call(after, key);
+              [hid 18 additional lines]
+
+    Function with high complexity (count = 20): diffTable
+
+         118  	const diffTable = (section: string, before: TomlTable, after: TomlTable) => {
+         119  		for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+         120  			const had = Object.prototype.hasOwnProperty.call(before, key);
+         121  			const has = Object.prototype.hasOwnProperty.call(after, key);
+         122  			const beforeValue = before[key];
+         123  			const afterValue = after[key];
+              [hid 14 additional lines]
+
+    Function with high complexity (count = 58): patchTomlText
+
+         147  export const patchTomlText = (original: string, next: TomlTable): string | null => {
+         148  	let previous: TomlTable;
+         149  	try {
+         150  		previous = TOML.parse(original);
+         151  	} catch {
+         152  		return null;
+              [hid 65 additional lines]
+
+
+src/lib/utils.ts
+    Function with many returns (count = 6): formatUptime
+
+         100  export const formatUptime = (since: Date | null | undefined): string | null => {
+         101  	if (!since) return null;
+         102  	const diff = Date.now() - since.getTime();
+         103  	if (diff < 0) return 'Now';
+         104  	const { days, hours, minutes } = getDurationParts(diff);
+         105  	if (days > 0) return `${days}d ${hours}h`;
+              [hid 4 additional lines]
+
+
+src/pages/Feedback.tsx
+    Function with high complexity (count = 22): Feedback
+
+          47  const Feedback: React.FC = () => {
+          48  	const [mode, setMode] = React.useState<FeedbackMode>('bug');
+          49  	const [description, setDescription] = React.useState('');
+          50  	const [steps, setSteps] = React.useState('');
+          51  	const [version, setVersion] = React.useState<string | null>(null);
+          52  
+              [hid 165 additional lines]
+
+
+src/pages/Network.tsx
+    Function with many returns (count = 7): NetworkPage
+
+          85  const NetworkPage: React.FC = () => {
+          86  	const { servers, isReady: serversReady } = useServers();
+          87  	const { networks, isReady: networksReady, createNetwork, updateNetwork, removeNetwork } = useNetworks();
+          88  
+          89  	// A dashboard network shortcut passes the target network id via router state.
+          90  	const location = useLocation();
+              [hid 289 additional lines]
+
+    High total complexity (count = 92)
+
+           1  import React from 'react';
+           2  import { useLocation } from 'react-router-dom';
+           3  import { m } from 'motion/react';
+           4  import {
+           5  	ChevronDown,
+           6  	Loader2,
+              [hid 376 additional lines]
+
+    Function with high complexity (count = 89): NetworkPage
+
+          85  const NetworkPage: React.FC = () => {
+          86  	const { servers, isReady: serversReady } = useServers();
+          87  	const { networks, isReady: networksReady, createNetwork, updateNetwork, removeNetwork } = useNetworks();
+          88  
+          89  	// A dashboard network shortcut passes the target network id via router state.
+          90  	const location = useLocation();
+              [hid 289 additional lines]
+
+
+src/pages/Server.tsx
+    Function with many returns (count = 10): Server
+
+          60  const Server: React.FC = () => {
+          61  	const navigate = useNavigate();
+          62  	const { serverId: routeServerId, tab: routeTab } = useParams();
+          63  	const resolvedServerId = routeServerId ? decodeURIComponent(routeServerId) : undefined;
+          64  	const { user } = useUser();
+          65  	const { isBeginner } = useExperience();
+              [hid 467 additional lines]
+
+    High total complexity (count = 81)
+
+           1  import React from 'react';
+           2  import { Link, useNavigate, useParams } from 'react-router-dom';
+           3  import { isStoppedStatus, useServers } from '@/data/servers';
+           4  import { useExperience, useUser } from '@/data/user';
+           5  import { useNetworks } from '@/data/networks';
+           6  import { Button } from '@/components/ui/button';
+              [hid 529 additional lines]
+
+    Function with high complexity (count = 81): Server
+
+          60  const Server: React.FC = () => {
+          61  	const navigate = useNavigate();
+          62  	const { serverId: routeServerId, tab: routeTab } = useParams();
+          63  	const resolvedServerId = routeServerId ? decodeURIComponent(routeServerId) : undefined;
+          64  	const { user } = useUser();
+          65  	const { isBeginner } = useExperience();
+              [hid 467 additional lines]
+
+    Found 16 lines of similar code in 3 locations (mass = 67)
+
+         446  				{activeTab === 'statistics' && <ServerStatisticsTab server={server} />}
+         447  
+         448  				{activeTab === 'plugins' && providerCapabilities.kind !== 'vanilla' && (
+         449  					<ServerItemList
+         450  						icon={<Plug />}
+         451  						type='plugin'
+              [hid 10 additional lines]
+        also found at src/pages/Server.tsx
+        also found at src/pages/Server.tsx
+
+    Found 15 lines of similar code in 3 locations (mass = 67)
+
+         461  				)}
+         462  				{activeTab === 'mods' && providerCapabilities.kind === 'modded' && (
+         463  					<ServerItemList
+         464  						icon={<Blocks />}
+         465  						type='mod'
+         466  						serverDirectory={server.directory}
+              [hid 9 additional lines]
+        also found at src/pages/Server.tsx
+        also found at src/pages/Server.tsx
+
+    Found 15 lines of similar code in 3 locations (mass = 67)
+
+         488  				)}
+         489  				{activeTab === 'datapacks' && providerCapabilities.kind !== 'proxy' && (
+         490  					<ServerItemList
+         491  						icon={<Package />}
+         492  						type='datapack'
+         493  						serverDirectory={server.directory}
+              [hid 9 additional lines]
+        also found at src/pages/Server.tsx
+        also found at src/pages/Server.tsx
+
+
+src/pages/create-server/CreateServerContext.tsx
+    Function with many returns (count = 11): isFormDirty
+
+         104  const isFormDirty = (form: ServerSetupFormData, serverName: string) => {
+         105  	if (serverName.trim().length > 0) return true;
+         106  	if (form.file !== DEFAULT_FORM.file) return true;
+         107  	if (form.ram !== DEFAULT_FORM.ram) return true;
+         108  	if (form.ram_mode !== DEFAULT_FORM.ram_mode) return true;
+         109  	if (form.auto_restart !== DEFAULT_FORM.auto_restart) return true;
+              [hid 7 additional lines]
+
+    Function with many returns (count = 30): CreateServerProvider
+
+         163  export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+         164  	const navigate = useNavigate();
+         165  	const { servers, addServer } = useServers();
+         166  	const { user, updateUserField } = useUser();
+         167  	const [form, setForm] = React.useState<ServerSetupFormData>(DEFAULT_FORM);
+         168  	// The slide navigation reads the provider synchronously (it decides which
+              [hid 609 additional lines]
+
+    High total complexity (count = 185)
+
+           1  import * as React from 'react';
+           2  import { invoke } from '@tauri-apps/api/core';
+           3  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+           4  import { useNavigate } from 'react-router-dom';
+           5  import { toast } from 'sonner';
+           6  import { useJavaRuntimes } from '@/data/java-runtimes';
+              [hid 781 additional lines]
+
+    Function with high complexity (count = 20): isFormDirty
+
+         104  const isFormDirty = (form: ServerSetupFormData, serverName: string) => {
+         105  	if (serverName.trim().length > 0) return true;
+         106  	if (form.file !== DEFAULT_FORM.file) return true;
+         107  	if (form.ram !== DEFAULT_FORM.ram) return true;
+         108  	if (form.ram_mode !== DEFAULT_FORM.ram_mode) return true;
+         109  	if (form.auto_restart !== DEFAULT_FORM.auto_restart) return true;
+              [hid 7 additional lines]
+
+    Function with high complexity (count = 147): CreateServerProvider
+
+         163  export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+         164  	const navigate = useNavigate();
+         165  	const { servers, addServer } = useServers();
+         166  	const { user, updateUserField } = useUser();
+         167  	const [form, setForm] = React.useState<ServerSetupFormData>(DEFAULT_FORM);
+         168  	// The slide navigation reads the provider synchronously (it decides which
+              [hid 609 additional lines]
+
+    Found 16 lines of similar code in 2 locations (mass = 89)
+
+         451  				const payload: InitServerPayload = {
+         452  					directory,
+         453  					create_directory_if_missing: true,
+         454  					adopt_existing_directory: true,
+         455  					file: installed.file,
+         456  					ram: clampRamGb(form.ram),
+              [hid 10 additional lines]
+        also found at src/pages/create-server/CreateServerContext.tsx
+
+    Found 16 lines of similar code in 2 locations (mass = 89)
+
+         527  					const payload: InitServerPayload = {
+         528  						directory,
+         529  						create_directory_if_missing: true,
+         530  						adopt_existing_directory: true,
+         531  						file: installed.file,
+         532  						ram: clampRamGb(form.ram),
+              [hid 10 additional lines]
+        also found at src/pages/create-server/CreateServerContext.tsx
+
+
+src/pages/create-server/slides/SlideVersion.tsx
+    Function with many returns (count = 16): SlideVersion
+
+          40  const SlideVersion: React.FC = () => {
+          41  	const {
+          42  		form,
+          43  		updateField,
+          44  		nextSlide,
+          45  		prevSlide,
+              [hid 472 additional lines]
+
+    Function with many returns (count = 11): onContinue
+
+         136  	const onContinue = async () => {
+         137  		if (isDownloading || !sourceMode) return;
+         138  
+         139  		if (sourceMode === 'modpack') {
+         140  			if (!modpack) {
+         141  				setError('Pick a modpack version to continue.');
+              [hid 113 additional lines]
+
+    High total complexity (count = 145)
+
+           1  import * as React from 'react';
+           2  import { invoke } from '@tauri-apps/api/core';
+           3  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+           4  import { open as openDialog } from '@tauri-apps/plugin-dialog';
+           5  import { ArrowLeft, ArrowRight, Download, FolderOpen } from 'lucide-react';
+           6  import { Button } from '@/components/ui/button';
+              [hid 514 additional lines]
+
+    Function with high complexity (count = 145): SlideVersion
+
+          40  const SlideVersion: React.FC = () => {
+          41  	const {
+          42  		form,
+          43  		updateField,
+          44  		nextSlide,
+          45  		prevSlide,
+              [hid 472 additional lines]
+
+    Function with high complexity (count = 43): onContinue
+
+         136  	const onContinue = async () => {
+         137  		if (isDownloading || !sourceMode) return;
+         138  
+         139  		if (sourceMode === 'modpack') {
+         140  			if (!modpack) {
+         141  				setError('Pick a modpack version to continue.');
+              [hid 113 additional lines]
+
+    Found 17 lines of similar code in 2 locations (mass = 74)
+
+         433  						</Field>
+         434  
+         435  						<Field>
+         436  							<Label htmlFor='create-server-mc-version'>Minecraft version</Label>
+         437  							<Input
+         438  								id='create-server-mc-version'
+              [hid 11 additional lines]
+        also found at src/pages/create-server/slides/SlideVersion.tsx
+
+    Found 17 lines of similar code in 2 locations (mass = 74)
+
+         449  						</Field>
+         450  
+         451  						<Field>
+         452  							<Label htmlFor='create-server-provider-version'>Provider version</Label>
+         453  							<Input
+         454  								id='create-server-provider-version'
+              [hid 11 additional lines]
+        also found at src/pages/create-server/slides/SlideVersion.tsx
+
+
+src/pages/create-server/wizard-java-section.tsx
+    Function with high complexity (count = 34): WizardJavaSection
+
+          77  const WizardJavaSection: React.FC<WizardJavaSectionProps> = ({ target, value, onChange, disabled }) => {
+          78  	const { runtimes, isLoading } = useJavaRuntimes();
+          79  	const { user } = useUser();
+          80  	const { isBeginner, isAdvanced } = useExperience();
+          81  	const { download, start } = useInlineJavaDownload();
+          82  
+              [hid 143 additional lines]
+
+
+src/pages/dashboard/activity-cluster.tsx
+    Function with high complexity (count = 40): ActivityCluster
+
+          35  const ActivityCluster: React.FC<Props> = ({ servers, activity }) => {
+          36  	const histogram = activity.hourHistogram;
+          37  	const maxBar = Math.max(1, ...histogram);
+          38  	const hasActivity = histogram.some((value) => value > 0);
+          39  
+          40  	// The single busiest server by peak players, and mean uptime across servers
+              [hid 110 additional lines]
+
+
+src/pages/dashboard/attention-items.ts
+    Function with high complexity (count = 35): buildAttentionItems
+
+          50  export const buildAttentionItems = ({ servers, storage, securityCriticals, now = Date.now() }: Input) => {
+          51  	const items: AttentionItem[] = [];
+          52  	const push = (server: Server, kind: AttentionKind, severity: AttentionSeverity, text: string) =>
+          53  		items.push({ id: `${kind}-${server.id}`, kind, severity, server, text });
+          54  
+          55  	for (const server of servers) {
+              [hid 39 additional lines]
+
+
+src/pages/dashboard/dashboard-metrics.tsx
+    Function with high complexity (count = 21): DashboardMetrics
+
+          31  const DashboardMetrics: React.FC<Props> = ({ servers, activity, storage, trailing }) => {
+          32  	const summary = React.useMemo(() => {
+          33  		const online = servers.filter((server) => server.status === 'online');
+          34  		const playersOnline = online.reduce((sum, server) => sum + (server.stats.players_online ?? 0), 0);
+          35  		const playersMax = online.reduce((sum, server) => sum + (server.stats.players_max ?? 0), 0);
+          36  		// Running servers count their live max heap (auto RAM picks it at each
+              [hid 77 additional lines]
+
+
+src/pages/dashboard/use-dashboard-activity.ts
+    Function with many returns (count = 6): useDashboardActivity
+
+         131  export const useDashboardActivity = (servers: Server[]): DashboardActivity => {
+         132  	const [byServer, setByServer] = React.useState<Map<string, ServerActivity>>(new Map());
+         133  	const [isLoading, setIsLoading] = React.useState(true);
+         134  
+         135  	// Only re-run when the *set* of servers changes, not on every stats tick.
+         136  	const serverIds = servers.map((server) => server.id);
+              [hid 57 additional lines]
+
+    High total complexity (count = 74)
+
+           1  /**
+           2   * Aggregates recent telemetry history across every server for the dashboard's
+           3   * activity metrics. For each server we pull a
+           4   * bucket-averaged 7-day window from the SQLite store (the same
+           5   * `get_server_telemetry_history` command the Statistics page uses) and derive:
+           6   *
+              [hid 188 additional lines]
+
+    Function with high complexity (count = 30): summarize
+
+          87  const summarize = (serverId: string, points: TelemetryHistoryPoint[]): ServerActivity => {
+          88  	const chart = toChartData(points);
+          89  	let onlineCount = 0;
+          90  	let sleepingCount = 0;
+          91  	let playerSum = 0;
+          92  	let playerSamples = 0;
+              [hid 37 additional lines]
+
+    Function with high complexity (count = 27): useDashboardActivity
+
+         131  export const useDashboardActivity = (servers: Server[]): DashboardActivity => {
+         132  	const [byServer, setByServer] = React.useState<Map<string, ServerActivity>>(new Map());
+         133  	const [isLoading, setIsLoading] = React.useState(true);
+         134  
+         135  	// Only re-run when the *set* of servers changes, not on every stats tick.
+         136  	const serverIds = servers.map((server) => server.id);
+              [hid 57 additional lines]
+
+
+src/pages/dashboard/use-dashboard-storage.ts
+    Function with high complexity (count = 24): useDashboardStorage
+
+          30  export const useDashboardStorage = (servers: Server[]): DashboardStorage => {
+          31  	const [byDirectory, setByDirectory] = React.useState<Map<string, ServerStorageInfo>>(new Map());
+          32  	const [isLoading, setIsLoading] = React.useState(true);
+          33  
+          34  	// Only re-run when the set of directories changes, not on every stats tick.
+          35  	const directoriesKey = servers.map((server) => server.directory).join('\n');
+              [hid 42 additional lines]
+
+
+src/pages/network/ApplyChangesDrawer.tsx
+    Complex binary expression
+
+         206  						disabled={loading || applying || !!error || changeCount === 0 || runtimeBlockers.length > 0}
+
+    Function with high complexity (count = 36): ApplyChangesDrawer
+
+          77  export const ApplyChangesDrawer: React.FC<ApplyChangesDrawerProps> = ({
+          78  	open,
+          79  	onOpenChange,
+          80  	network,
+          81  	servers,
+          82  	runtimeBlockers,
+              [hid 133 additional lines]
+
+
+src/pages/network/NetworkCanvas.tsx
+    Function with many parameters (count = 6): buildNodes
+
+          50  const buildNodes = (
+          51  	network: ManagedNetwork,
+          52  	byId: Map<string, Server>,
+          53  	diagnostics: NetworkDiagnostic[],
+          54  	selectedServerId: string | null,
+          55  	onRemoveMember: (serverId: string) => void,
+              [hid 2 additional lines]
+
+    Function with high complexity (count = 20): buildNodes
+
+          50  const buildNodes = (
+          51  	network: ManagedNetwork,
+          52  	byId: Map<string, Server>,
+          53  	diagnostics: NetworkDiagnostic[],
+          54  	selectedServerId: string | null,
+          55  	onRemoveMember: (serverId: string) => void,
+              [hid 57 additional lines]
+
+
+src/pages/network/NetworkInspector.tsx
+    High total complexity (count = 58)
+
+           1  import React from 'react';
+           2  import { Link } from 'react-router-dom';
+           3  import { toast } from 'sonner';
+           4  import {
+           5  	AlertCircle,
+           6  	AlertTriangle,
+              [hid 495 additional lines]
+
+    Function with high complexity (count = 49): NetworkInspector
+
+         167  export const NetworkInspector: React.FC<NetworkInspectorProps> = ({
+         168  	network,
+         169  	servers,
+         170  	diagnostics,
+         171  	onUpdate,
+         172  	onDelete,
+              [hid 328 additional lines]
+
+
+src/pages/network/nodes.tsx
+    Function with many returns (count = 7): tpsColorClass
+
+          41  const tpsColorClass = (tps: number | null): string | undefined => {
+          42  	if (tps === null || !Number.isFinite(tps) || tps <= 0) return undefined;
+          43  	if (tps <= 10) return 'text-red-800';
+          44  	if (tps <= 15) return 'text-red-400';
+          45  	if (tps <= 17) return 'text-orange-500';
+          46  	if (tps <= 18) return 'text-yellow-500';
+              [hid 3 additional lines]
+
+
+src/pages/network/use-network-orchestration.ts
+    High total complexity (count = 53)
+
+           1  /**
+           2   * Network-wide start/stop/restart with readiness-aware, role-ordered sequencing.
+           3   *
+           4   * - Start: backends (in `try` order) come up before the proxy. `sequential`
+           5   *   waits for each backend to actually report ready (telemetry ping) before the
+           6   *   next; `staged` starts all backends together, waits for all, then the proxy.
+              [hid 181 additional lines]
+
+    Function with high complexity (count = 53): useNetworkOrchestration
+
+          35  export const useNetworkOrchestration = (network: ManagedNetwork | null, servers: Server[]) => {
+          36  	const { setServerStatus, updateServerStats } = useServers();
+          37  	const resolveServerJava = useServerJavaResolver();
+          38  	const [busy, setBusy] = React.useState(false);
+          39  	const [progress, setProgress] = React.useState<OrchestrationProgress>(null);
+          40  
+              [hid 146 additional lines]
+
+
+src/pages/server/hooks/use-online-players.ts
+    Function with many returns (count = 7): useOnlinePlayers
+
+          25  export const useOnlinePlayers = ({ directory, enabled, playersOnline }: Args): Result => {
+          26  	const [data, setData] = React.useState<OnlinePlayers | null>(null);
+          27  	const [error, setError] = React.useState<string | null>(null);
+          28  	const inFlight = React.useRef(false);
+          29  	const queued = React.useRef(false);
+          30  	const activeRef = React.useRef(enabled);
+              [hid 49 additional lines]
+
+    Function with high complexity (count = 22): useOnlinePlayers
+
+          25  export const useOnlinePlayers = ({ directory, enabled, playersOnline }: Args): Result => {
+          26  	const [data, setData] = React.useState<OnlinePlayers | null>(null);
+          27  	const [error, setError] = React.useState<string | null>(null);
+          28  	const inFlight = React.useRef(false);
+          29  	const queued = React.useRef(false);
+          30  	const activeRef = React.useRef(enabled);
+              [hid 49 additional lines]
+
+
+src/pages/server/hooks/use-server-backup-actions.ts
+    Function with many returns (count = 16): useServerBackupActions
+
+          34  export const useServerBackupActions = ({
+          35  	server,
+          36  	serverId,
+          37  	isBusy,
+          38  	setIsBusy,
+          39  	updateServer,
+              [hid 227 additional lines]
+
+    High total complexity (count = 83)
+
+           1  import React from 'react';
+           2  import { invoke } from '@tauri-apps/api/core';
+           3  import { toast } from 'sonner';
+           4  import { isStoppedStatus, type Server, type ServerUpdate } from '@/data/servers';
+           5  import type { AutoBackupMode, BackupPolicy, BackupScopeItem } from '@/lib/mserve-schema';
+           6  import { BACKUP_STORAGE_LIMIT_ERROR_PREFIX, getBackupNameFromPath, notifyDeletedBackups } from '../server-utils';
+              [hid 261 additional lines]
+
+    Function with high complexity (count = 83): useServerBackupActions
+
+          34  export const useServerBackupActions = ({
+          35  	server,
+          36  	serverId,
+          37  	isBusy,
+          38  	setIsBusy,
+          39  	updateServer,
+              [hid 227 additional lines]
+
+
+src/pages/server/hooks/use-server-runtime.ts
+    Function with many returns (count = 54): useServerRuntime
+
+          76  export const useServerRuntime = ({
+          77  	server,
+          78  	serverId,
+          79  	isBusy,
+          80  	setIsBusy,
+          81  	terminalInput,
+              [hid 592 additional lines]
+
+    High total complexity (count = 293)
+
+           1  import React from 'react';
+           2  import { invoke } from '@tauri-apps/api/core';
+           3  import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+           4  import { toast } from 'sonner';
+           5  import type { Server, ServerStatus, ServerUpdate } from '@/data/servers';
+           6  import { stripAnsi, getErrorMessage } from '@/lib/utils';
+              [hid 668 additional lines]
+
+    Function with high complexity (count = 293): useServerRuntime
+
+          76  export const useServerRuntime = ({
+          77  	server,
+          78  	serverId,
+          79  	isBusy,
+          80  	setIsBusy,
+          81  	terminalInput,
+              [hid 592 additional lines]
+
+
+src/pages/server/hooks/use-server-terminal.ts
+    Function with many returns (count = 10): useServerTerminal
+
+          53  export const useServerTerminal = (storeKey: string) => {
+          54  	const [terminalLines, setTerminalLines] = React.useState<string[]>([]);
+          55  	const terminalOutputRef = React.useRef<HTMLDivElement>(null);
+          56  	const allLinesRef = React.useRef<string[]>([]);
+          57  	const pendingLinesRef = React.useRef<string[]>([]);
+          58  	const flushTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+              [hid 130 additional lines]
+
+    High total complexity (count = 75)
+
+           1  import React from 'react';
+           2  
+           3  // Lines kept per server, in memory and in localStorage. Only these are ever
+           4  // shown, and every server shares the origin's ~5 MB storage quota.
+           5  const TERMINAL_LINE_LIMIT = 400;
+           6  const TERMINAL_FLUSH_INTERVAL_MS = 120;
+              [hid 183 additional lines]
+
+    Function with high complexity (count = 58): useServerTerminal
+
+          53  export const useServerTerminal = (storeKey: string) => {
+          54  	const [terminalLines, setTerminalLines] = React.useState<string[]>([]);
+          55  	const terminalOutputRef = React.useRef<HTMLDivElement>(null);
+          56  	const allLinesRef = React.useRef<string[]>([]);
+          57  	const pendingLinesRef = React.useRef<string[]>([]);
+          58  	const flushTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+              [hid 130 additional lines]
+
+
+src/pages/server/hooks/use-server-tunnel.ts
+    Function with many returns (count = 6): useServerTunnel
+
+          29  export function useServerTunnel(directory: string): ServerTunnel {
+          30  	const [enabled, setEnabledState] = React.useState(false);
+          31  	const [status, setStatus] = React.useState<TunnelStatus>('disabled');
+          32  	const [address, setAddress] = React.useState<string | null>(null);
+          33  	const [error, setError] = React.useState<string | null>(null);
+          34  	const [message, setMessage] = React.useState<string | null>(null);
+              [hid 72 additional lines]
+
+    Function with high complexity (count = 23): useServerTunnel
+
+          29  export function useServerTunnel(directory: string): ServerTunnel {
+          30  	const [enabled, setEnabledState] = React.useState(false);
+          31  	const [status, setStatus] = React.useState<TunnelStatus>('disabled');
+          32  	const [address, setAddress] = React.useState<string | null>(null);
+          33  	const [error, setError] = React.useState<string | null>(null);
+          34  	const [message, setMessage] = React.useState<string | null>(null);
+              [hid 72 additional lines]
+
+
+src/pages/server/hooks/use-server-upnp.ts
+    Function with many returns (count = 6): useServerUpnp
+
+          26  export function useServerUpnp(directory: string): ServerUpnp {
+          27  	const [enabled, setEnabledState] = React.useState(false);
+          28  	const [status, setStatus] = React.useState<UpnpStatus>('disabled');
+          29  	const [address, setAddress] = React.useState<string | null>(null);
+          30  	const [error, setError] = React.useState<string | null>(null);
+          31  	const [busy, setBusy] = React.useState(false);
+              [hid 66 additional lines]
+
+    Function with high complexity (count = 18): useServerUpnp
+
+          26  export function useServerUpnp(directory: string): ServerUpnp {
+          27  	const [enabled, setEnabledState] = React.useState(false);
+          28  	const [status, setStatus] = React.useState<UpnpStatus>('disabled');
+          29  	const [address, setAddress] = React.useState<string | null>(null);
+          30  	const [error, setError] = React.useState<string | null>(null);
+          31  	const [busy, setBusy] = React.useState(false);
+              [hid 66 additional lines]
+
+
+src/pages/server/security/use-security-audit.ts
+    Function with high complexity (count = 21): useSecurityAudit
+
+          17  export const useSecurityAudit = (server: Server) => {
+          18  	const [findings, setFindings] = React.useState<SecurityFinding[]>([]);
+          19  	const [isLoading, setIsLoading] = React.useState(true);
+          20  	const [isApplying, setIsApplying] = React.useState(false);
+          21  
+          22  	const directory = server.directory;
+              [hid 62 additional lines]
+
+
+src/pages/server/server-backups-tab.tsx
+    Function with many returns (count = 7): BackupSettingsDrawer
+
+         127  const BackupSettingsDrawer: React.FC<{
+         128  	server: Server;
+         129  	open: boolean;
+         130  	onOpenChange: (open: boolean) => void;
+         131  	onSave: (settings: BackupSettingsUpdate) => Promise<void>;
+         132  }> = ({ server, open, onOpenChange, onSave }) => {
+              [hid 218 additional lines]
+
+    High total complexity (count = 93)
+
+           1  import React from 'react';
+           2  import {
+           3  	Archive,
+           4  	ArchiveRestore,
+           5  	Clock3,
+           6  	HardDrive,
+              [hid 654 additional lines]
+
+    Function with high complexity (count = 30): BackupSettingsDrawer
+
+         127  const BackupSettingsDrawer: React.FC<{
+         128  	server: Server;
+         129  	open: boolean;
+         130  	onOpenChange: (open: boolean) => void;
+         131  	onSave: (settings: BackupSettingsUpdate) => Promise<void>;
+         132  }> = ({ server, open, onOpenChange, onSave }) => {
+              [hid 218 additional lines]
+
+    Function with high complexity (count = 52): ServerBackupsTab
+
+         352  const ServerBackupsTab: React.FC<ServerBackupsTabProps> = ({
+         353  	backups,
+         354  	isBusy,
+         355  	isOnline,
+         356  	server,
+         357  	onCreateBackup,
+              [hid 300 additional lines]
+
+
+src/pages/server/server-list-settings-section.tsx
+    Function with high complexity (count = 26): ServerListSettingsSection
+
+          53  export function ServerListSettingsSection({ server, disabled, onPropertiesSaved }: Props) {
+          54  	const { isAdvanced } = useExperience();
+          55  	const directory = server.directory;
+          56  	const isProxy = isProxyProvider(server.provider);
+          57  	const [iconUrl, setIconUrl] = React.useState<string | null>(null);
+          58  	const [isIconBusy, setIsIconBusy] = React.useState(false);
+              [hid 142 additional lines]
+
+
+src/pages/server/server-overview-panel.tsx
+    High total complexity (count = 59)
+
+           1  import React from 'react';
+           2  import {
+           3  	Activity,
+           4  	Archive,
+           5  	ArrowDownToLine,
+           6  	ArrowUpCircle,
+              [hid 471 additional lines]
+
+    Function with high complexity (count = 59): ServerOverviewPanel
+
+         104  const ServerOverviewPanel: React.FC<Props> = ({
+         105  	server,
+         106  	javaInstallationDefault,
+         107  	javaRuntimes,
+         108  	isBusy,
+         109  	onStart,
+              [hid 365 additional lines]
+
+
+src/pages/server/server-players-panel.tsx
+    Function with many returns (count = 8): ServerPlayersPanel
+
+         182  const ServerPlayersPanel: React.FC<Props> = ({ directory, minecraftVersion, playersOnline, isBusy, className }) => {
+         183  	const { data, error, refresh } = useOnlinePlayers({ directory, enabled: true, playersOnline });
+         184  	const [isSending, setIsSending] = React.useState(false);
+         185  	const [banTarget, setBanTarget] = React.useState<string | null>(null);
+         186  	const [broadcast, setBroadcast] = React.useState('');
+         187  	const [keepInventory, setKeepInventory] = React.useState<boolean | null>(null);
+              [hid 200 additional lines]
+
+    Function with high complexity (count = 39): ServerPlayersPanel
+
+         182  const ServerPlayersPanel: React.FC<Props> = ({ directory, minecraftVersion, playersOnline, isBusy, className }) => {
+         183  	const { data, error, refresh } = useOnlinePlayers({ directory, enabled: true, playersOnline });
+         184  	const [isSending, setIsSending] = React.useState(false);
+         185  	const [banTarget, setBanTarget] = React.useState<string | null>(null);
+         186  	const [broadcast, setBroadcast] = React.useState('');
+         187  	const [keepInventory, setKeepInventory] = React.useState<boolean | null>(null);
+              [hid 200 additional lines]
+
+
+src/pages/server/server-settings-panel.tsx
+    Function with many returns (count = 7): ServerSettingsPanel
+
+         369  export default function ServerSettingsPanel({
+         370  	clearTerminalSession,
+         371  	server,
+         372  	javaRuntimes,
+         373  	isBusy,
+         374  	setIsBusy,
+              [hid 186 additional lines]
+
+    Function with high complexity (count = 29): ServerSettingsPanel
+
+         369  export default function ServerSettingsPanel({
+         370  	clearTerminalSession,
+         371  	server,
+         372  	javaRuntimes,
+         373  	isBusy,
+         374  	setIsBusy,
+              [hid 186 additional lines]
+
+
+src/pages/server/server-statistics-tab.tsx
+    Function with high complexity (count = 28): ServerStatisticsTab
+
+          69  const ServerStatisticsTab: React.FC<Props> = ({ server }) => {
+          70  	const [rangeKey, setRangeKey] = React.useState<TimeRangeKey>(DEFAULT_TIME_RANGE);
+          71  	const [ramUnit, setRamUnit] = React.useState<RamUnit>('pct');
+          72  
+          73  	const range = getTimeRange(rangeKey);
+          74  	const { supportsTpsCommand } = getServerProviderCapabilities(server.provider);
+              [hid 123 additional lines]
+
+
+src/pages/server/server-terminal-panel.tsx
+    Complex binary expression
+
+          76  						status === 'offline' ||
+          77  						status === 'closing' ||
+
+    Function with high complexity (count = 18): ServerTerminalPanel
+
+          21  const ServerTerminalPanel: React.FC<ServerTerminalPanelProps> = ({
+          22  	isVisible,
+          23  	isBusy,
+          24  	status,
+          25  	terminalLines,
+          26  	terminalInput,
+              [hid 99 additional lines]
+
+
+src/pages/server/stats/use-server-telemetry-history.ts
+    Function with many returns (count = 6): useServerTelemetryHistory
+
+          37  export const useServerTelemetryHistory = (
+          38  	serverId: string,
+          39  	rangeMs: number,
+          40  	options: Options = {},
+          41  ): Result => {
+          42  	const { maxPoints = DEFAULT_MAX_POINTS, refreshMs = DEFAULT_REFRESH_MS, enabled = true } = options;
+              [hid 57 additional lines]
+
+    Function with high complexity (count = 30): useServerTelemetryHistory
+
+          37  export const useServerTelemetryHistory = (
+          38  	serverId: string,
+          39  	rangeMs: number,
+          40  	options: Options = {},
+          41  ): Result => {
+          42  	const { maxPoints = DEFAULT_MAX_POINTS, refreshMs = DEFAULT_REFRESH_MS, enabled = true } = options;
+              [hid 57 additional lines]
+
+
+src/pages/server/tunnel-settings-section.tsx
+    Found 15 lines of similar code in 2 locations (mass = 94)
+
+          31  			{tunnel.status === 'online' && displayAddress ? (
+          32  				<div className='flex items-center gap-2 rounded-md border-2 bg-card px-3 py-1.5 text-sm dark:border-none dark:bg-secondary/50'>
+          33  					<Globe className='size-4 shrink-0 text-emerald-500' />
+          34  					<p className='text-muted-foreground select-none'>Public address:</p>
+          35  					<span className='font-mono text-emerald-500'>{displayAddress}</span>
+          36  					<Button
+              [hid 9 additional lines]
+        also found at src/pages/server/upnp-settings-section.tsx
+
+
+src/pages/server/upnp-settings-section.tsx
+    Found 15 lines of similar code in 2 locations (mass = 94)
+
+          18  		return (
+          19  			<div className='flex items-center gap-2 rounded-md border-2 bg-card px-3 py-1.5 text-sm dark:border-none dark:bg-secondary/50'>
+          20  				<Router className='size-4 shrink-0 text-emerald-500' />
+          21  				<p className='text-muted-foreground select-none'>Forwarded. Players join at:</p>
+          22  				<span className='font-mono text-emerald-500'>{address}</span>
+          23  				<Button
+              [hid 9 additional lines]
+        also found at src/pages/server/tunnel-settings-section.tsx
+
+
+src/pages/settings/hooks/use-app-update.ts
+    Function with many returns (count = 10): reducer
+
+          39  const reducer = (state: State, action: Action): State => {
+          40  	switch (action.type) {
+          41  		case 'setDesktopMode':
+          42  			return {
+          43  				...state,
+          44  				isDesktopApp: action.isDesktopApp,
+              [hid 57 additional lines]
+
+    Function with many returns (count = 8): useAppUpdate
+
+         103  export const useAppUpdate = () => {
+         104  	const [state, dispatch] = React.useReducer(reducer, initialState);
+         105  
+         106  	React.useEffect(() => {
+         107  		if (!isTauri()) {
+         108  			dispatch({
+              [hid 90 additional lines]
+
+    Function with high complexity (count = 26): useAppUpdate
+
+         103  export const useAppUpdate = () => {
+         104  	const [state, dispatch] = React.useReducer(reducer, initialState);
+         105  
+         106  	React.useEffect(() => {
+         107  		if (!isTauri()) {
+         108  			dispatch({
+              [hid 90 additional lines]
+
+
+src/pages/settings/settings-data-section.tsx
+    Function with many returns (count = 6): SettingsDataSection
+
+          28  const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllData, canClearAllData }) => {
+          29  	const { user, updateUserField } = useUser();
+          30  	const [serversRootPath, setServersRootPath] = React.useState(user.servers_root_path);
+          31  	const [defaultServersRootPath, setDefaultServersRootPath] = React.useState('');
+          32  
+          33  	React.useEffect(() => {
+              [hid 114 additional lines]
+
+    Function with high complexity (count = 21): SettingsDataSection
+
+          28  const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllData, canClearAllData }) => {
+          29  	const { user, updateUserField } = useUser();
+          30  	const [serversRootPath, setServersRootPath] = React.useState(user.servers_root_path);
+          31  	const [defaultServersRootPath, setDefaultServersRootPath] = React.useState('');
+          32  
+          33  	React.useEffect(() => {
+              [hid 114 additional lines]
+
+
+src/pages/settings/settings-update-section.tsx
+    Function with high complexity (count = 18): SettingsUpdateSection
+
+          31  const SettingsUpdateSection: React.FC<SettingsUpdateSectionProps> = ({
+          32  	currentVersion,
+          33  	isVersionReady,
+          34  	updateMessage,
+          35  	errorMessage,
+          36  	isCheckingUpdate,
+              [hid 65 additional lines]
+
+
+src/pages/setup/automatic-forward.tsx
+    Function with high complexity (count = 23): AutomaticForward
+
+          22  export const AutomaticForward: React.FC<{ portIsValid: boolean; onDone: () => void }> = ({
+          23  	portIsValid,
+          24  	onDone,
+          25  }) => {
+          26  	const { data, updateData, choosePath } = useSetup();
+          27  	// Coming back to the slide keeps an earlier success.
+              [hid 79 additional lines]
+
+
+src-tauri/src/app/commands/items.rs
+    Function with many returns (count = 6): export_server_world_blocking
+
+          41  fn export_server_world_blocking(payload: &ItemActionPayload) -> Result<ExportWorldResult, String> {
+          42      if payload.item_type != "world" {
+          43          return Err("Export is only supported for worlds.".to_string());
+          44      }
+          45  
+          46      let directory = PathBuf::from(payload.directory.trim());
+              [hid 36 additional lines]
+
+    Function with many returns (count = 6): upload_server_item_blocking
+
+         108  fn upload_server_item_blocking(payload: &UploadItemPayload) -> Result<(), String> {
+         109      let server_directory = PathBuf::from(payload.directory.trim());
+         110      if !server_directory.exists() || !server_directory.is_dir() {
+         111          return Err("Server directory does not exist.".to_string());
+         112      }
+         113  
+              [hid 61 additional lines]
+
+
+src-tauri/src/app/commands/java.rs
+    High total complexity (count = 69)
+
+           1  use super::super::support::no_window_command;
+           2  use super::super::{JavaRuntimeDetectionResult, JavaRuntimeInfo};
+           3  use super::run_blocking;
+           4  use std::collections::HashSet;
+           5  use std::env;
+           6  use std::path::{Path, PathBuf};
+              [hid 484 additional lines]
+
+    Function with high complexity (count = 20): extract_java_version
+
+         301  fn extract_java_version(version_output: &str) -> Option<String> {
+         302      for line in version_output.lines() {
+         303          if !line.to_ascii_lowercase().contains("version") {
+         304              continue;
+         305          }
+         306  
+              [hid 32 additional lines]
+
+
+src-tauri/src/app/commands/loader_install.rs
+    Function with many parameters (count = 7): run_loader_installer
+
+          37  pub(in crate::app) fn run_loader_installer(
+          38      client: &reqwest::blocking::Client,
+          39      directory: &Path,
+          40      java_executable: Option<&str>,
+          41      provider_name: &str,
+          42      installer_url: &str,
+              [hid 3 additional lines]
+
+
+src-tauri/src/app/commands/modpack.rs
+    High total complexity (count = 71)
+
+           1  use super::super::support::{Checksum, download_to_file, http_client, scratch_dir};
+           2  use super::loader_install::{LoaderInstall, install_into_fresh_directory, run_loader_installer};
+           3  use super::providers::{fabric_server_jar, forge_installer, latest_fabric_installer};
+           4  use super::run_blocking;
+           5  use serde::{Deserialize, Serialize};
+           6  use std::collections::BTreeMap;
+              [hid 645 additional lines]
+
+    Function with high complexity (count = 37): download_pack_files
+
+         290  fn download_pack_files(
+         291      directory: &Path,
+         292      files: Vec<MrpackFile>,
+         293      emit: &(impl Fn(&str, &str, usize, usize, f64) + Sync),
+         294  ) -> Result<(), String> {
+         295      let total = files.len();
+              [hid 81 additional lines]
+
+
+src-tauri/src/app/commands/network.rs
+    Function with high complexity (count = 19): download_server_jar_blocking
+
+         192  fn download_server_jar_blocking(
+         193      app: &tauri::AppHandle,
+         194      payload: DownloadServerJarPayload,
+         195  ) -> Result<DownloadServerJarResult, String> {
+         196      let url = payload.url.trim();
+         197      if url.is_empty() {
+              [hid 95 additional lines]
+
+
+src-tauri/src/app/commands/providers.rs
+    High total complexity (count = 96)
+
+           1  use super::super::support::{http_client, scratch_dir};
+           2  use super::super::{
+           3      ListProviderVersionsPayload, ProviderVersionEntry, ResolveProviderVersionPayload,
+           4      ResolvedProvider,
+           5  };
+           6  use super::run_blocking;
+              [hid 1307 additional lines]
+
+    Found 16 lines of similar code in 2 locations (mass = 52)
+
+         169  fn version_is_unstable(version: &str) -> bool {
+         170      let lowered = version.to_lowercase();
+         171      [
+         172          "snapshot",
+         173          "-rc",
+         174          "rc-",
+              [hid 10 additional lines]
+        also found at src-tauri/tests/e2e.rs
+
+
+src-tauri/src/app/commands/runtime.rs
+    Function with many parameters (count = 7): new_runtime
+
+         432  fn new_runtime(
+         433      directory: String,
+         434      key: &str,
+         435      config: &RuntimeServerConfig,
+         436      host: String,
+         437      server_port: u16,
+              [hid 3 additional lines]
+
+    Function with many parameters (count = 7): launch_tunnel
+
+         519  fn launch_tunnel(
+         520      app: tauri::AppHandle,
+         521      processes: Processes,
+         522      key: String,
+         523      directory: String,
+         524      config: &RuntimeServerConfig,
+              [hid 3 additional lines]
+
+    Function with many parameters (count = 6): release_reservation
+
+         629  fn release_reservation(
+         630      processes: &Processes,
+         631      key: &str,
+         632      generation: u64,
+         633      directory: &str,
+         634      server_port: u16,
+              [hid 2 additional lines]
+
+    Function with many parameters (count = 7): register_external
+
+        1469  fn register_external(
+        1470      directory: String,
+        1471      directory_path: &Path,
+        1472      config: &RuntimeServerConfig,
+        1473      host: String,
+        1474      server_port: u16,
+              [hid 3 additional lines]
+
+    Function with many returns (count = 6): start_server_internal
+
+         649  pub(in crate::app) fn start_server_internal(
+         650      directory: String,
+         651      java_executable: Option<String>,
+         652      processes: Processes,
+         653      app: tauri::AppHandle,
+         654  ) -> Result<String, String> {
+              [hid 233 additional lines]
+
+    High total complexity (count = 157)
+
+           1  use super::super::support::playit;
+           2  use super::super::support::wait_for_auto_backup;
+           3  use super::super::support::{
+           4      AutoRamPlan, HeapSettings, OnlinePlayers, RconClient, ServerFootprint, emit_output_reader,
+           5      emit_system_line, ensure_rcon_enabled, format_ram_label, get_runtime_config,
+           6      infer_provider_version, is_auto_ram_mode, is_restoring, isolate_in_own_process_group,
+              [hid 1890 additional lines]
+
+    Function with high complexity (count = 35): start_server_internal
+
+         649  pub(in crate::app) fn start_server_internal(
+         650      directory: String,
+         651      java_executable: Option<String>,
+         652      processes: Processes,
+         653      app: tauri::AppHandle,
+         654  ) -> Result<String, String> {
+              [hid 233 additional lines]
+
+
+src-tauri/src/app/commands/settings.rs
+    Function with many parameters (count = 9): update_server_backup_settings
+
+          45  pub(in crate::app) fn update_server_backup_settings(
+          46      directory: String,
+          47      storage_limit: u32,
+          48      auto_backup: Vec<String>,
+          49      auto_backup_interval: u32,
+          50      auto_restart: bool,
+              [hid 5 additional lines]
+
+    Function with high complexity (count = 25): update_server_settings_blocking
+
+         193  fn update_server_settings_blocking(
+         194      current_directory: &str,
+         195      payload: UpdateServerSettingsPayload,
+         196  ) -> Result<UpdateServerSettingsResult, String> {
+         197      let mut directory_path = PathBuf::from(current_directory);
+         198      if !directory_path.exists() || !directory_path.is_dir() {
+              [hid 106 additional lines]
+
+
+src-tauri/src/app/commands/upnp.rs
+    Function with many parameters (count = 7): launch_upnp
+
+          53  pub(in crate::app) fn launch_upnp(
+          54      app: tauri::AppHandle,
+          55      processes: Processes,
+          56      key: String,
+          57      directory: String,
+          58      enabled: bool,
+              [hid 3 additional lines]
+
+    Function with many parameters (count = 9): run_mapping
+
+         106  async fn run_mapping(
+         107      app: tauri::AppHandle,
+         108      processes: Processes,
+         109      key: String,
+         110      directory: String,
+         111      port: u16,
+              [hid 5 additional lines]
+
+
+src-tauri/src/app/support/backups.rs
+    High total complexity (count = 160)
+
+           1  use super::super::ScannedBackup;
+           2  use super::{
+           3      DEFAULT_STORAGE_LIMIT_GB, get_runtime_config, list_worlds, move_file_with_fallback,
+           4      normalize_backup_policy, normalize_backup_scope, path_size_bytes,
+           5  };
+           6  use chrono::Datelike;
+              [hid 1112 additional lines]
+
+    Function with high complexity (count = 51): enforce_backup_retention
+
+         412  pub(in crate::app) fn enforce_backup_retention(
+         413      directory: &Path,
+         414      protected_backups: &[PathBuf],
+         415  ) -> Result<usize, String> {
+         416      let config = resolve_backup_config(directory)?;
+         417  
+              [hid 94 additional lines]
+
+    Function with high complexity (count = 22): restore_backup_contents
+
+         691  pub(in crate::app) fn restore_backup_contents(
+         692      server_directory: &Path,
+         693      backup_directory: &Path,
+         694  ) -> Result<Vec<String>, String> {
+         695      let mut restored = vec![];
+         696  
+              [hid 56 additional lines]
+
+
+src-tauri/src/app/support/mc_protocol.rs
+    Found 21 lines of similar code in 2 locations (mass = 57)
+
+          13  pub(in crate::app) fn encode_varint(value: i32) -> Vec<u8> {
+          14      let mut encoded = Vec::new();
+          15      let mut unsigned = value as u32;
+          16  
+          17      loop {
+          18          let mut temp = (unsigned & 0b0111_1111) as u8;
+              [hid 15 additional lines]
+        also found at src-tauri/src/app/support/testkit.rs
+
+
+src-tauri/src/app/support/mserve_config.rs
+    Function with many returns (count = 11): normalize_provider_name
+
+         156  fn normalize_provider_name(raw: &str) -> Option<String> {
+         157      let normalized = raw.trim().to_lowercase();
+         158      if normalized.is_empty() {
+         159          return None;
+         160      }
+         161  
+              [hid 40 additional lines]
+
+    Function with many returns (count = 8): has_required_mserve_json_fields
+
+         890  pub(in crate::app) fn has_required_mserve_json_fields(
+         891      object: &serde_json::Map<String, serde_json::Value>,
+         892  ) -> bool {
+         893      if object
+         894          .get("id")
+         895          .and_then(|value| value.as_str())
+              [hid 66 additional lines]
+
+    High total complexity (count = 80)
+
+           1  use super::super::{MserveProvider, SyncedMserveConfig};
+           2  use super::copy_jar_to_server_directory;
+           3  use super::server_properties::read_property;
+           4  use super::{RAM_MODE_AUTO, RAM_MODE_MANUAL, normalize_ram_mode};
+           5  use serde::Deserialize;
+           6  use serde::de::{self, MapAccess, Visitor};
+              [hid 1383 additional lines]
+
+
+src-tauri/src/app/support/playit.rs
+    Function with many parameters (count = 6): emit_tunnel_progress
+
+         119  pub(in crate::app) fn emit_tunnel_progress(
+         120      app: &tauri::AppHandle,
+         121      directory: &str,
+         122      status: &str,
+         123      address: Option<String>,
+         124      error: Option<String>,
+              [hid 2 additional lines]
+
+    Function with many parameters (count = 6): provision_tunnel
+
+         530  async fn provision_tunnel(
+         531      api: &PlayitApi,
+         532      run_data: &AgentRunDataV1,
+         533      stored_tunnel_id: Option<&str>,
+         534      server_name: &str,
+         535      local_port: u16,
+              [hid 2 additional lines]
+
+    High total complexity (count = 69)
+
+           1  //! playit.gg tunneling subsystem.
+           2  //!
+           3  //! Lets a server be reached over the public internet with no router/firewall
+           4  //! config, via playit.gg's free persistent address. Everything runs in-process:
+           5  //!
+           6  //!   * **Account** — a single global playit "self-managed agent" secret is stored
+              [hid 661 additional lines]
+
+    Function with high complexity (count = 28): wait_for_tunnel
+
+         607  async fn wait_for_tunnel(
+         608      api: &PlayitApi,
+         609      tunnel_id: &str,
+         610      progress: &(impl Fn(TunnelProgress) + Send + Sync),
+         611  ) -> Result<ReadyTunnel, String> {
+         612      let deadline = Instant::now() + TUNNEL_READY_TIMEOUT;
+              [hid 49 additional lines]
+
+
+src-tauri/src/app/support/process.rs
+    High total complexity (count = 78)
+
+           1  //! OS process plumbing that keeps server processes tied to mserve's own
+           2  //! lifetime and lets us act on processes we didn't spawn.
+           3  //!
+           4  //! * **Job object** (Windows): every child we spawn is assigned to a single
+           5  //!   kill-on-close job. If mserve dies for *any* reason — task manager "End
+           6  //!   task", a crash, `std::process::exit` — the OS closes the job handle and
+              [hid 516 additional lines]
+
+
+src-tauri/src/app/support/runtime_io.rs
+    Function with many parameters (count = 6): emit_output_reader
+
+          64  pub(in crate::app) fn emit_output_reader<R: std::io::Read + Send + 'static>(
+          65      reader: R,
+          66      directory: String,
+          67      key: String,
+          68      stream: &'static str,
+          69      app: tauri::AppHandle,
+              [hid 2 additional lines]
+
+
+src-tauri/src/app/support/scan.rs
+    Complex binary expression
+
+         249                  let looks_like_world = !use_detection
+         250                      || name.eq_ignore_ascii_case("world")
+
+
+src-tauri/src/app/support/supervisor.rs
+    Function with many parameters (count = 7): should_sleep
+
+         117  fn should_sleep(
+         118      state: LifecycleState,
+         119      has_child: bool,
+         120      is_proxy: bool,
+         121      sleep_enabled: bool,
+         122      players_online: Option<u32>,
+              [hid 3 additional lines]
+
+    Function with many returns (count = 10): spawn_supervisor
+
+         367  pub(in crate::app) fn spawn_supervisor(
+         368      processes: Arc<Mutex<HashMap<String, ServerRuntime>>>,
+         369      app: tauri::AppHandle,
+         370      key: String,
+         371      generation: u64,
+         372  ) {
+              [hid 449 additional lines]
+
+    Complex binary expression
+
+         126      matches!(state, LifecycleState::Online)
+         127          && has_child
+         128          && !is_proxy
+
+    High total complexity (count = 152)
+
+           1  //! Per-server lifecycle supervisor. This is the single source of truth for a
+           2  //! server's state. One supervisor thread is spawned per started (or adopted)
+           3  //! server. It:
+           4  //!   * watches the child process for exit (authoritative up/down),
+           5  //!   * probes the server port to detect "finished loading / accepting players"
+           6  //!     (the universal online signal, replacing console-log scraping),
+              [hid 1086 additional lines]
+
+    Function with high complexity (count = 127): spawn_supervisor
+
+         367  pub(in crate::app) fn spawn_supervisor(
+         368      processes: Arc<Mutex<HashMap<String, ServerRuntime>>>,
+         369      app: tauri::AppHandle,
+         370      key: String,
+         371      generation: u64,
+         372  ) {
+              [hid 449 additional lines]
+
+
+src-tauri/src/app/support/telemetry.rs
+    High total complexity (count = 59)
+
+           1  use super::super::{RconConfig, RuntimeServerConfig, TpsCommandState};
+           2  use super::mserve_config::{default_telemetry_host, detect_default_telemetry_port};
+           3  use super::rcon::RconClient;
+           4  use super::server_properties::read_property;
+           5  use serde_json::Value;
+           6  use std::io::{Read, Write};
+              [hid 771 additional lines]
+
+
+src-tauri/src/app/support/testkit.rs
+    Found 16 lines of similar code in 2 locations (mass = 57)
+
+         104  fn encode_varint(value: i32) -> Vec<u8> {
+         105      let mut out = Vec::new();
+         106      let mut unsigned = value as u32;
+         107      loop {
+         108          let mut byte = (unsigned & 0x7F) as u8;
+         109          unsigned >>= 7;
+              [hid 10 additional lines]
+        also found at src-tauri/src/app/support/mc_protocol.rs
+
+
+src-tauri/src/app/support/upnp.rs
+    Complex binary expression
+
+         109              v4.is_private()
+         110                  || v4.is_loopback()
+
+
+src-tauri/tests/e2e.rs
+    High total complexity (count = 66)
+
+           1  //! L4 real-server end-to-end matrix (gated; never runs in the fast suite).
+           2  //!
+           3  //! Each case downloads a real provider jar, boots it with a real JVM under a tiny
+           4  //! heap, then asserts the lifecycle mserve relies on:
+           5  //!   start → port accepts (online) → Server-List-Ping reports a version →
+           6  //!   (where applicable) RCON reports TPS → graceful stop exits the process.
+              [hid 837 additional lines]
+
+    Found 16 lines of similar code in 2 locations (mass = 52)
+
+         195  fn version_is_unstable(version: &str) -> bool {
+         196      let lowered = version.to_lowercase();
+         197      [
+         198          "snapshot",
+         199          "-rc",
+         200          "rc-",
+              [hid 10 additional lines]
+        also found at src-tauri/src/app/commands/providers.rs
+
+
+     [3/3] ✨  Reporting...  
