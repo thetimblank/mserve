@@ -56,6 +56,12 @@ Bugs
 
 - Add &r at end of the first line/content to fix motd formatting
 - Better sleeping UX for player (Works, but server says its stopped and doesnt ping at all while its waking/starting)
+- 64 bit vs 32 bit java detection
+- fix --nogui not working forge (nogui)
+- dont lock server settings
+- advanced mode vs standard mode
+- whitelist doesn't work properly
+- config files [saving, dropdowns, rcon not being disabled (rcon = valid gamemode?), command block]
 
 Supported Providers
 
