@@ -1,0 +1,309 @@
+// Characterization tests for properties-config.ts: they pin what the
+// server.properties editor does today (parse, serialize, save), so a later
+// change can't silently alter it. Tests named "current behaviour, possible bug"
+// pin behaviour recorded in docs/quality/BUGS.md; flip them when fixing it.
+import { describe, expect, it } from 'vitest';
+import {
+	getManagedServerConfigFileDefinitions,
+	type ManagedServerConfigFileDefinition,
+} from '@/lib/server-config-files';
+import {
+	createServerPropertiesContent,
+	parsePropertiesMap,
+	parseServerPropertiesEditorState,
+	serializePropertiesMap,
+} from './properties-config';
+import { parsePropertyNumber } from './utils';
+
+const serverProperties = (): ManagedServerConfigFileDefinition => {
+	const definition = getManagedServerConfigFileDefinitions('plugin', 'paper').find(
+		(entry) => entry.kind === 'server-properties',
+	);
+	if (!definition) throw new Error('server.properties definition missing');
+	return definition;
+};
+
+const featuredKeys = () => serverProperties().featuredProperties.map((property) => property.key);
+
+/** A server.properties as a 1.14+ server writes it (all featured keys present). */
+const FULL_FILE = [
+	'#Minecraft server properties',
+	'#Fri Dec 11 10:00:00 EST 2026',
+	'allow-flight=false',
+	'difficulty=easy',
+	'gamemode=survival',
+	'level-name=world',
+	'max-players=20',
+	'motd=A Minecraft Server',
+	'online-mode=true',
+	'server-ip=',
+	'server-port=25565',
+	'spawn-protection=16',
+	'view-distance=10',
+	'white-list=false',
+].join('\n');
+
+/** Parse + save with no edits, the way the editor round-trips a file. */
+const saveUnchanged = (content: string) => {
+	const { sourceValues, values } = parseServerPropertiesEditorState(
+		content,
+		serverProperties().featuredProperties,
+	);
+	return createServerPropertiesContent(sourceValues, values, serverProperties());
+};
+
+const linesOf = (content: string) => content.split('\n');
+
+describe('parsePropertiesMap (characterization)', () => {
+	it('returns an empty map for empty or comment-only content', () => {
+		expect(parsePropertiesMap('').size).toBe(0);
+		expect(parsePropertiesMap('# a\n! b\n\n   \n').size).toBe(0);
+	});
+
+	it('accepts =, : and whitespace separators and trims leading indentation', () => {
+		const values = parsePropertiesMap(['a=1', 'b:2', 'c 3', '   d = 4', '\te\t5'].join('\n'));
+		expect(Object.fromEntries(values)).toEqual({ a: '1', b: '2', c: '3', d: '4', e: '5' });
+	});
+
+	it('handles CRLF line endings', () => {
+		const values = parsePropertiesMap('a=1\r\nb=2\r\n');
+		expect(values.get('a')).toBe('1');
+		expect(values.get('b')).toBe('2');
+	});
+
+	it('keeps the last value when a key repeats', () => {
+		expect(parsePropertiesMap('pvp=true\npvp=false').get('pvp')).toBe('false');
+	});
+
+	it('trims trailing whitespace from values (Java keeps it)', () => {
+		expect(parsePropertiesMap('motd=hi   ').get('motd')).toBe('hi');
+	});
+
+	it('keeps only the first separator, so later = and : stay in the value', () => {
+		expect(parsePropertiesMap('motd=a=b:c').get('motd')).toBe('a=b:c');
+	});
+
+	it('leaves escapes undecoded in keys and values', () => {
+		const values = parsePropertiesMap(['a\\=b=c', 'motd=\\u00A7aHi'].join('\n'));
+		expect(values.get('a\\=b')).toBe('c');
+		expect(values.get('motd')).toBe('\\u00A7aHi');
+	});
+
+	it('does not continue a line that ends in an even number of backslashes', () => {
+		const values = parsePropertiesMap(['path=C:\\\\', 'next=1'].join('\n'));
+		expect(values.get('path')).toBe('C:\\\\');
+		expect(values.get('next')).toBe('1');
+	});
+
+	it('keeps a trailing continuation backslash on the last line', () => {
+		expect(parsePropertiesMap('motd=end\\').get('motd')).toBe('end\\');
+	});
+
+	it('throws on a line with no key', () => {
+		expect(() => parsePropertiesMap('=value')).toThrow('Invalid properties line: =value');
+		expect(() => parsePropertiesMap(':value')).toThrow(/Invalid properties line/);
+	});
+});
+
+describe('serializePropertiesMap (characterization)', () => {
+	it('writes featured keys first in their order, then the rest sorted, with a trailing newline', () => {
+		const values = new Map([
+			['zeta', '1'],
+			['motd', 'Hi'],
+			['alpha', '2'],
+			['max-players', '20'],
+		]);
+		expect(serializePropertiesMap(values, ['max-players', 'motd'])).toBe(
+			'max-players=20\nmotd=Hi\nalpha=2\nzeta=1\n',
+		);
+	});
+
+	it('skips featured keys that are not in the map and ignores duplicate featured keys', () => {
+		const values = new Map([['b', '1']]);
+		expect(serializePropertiesMap(values, ['missing', 'b', 'b'])).toBe('b=1\n');
+	});
+
+	it('writes a lone newline for an empty map and drops comments', () => {
+		expect(serializePropertiesMap(new Map(), ['motd'])).toBe('\n');
+	});
+});
+
+describe('parseServerPropertiesEditorState (characterization)', () => {
+	it('turns the stored MOTD line break escape into a real newline', () => {
+		const { values, sourceValues } = parseServerPropertiesEditorState(
+			'motd=Line one\\nLine two',
+			serverProperties().featuredProperties,
+		);
+		expect(values.motd).toBe('Line one\nLine two');
+		expect(sourceValues.get('motd')).toBe('Line one\nLine two');
+	});
+
+	it('adds an empty MOTD when the file has none, but no other missing featured key', () => {
+		const { values } = parseServerPropertiesEditorState('pvp=true', serverProperties().featuredProperties);
+		expect(values).toEqual({ pvp: 'true', motd: '' });
+	});
+});
+
+describe('createServerPropertiesContent (characterization)', () => {
+	it('round-trips a complete file: featured keys first, the rest sorted, comments dropped', () => {
+		const output = saveUnchanged(FULL_FILE);
+		expect(linesOf(output)).toEqual([
+			'motd=A Minecraft Server',
+			'spawn-protection=16',
+			'white-list=false',
+			'view-distance=10',
+			'max-players=20',
+			'gamemode=survival',
+			'difficulty=easy',
+			'server-port=25565',
+			'server-ip=',
+			'online-mode=true',
+			'allow-flight=false',
+			'level-name=world',
+			'',
+		]);
+		expect(featuredKeys()).toEqual(linesOf(output).slice(0, 10).map((line) => line.split('=')[0]));
+	});
+
+	it('is stable: saving its own output again changes nothing', () => {
+		const once = saveUnchanged(FULL_FILE);
+		expect(saveUnchanged(once)).toBe(once);
+	});
+
+	it('normalizes edited numbers and booleans', () => {
+		const { sourceValues, values } = parseServerPropertiesEditorState(
+			FULL_FILE,
+			serverProperties().featuredProperties,
+		);
+		const output = createServerPropertiesContent(
+			sourceValues,
+			{
+				...values,
+				'max-players': ' 050 ',
+				'view-distance': '1e1',
+				'spawn-protection': '0x10',
+				'white-list': 'TRUE',
+				'online-mode': 'yes',
+			},
+			serverProperties(),
+		);
+		const lines = linesOf(output);
+		expect(lines).toContain('max-players=50');
+		expect(lines).toContain('view-distance=10');
+		expect(lines).toContain('spawn-protection=16');
+		expect(lines).toContain('white-list=true');
+		// Anything but "true" (case-insensitive) is written as false.
+		expect(lines).toContain('online-mode=false');
+	});
+
+	it('writes string fields untrimmed and non-featured edits as given', () => {
+		const { sourceValues, values } = parseServerPropertiesEditorState(
+			FULL_FILE,
+			serverProperties().featuredProperties,
+		);
+		const output = createServerPropertiesContent(
+			sourceValues,
+			{ ...values, 'server-ip': ' 10.0.0.5 ', 'level-name': 'other', 'new-key': 'x' },
+			serverProperties(),
+		);
+		const lines = linesOf(output);
+		expect(lines).toContain('server-ip= 10.0.0.5 ');
+		expect(lines).toContain('level-name=other');
+		expect(lines).toContain('new-key=x');
+	});
+
+	it('stores a two-line MOTD on one physical line with a literal \\n', () => {
+		const { sourceValues, values } = parseServerPropertiesEditorState(
+			FULL_FILE,
+			serverProperties().featuredProperties,
+		);
+		const output = createServerPropertiesContent(
+			sourceValues,
+			{ ...values, motd: 'Top\nBottom' },
+			serverProperties(),
+		);
+		expect(linesOf(output)[0]).toBe('motd=Top\\nBottom');
+	});
+
+	it('rejects bad numbers, ports, negatives and unknown enum values', () => {
+		const { sourceValues, values } = parseServerPropertiesEditorState(
+			FULL_FILE,
+			serverProperties().featuredProperties,
+		);
+		const save = (patch: Record<string, string>) =>
+			createServerPropertiesContent(sourceValues, { ...values, ...patch }, serverProperties());
+
+		expect(() => save({ 'max-players': '1.5' })).toThrow('Max players must be a whole number.');
+		expect(() => save({ 'max-players': 'abc' })).toThrow('Max players must be a whole number.');
+		expect(() => save({ 'max-players': '-1' })).toThrow('Max players must be 0 or greater.');
+		expect(() => save({ 'spawn-protection': '-1' })).toThrow('Spawn protection must be 0 or greater.');
+		expect(() => save({ 'server-port': '0' })).toThrow('Server port must be between 1 and 65535.');
+		expect(() => save({ 'server-port': '65536' })).toThrow('Server port must be between 1 and 65535.');
+		expect(() => save({ gamemode: 'hardcore' })).toThrow('Gamemode must be one of the supported options.');
+		expect(() => save({ difficulty: 'Easy' })).toThrow('Difficulty must be one of the supported options.');
+		expect(save({ 'server-port': '65535' })).toContain('server-port=65535');
+		expect(save({ 'server-port': '1' })).toContain('server-port=1');
+	});
+
+	it('cannot save a file with no gamemode (current behaviour, possible bug: BUG-001)', () => {
+		const withoutGamemode = linesOf(FULL_FILE)
+			.filter((line) => !line.startsWith('gamemode='))
+			.join('\n');
+		expect(() => saveUnchanged(withoutGamemode)).toThrow('Gamemode must be one of the supported options.');
+	});
+
+	it('cannot save a file with no server-port (current behaviour, possible bug: BUG-001)', () => {
+		const withoutPort = linesOf(FULL_FILE)
+			.filter((line) => !line.startsWith('server-port='))
+			.join('\n');
+		expect(() => saveUnchanged(withoutPort)).toThrow('Server port must be between 1 and 65535.');
+	});
+
+	it('writes 0 and false for missing numeric and boolean keys, including online-mode=false (current behaviour, possible bug: BUG-001)', () => {
+		const sparse = ['difficulty=easy', 'gamemode=survival', 'server-port=25565'].join('\n');
+		const lines = linesOf(saveUnchanged(sparse));
+		expect(lines).toContain('max-players=0');
+		expect(lines).toContain('view-distance=0');
+		expect(lines).toContain('spawn-protection=0');
+		expect(lines).toContain('white-list=false');
+		expect(lines).toContain('online-mode=false');
+		expect(lines).toContain('server-ip=');
+		expect(lines).toContain('motd=');
+	});
+
+	it('cannot save a pre-1.14 file with numeric gamemode/difficulty (current behaviour, possible bug: BUG-002)', () => {
+		const legacy = FULL_FILE.replace('gamemode=survival', 'gamemode=0').replace('difficulty=easy', 'difficulty=1');
+		expect(() => saveUnchanged(legacy)).toThrow('Gamemode must be one of the supported options.');
+	});
+});
+
+describe('parsePropertyNumber (characterization)', () => {
+	const property = (key: string, label = 'Value') =>
+		serverProperties().featuredProperties.find((entry) => entry.key === key) ?? {
+			key,
+			label,
+			description: '',
+			type: 'number' as const,
+		};
+
+	it('treats an empty value as 0 (current behaviour, possible bug: BUG-001)', () => {
+		expect(parsePropertyNumber(property('max-players'), '')).toBe('0');
+		expect(parsePropertyNumber(property('max-players'), '   ')).toBe('0');
+	});
+
+	it('accepts any JS integer literal and writes it in decimal', () => {
+		expect(parsePropertyNumber(property('max-players'), '0x1F')).toBe('31');
+		expect(parsePropertyNumber(property('max-players'), '2e2')).toBe('200');
+		expect(parsePropertyNumber(property('max-players'), '+7')).toBe('7');
+		expect(parsePropertyNumber(property('max-players'), '3.0')).toBe('3');
+	});
+
+	it('uses the property label in generic errors', () => {
+		expect(() => parsePropertyNumber(property('custom-key', 'Custom'), '-2')).toThrow(
+			'Custom must be 0 or greater.',
+		);
+		expect(() => parsePropertyNumber(property('custom-key', 'Custom'), 'Infinity')).toThrow(
+			'Custom must be a whole number.',
+		);
+	});
+});

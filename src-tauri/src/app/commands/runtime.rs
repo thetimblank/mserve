@@ -1718,6 +1718,9 @@ pub(in crate::app) async fn delete_server(
 }
 
 #[cfg(test)]
+mod characterization_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::support::ServerKind;

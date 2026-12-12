@@ -821,6 +821,9 @@ pub(in crate::app) fn spawn_supervisor(
 }
 
 #[cfg(test)]
+mod characterization_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

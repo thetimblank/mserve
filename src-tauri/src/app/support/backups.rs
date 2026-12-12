@@ -919,6 +919,9 @@ pub(in crate::app) fn add_path_to_zip<W: Write + io::Seek>(
 }
 
 #[cfg(test)]
+mod characterization_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
