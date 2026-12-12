@@ -1,0 +1,266 @@
+# Known bugs
+
+Found by the `bug-hunt` audit. Entries are ranked by severity at the time they
+were recorded. `confirmed` means the bug was reproduced; `likely` means it follows
+clearly from the code but was not run.
+
+Severity: `critical` (data loss, security, crash in a main path), `high` (wrong
+results in common use), `medium` (edge cases, error paths), `low` (rare and harmless).
+
+## BUG-001 [high] [confirmed] server.properties editor can't save when featured keys are missing, and writes wrong defaults when it does
+- Where: src/components/server-config-file-editor/properties-config.ts:102 (createServerPropertiesContent), src/components/server-config-file-editor/utils.ts:83 (parsePropertyNumber)
+- What happens: the save loop rewrites every featured property from `values`, which only holds keys already in the file. The definitions' `defaultValue` is never used. A missing key arrives as `''`:
+  - enums (`gamemode`, `difficulty`) throw "must be one of the supported options";
+  - `server-port` becomes `Number('') = 0` and throws "Server port must be between 1 and 65535" (hidden below Advanced, so most users can't fix it);
+  - `max-players`, `view-distance` and `spawn-protection` are written as `0`;
+  - `online-mode` and `white-list` are written as `false`. **`online-mode=false` turns off player authentication.**
+
+  The error only shows in `EditorError` at the bottom of the page, and the sticky "unsaved changes" toast stays, so from the user's side Save does nothing. This is a likely root cause of the README reports "config files saving doesn't work (no changes)", "command block setting didn't save" and "white-list turning wasn't on".
+- Trigger: `initialize_server` creates `server.properties` containing only `motd=<name>` (src-tauri/src/app/commands/setup.rs:158 → ensure_default_motd). Before the first start, open server.properties, toggle Whitelist and click Save. Or open any file that has `gamemode`, `difficulty` and `server-port` but no `online-mode` and save it.
+- How to confirm: reproduced with a scratch Vitest probe. `motd=x` plus toggling white-list throws "Gamemode must be one of the supported options." A file with only `motd`, `gamemode=survival`, `difficulty=easy` and `server-port=25565` saves as `max-players=0`, `view-distance=0`, `spawn-protection=0`, `online-mode=false`.
+- Suggested test: in properties-config.test.ts, `createServerPropertiesContent` on a motd-only map with `white-list: 'true'` must not throw and must not emit keys that weren't present, or must emit each property's `defaultValue`. Assert `online-mode` is never written as `false` unless the user set it.
+- Status: open
+
+## BUG-002 [high] [confirmed] Pre-1.14 servers (numeric gamemode/difficulty) can never save server.properties
+- Where: src/components/server-config-file-editor/properties-config.ts:133 (enum branch of createServerPropertiesContent); enum options in src/lib/server-config-files.ts:121-145
+- What happens: Minecraft before 1.14 (Forge 1.12.2, 1.7.10 modpacks) writes `gamemode=0` and `difficulty=1`. Those values aren't enum options, so every save throws "Gamemode must be one of the supported options." This happens whatever field the user changed. If the user re-picks "Survival" to get past it, `gamemode=survival` is written, which a 1.12 server doesn't parse. This fits the Forge whitelist report in the README.
+- Trigger: import a 1.12.2 Forge server, tick Whitelist and save.
+- How to confirm: reproduced with the same Vitest probe. `gamemode=0\ndifficulty=1\n…` plus a white-list edit throws.
+- Suggested test: round-trip `gamemode=0\ndifficulty=1` with an unrelated edit and assert that both values are preserved as written.
+- Status: open
+
+## BUG-003 [high] [confirmed] Starting a server wipes a server.properties that isn't valid UTF-8
+- Where: src-tauri/src/app/support/server_properties.rs:60 (ensure_rcon_enabled), :92 (apply_properties `fs::read_to_string(..).unwrap_or_default()`); called from src-tauri/src/app/commands/runtime.rs:771
+- What happens: for a non-UTF-8 file, `read_property` returns `None` for every key, so `needs_write` is true. `apply_properties` then reads `""` and writes a file containing only the four RCON keys. level-name, seed, port, whitelist and online-mode are all lost, and the server regenerates defaults, possibly a new world. `ensure_default_motd` (:187) already guards against exactly this case. `ensure_rcon_enabled`, `set_server_port` and `apply_server_properties` do not.
+- Trigger: a server.properties saved as ANSI/ISO-8859-1 (for example `level-name=Café` written by an old tool or editor), then Start.
+- How to confirm: Confirmed 2026-12-12: scratch test wrote the latin1 fixture (`level-name=Café`, `online-mode`, `white-list`) and called `ensure_rcon_enabled`. The file came back with only `enable-rcon`, `rcon.port`, `rcon.password` and `broadcast-rcon-to-ops`.
+- Suggested test: the latin1 fixture through `ensure_rcon_enabled` and `apply_properties` keeps its original bytes, or the call returns Err. It must never truncate the file.
+- Status: open
+
+## BUG-004 [high] [confirmed] Auto RAM plus a custom GC flag makes the JVM refuse to start
+- Where: src-tauri/src/app/support/auto_ram.rs:298 (HeapSettings::jvm_args); src-tauri/src/app/commands/runtime.rs:194 (resolve_server_start_args)
+- What happens: in auto RAM mode on Java 12+, the heap args always include `-XX:+UseG1GC -XX:G1PeriodicGCInterval=60000`. The user's custom JVM flags are added after them unchanged. If those select another collector (`-XX:+UseZGC`, `-XX:+UseShenandoahGC`, `-XX:+UseParallelGC`), HotSpot exits with "Multiple garbage collectors selected".
+- Trigger: `ram_mode: "auto"`, a Java 17/21 runtime, and `custom_flags: ["-XX:+UseZGC"]`. The repo's own tests use ZGC as a typical custom flag (runtime.rs:1814).
+- How to confirm: Confirmed 2026-12-12: `resolve_server_start_args` with an auto heap on Java 21 plus `-XX:+UseZGC` gave `-Xmx3G -Xms1G -XX:+UseG1GC -XX:G1PeriodicGCInterval=60000 -XX:+UseZGC -jar …`. `java -XX:+UseG1GC -XX:+UseZGC -version` exits with "Multiple garbage collectors selected".
+- Suggested test: auto heap plus a custom `-XX:+Use*GC` flag (other than G1) produces neither `-XX:+UseG1GC` nor the G1 periodic flag.
+- Status: open
+
+## BUG-005 [high] [confirmed] 32-bit and 64-bit Java can't be told apart, and the 32-bit one is picked first
+- Where: src-tauri/src/app/commands/java.rs:408 (inspect_java_candidate), :477 (sort); JavaRuntimeInfo in src-tauri/src/app/mod.rs; src/lib/java-runtime-service.ts:34 (resolveJavaRuntimeForRequirement), :55 (sort)
+- What happens: architecture is never recorded, even though the `release` file it already reads has `OS_ARCH`. Within a major version, runtimes are sorted by path. `C:\Program Files (x86)\…` sorts before `C:\Program Files\…` because a space sorts before `\`. `runtimes.find(major === best)` therefore returns the 32-bit JRE, which can't reserve a multi-GB heap, and the start fails ("Could not reserve enough space for object heap"). The UI lists both entries identically. This is the README bug "64 bit vs 32 bit java detection".
+- Trigger: Java 8 installed as both x86 and x64 (common with Oracle JRE 8), then create or start a server that needs Java 8.
+- How to confirm: Confirmed 2026-12-12: both sorts put the x86 path first. Rust's byte order does, and so does the frontend's `localeCompare` (Node ICU: `'C:\\Program Files (x86)\\…'.localeCompare('C:\\Program Files\\…') === -1`). `JavaRuntimeInfo` has no arch field, so nothing distinguishes the two entries. Not run against a real dual install.
+- Suggested test: in java-runtime-service.test.ts, given two runtimes of the same major (one under `Program Files (x86)`), `resolveJavaRuntimeForRequirement` prefers the 64-bit one once an `arch` field exists.
+- Status: open
+
+## BUG-006 [high] [confirmed] A restore permanently deletes plugins/, mods/ and config/ that the safety snapshot didn't capture
+- Where: src-tauri/src/app/support/backups.rs:692 (restore_backup_contents) vs :229 (backup_source_paths, which uses the *current* scope); src-tauri/src/app/commands/backups.rs:123
+- What happens: the restore runs `remove_dir_all` on `plugins`, `mods` and `config`, and overwrites ops, whitelist and server.properties, whenever the backup contains them. The `pre_restore` snapshot only copies the current backup scope, which defaults to worlds only. The current plugins and mod configs are deleted outright: not sent to the trash and not in any backup.
+- Trigger: take a backup with scope worlds+plugins, switch the scope back to worlds, install a new plugin, then restore the older backup.
+- How to confirm: Confirmed 2026-12-12: scratch test replaying the restore command body (scope `["worlds"]`, backup holding `plugins/A.jar`, server holding `plugins/B.jar`). The restore returned `Ok(["worlds", "plugins"])` and `B.jar` existed nowhere afterwards, not even in the pre_restore snapshot.
+- Suggested test: the pre-restore snapshot covers every scope item the selected backup will overwrite (the union of the current scope and the backup's contents).
+- Status: open
+
+## BUG-007 [medium] [confirmed] Restoring a backup is refused when the server currently has nothing to back up
+- Where: src-tauri/src/app/commands/backups.rs:123 → src-tauri/src/app/support/backups.rs:71 (snapshot_then_retain) → :279 (ensure_backup_fits, `size == 0` returns Err)
+- What happens: the mandatory pre_restore snapshot fails with "Nothing to back up", so the restore never runs. This happens in exactly the situation where a restore is needed most. It also fails if the current contents exceed the storage limit.
+- Trigger: scope `["worlds"]` and the world folder deleted (or deactivated into `inactive/worlds`), then restore any backup.
+- How to confirm: Confirmed 2026-12-12: same scratch test with no `world/` on disk. The restore returned `Err("Nothing to back up: the selected backup contents are empty.")`.
+- Suggested test: restore succeeds (skipping the empty safety snapshot) when the current scope is empty.
+- Status: open
+
+## BUG-008 [medium] [confirmed] Stop or Force Kill during a sleep transition parks the server in Sleeping, and a force-kill still runs the on-close backup
+- Where: src-tauri/src/app/commands/runtime.rs:1022 (mark_stopping), :1054 (stop_server_blocking), force_kill_server_blocking (~1277); src-tauri/src/app/support/supervisor.rs:84 (terminal_state), :553
+- What happens: `sleep_requested` is set by `sleep_server_blocking` (runtime.rs:1170) or the idle timer (supervisor.rs:722), and only cleared once the exit has been handled. Stop, Force Kill and a console `stop` never clear it, and `terminal_state` gives it priority over `requested`. The server lands in `Sleeping`, the wake listener takes the port, and the server boots again on the next join even though the user asked for Offline. The sleep branch also calls `run_auto_backup(OnClose)` without checking `force_killed`, which contradicts CLAUDE.md ("never a force-kill").
+- Trigger: click Sleep (or let the idle timer fire), then click Stop or Force Kill before the JVM exits (within about 10s).
+- How to confirm: Confirmed 2026-12-12: `terminal_state(true, true, Some(0))` returns `Sleeping`. The only write of `sleep_requested = false` is supervisor.rs:434, inside the sleep branch. The sleep branch (supervisor.rs:~553) calls `run_auto_backup(OnClose)` with no `force_killed` check. The full Stop-during-sleep sequence was not run against the fake server.
+- Suggested test: after a stop or force-kill request, `terminal_state` for that runtime is Offline. A supervisor-level test with the fake server asserts no on-close backup after a force-kill.
+- Status: open
+
+## BUG-009 [medium] [confirmed] whitelist.json / ops.json / ban-list edits made while the server runs are ignored, then overwritten
+- Where: src/pages/server/server-settings-panel.tsx:254 (these files are deliberately left out of LOCKED_SECTION_IDS); save path src/components/server-config-file-editor/use-managed-config-file.ts:73; src-tauri/src/app/commands/config_files.rs (write only)
+- What happens: a running server keeps these lists in memory. mserve writes the file, shows "saved", and never sends `whitelist reload` (no occurrence in the repo). The edit doesn't take effect, and the next in-game `/whitelist add`, `/op` or `/ban` writes the in-memory list back over it. Part of the README "saving the whitelist file didn't work".
+- Trigger: with the server online, add a player to whitelist.json and save. They still can't join. Run `/whitelist add X` and the saved row disappears.
+- How to confirm: Confirmed 2026-12-12 against a real Paper 26.2 (build 48): with the server running, `whitelist.json` was overwritten on disk with one entry. `whitelist list` then said "There are no whitelisted players", and `whitelist add Notch` rewrote the file with only Notch. `whitelist reload` appears nowhere in the repo.
+- Suggested test: after saving whitelist.json while online, the backend sends `whitelist reload` over RCON. Alternatively, ops and ban-list sections are locked while the server runs.
+- Status: open
+
+## BUG-010 [medium] [confirmed] The "unsaved changes" toast outlives the config editor and can save past the running-server lock
+- Where: src/components/server-config-file-editor/use-unsaved-changes-toast.tsx:28 (effect has no unmount cleanup); src/components/server-config-file-editor/use-managed-config-file.ts:74 (save closes over `isLocked`)
+- What happens: the toast has infinite duration, can't be dismissed, and is never dismissed on unmount. Switching section or tab leaves it on screen. "Reset" then targets an unmounted component and does nothing, so the toast can't be cleared. If the user then starts the server and clicks "Save file", the stale `save` (captured with `isLocked=false`) writes server.properties while the server runs. That bypasses LOCKED_SECTION_IDS, and the running server later overwrites the file.
+- Trigger: edit server.properties, switch to another settings section, start the server, then click "Save file" in the leftover toast.
+- How to confirm: Confirmed 2026-12-12: renderHook of `useUnsavedChangesToast` with `isDirty: true`, then unmount. The toast was shown once and `toast.dismiss` was called 0 times. SettingsLayout renders only the displayed section, so switching sections does unmount the editor, and `write_managed_config_file` has no running-server check.
+- Suggested test: the same RTL test, asserting dismiss on unmount (compare server-list-settings-section.tsx:145, which does this).
+- Status: open
+
+## BUG-011 [medium] [confirmed] Double-clicking "Create server" runs creation twice into the same folder
+- Where: src/pages/create-server/CreateServerContext.tsx:347 (createServer); button at src/pages/create-server/slides/SlideReview.tsx:44
+- What happens: `createServer` doesn't check `isSubmitting` on entry and only sets it after `await invoke('validate_path', …)`. During that await the button is still enabled. A second click also sees "folder doesn't exist", so two modpack, Forge-installer or jar-download + `initialize_server` runs race into the same directory.
+- Trigger: double-click "Create server".
+- How to confirm: Confirmed 2026-12-12: rendered `CreateServerProvider` (vanilla jar path) with `validate_path` held on a deferred promise, then called `createServer()` twice. `initialize_server` was invoked 2 times. The backend partly guards the installer paths (`install_into_fresh_directory` refuses a non-empty folder), but the plain-jar path and an empty-folder race are not covered.
+- Suggested test: the same, asserting a single invocation (an in-flight ref guard at the top of createServer).
+- Status: open
+
+## BUG-012 [medium] [confirmed] Datapacks always go to world/datapacks and ignore level-name
+- Where: src-tauri/src/app/support/items.rs:28 (item_roots); src-tauri/src/app/support/scan.rs:309 (list_datapacks); src-tauri/src/app/commands/modrinth.rs:545 (Modrinth datapack install)
+- What happens: `level-name` is never read anywhere in the backend. With `level-name=survival`, uploads, toggles, the scan and Modrinth installs all use `world/datapacks`. The server never loads that folder, the real datapacks don't appear in the list, and an upload can create a stray `world/` folder. The install still reports success.
+- Trigger: any server whose level-name isn't `world`. Upload or install a datapack.
+- How to confirm: Confirmed 2026-12-12: `upload_server_item_blocking` for a datapack with `level-name=survival` wrote to `world/datapacks/pack.zip`, and `survival/datapacks/` was never created.
+- Suggested test: item_roots / list_datapacks with `level-name=survival` resolve to `survival/datapacks`.
+- Status: open
+
+## BUG-013 [medium] [confirmed] Starting a server right after launch offers a Java download even though Java is installed
+- Where: src/data/java-download.tsx:233 (useServerJavaResolver, uses `runtimes` but never `isLoading`); src/data/java-runtimes.tsx (starts with `runtimes: []`, `isLoading: true`)
+- What happens: detection runs `java -version` on every candidate and takes a few seconds. Until it finishes, a server without a pinned Java resolves as "missing" and `ensureJava(recommendedMajor)` prompts for a download. Accepting downloads a duplicate Temurin. Cancelling drops the start. Network start-all throws "No Java runtime available".
+- Trigger: launch the app and click Serve on a server card, dashboard tile or network start-all within the first few seconds.
+- How to confirm: Confirmed 2026-12-12: rendered `useServerJavaResolver` inside `JavaDownloadProvider` with `useJavaRuntimes` mocked to `{ runtimes: [], isLoading: true }`. Resolving a Paper 1.21.4 server opened the "Java 21 is required … mserve can download the Eclipse Temurin build" dialog.
+- Suggested test: the same, asserting the resolver waits for detection before resolving.
+- Status: open
+
+## BUG-014 [medium] [likely] A reassigned port is written to server.properties and mserve.json for proxies, which never read server.properties
+- Where: src-tauri/src/app/commands/runtime.rs:708 (port reassignment), :757 (persist via set_server_port + patch_mserve_json)
+- What happens: when the configured port is held by another active managed server, the start picks the next free port and persists it without checking `is_proxy`. Velocity and BungeeCord bind from velocity.toml or config.yml, so the proxy still binds the old port (and crashes on the conflict, or comes up there). Meanwhile `mserve.json`'s `telemetry_port` now names the new port, so later starts probe the wrong port and sit in `starting`. A stray server.properties also appears in the proxy folder.
+- Trigger: a proxy and a backend both at port 25565 on the same host. Start the backend, then start the proxy.
+- How to confirm: run that sequence. mserve.json becomes 25566, `server.properties` appears in the proxy dir, and the proxy never reaches online. Re-checked 2026-12-12 by reading, not run: runtime.rs:757 calls `set_server_port` and `patch_mserve_json` whenever `server_port != configured_port`, with no `is_proxy` check. `apply_properties` creates server.properties when it is missing.
+  Traced again 2026-12-12, still not run (the start path needs a Tauri `AppHandle`, and the `tauri/test` feature isn't enabled). Nothing in the backend writes a proxy's own bind: `velocity.toml` appears only in config_files.rs's editable-file list. The frontend writes Velocity's `bind` only from the network's `basePort` (network-schema.ts `getProxyBind`), never from the reassigned port. The new runtime entry carries the reassigned `server_port`, so the readiness probe targets 25566 while Velocity tries 25565. `detect_default_telemetry_port` reads `server-port` from server.properties, so the stray file also drives later port detection for the proxy. Only the proxy-started-second order triggers it.
+- Suggested test: start-arg resolution for a proxy with a claimed port either refuses or patches the proxy's own bind config, and never writes server.properties.
+- Status: open
+
+## BUG-015 [medium] [confirmed] Re-downloading an installed Java major breaks every server pinned to it
+- Where: src-tauri/src/app/commands/java_download.rs:236 (staging + swap), :265 (replace_install_dir)
+- What happens: `temurin-<major>/` is replaced wholesale. Adoptium's top folder carries the patch version (`jdk-21.0.5+11-jre` → `jdk-21.0.8+9-jre`). Servers whose `java_installation` pins the old absolute `…/temurin-21/jdk-21.0.5+11-jre/bin/java` now point at a missing file, and the start fails to spawn, because there is intentionally no fallback.
+- Trigger: the Java guide lets the user download a major that's already installed (src/pages/java-guide/Slide3.tsx). Do that after Temurin ships a new patch.
+- How to confirm: Confirmed 2026-12-12: scratch test of `replace_install_dir` with `temurin-21/jdk-21.0.5+11-jre/bin/java.exe` pinned and a staged `jdk-21.0.8+9-jre`. After the swap the pinned path no longer exists. Slide3 offers every major's download button without checking what is installed.
+- Suggested test: after a re-download, pinned paths under the managed root are rewritten (or the inner folder name is kept stable).
+- Status: open
+
+## BUG-016 [medium] [confirmed] Repairing mserve.json gives the server a new id, which orphans network membership and open routes
+- Where: src-tauri/src/app/commands/setup.rs:354 (`generate_server_id` when there is no valid existing config; RepairMserveJsonPayload in src-tauri/src/app/mod.rs:72 has no id); src/data/servers.tsx:457 (sync adopts `config.id`)
+- What happens: after the repair dialog rebuilds a missing or corrupt mserve.json, the store switches the server to a fresh UUID. Network members and `proxyServerId` still reference the old id ("A member server no longer exists"), `/servers/<oldId>` stops resolving, and update-check entries are orphaned.
+- Trigger: delete or corrupt mserve.json for a server that belongs to a network, restart the app, and complete the repair dialog.
+- How to confirm: Confirmed 2026-12-12: `repair_server_mserve_json` on a directory whose mserve.json was corrupt (`{ "id": "original-id", broken`) returned a fresh id (`srv-1797…`). `mapSyncedConfigToServer` copies `config.id` onto the store entry, so the server's id changes.
+- Suggested test: `repair_server_mserve_json` with a supplied id keeps it. The frontend passes `server.id` in the repair payload.
+- Status: open
+
+## BUG-017 [medium] [confirmed] Uploading a world zip with a top-level folder nests it one level too deep
+- Where: src-tauri/src/app/commands/items.rs:128 (upload_server_item_blocking) → src-tauri/src/app/support/backups.rs:841 (extract_zip_to_directory)
+- What happens: the zip is extracted as-is into `<zip name>/`. Most downloaded maps contain `MyMap/level.dat`, so the result is `<name>/MyMap/level.dat`. `list_worlds` doesn't detect it, so it never shows up and can't be removed from the UI. If the zip is named `world.zip`, the existing `world/` is sent to the trash and replaced with a folder the server can't load, so a fresh world is generated.
+- Trigger: upload `world.zip` whose single root entry is `world/level.dat`.
+- How to confirm: Confirmed 2026-12-12: `extract_zip_to_directory` of a `world.zip` whose root is `world/level.dat` produced `world/world/level.dat`, and no `world/level.dat`.
+- Suggested test: when every entry shares one top-level directory that contains level.dat, it is flattened.
+- Status: open
+
+## BUG-018 [low] [confirmed] Legacy MOTD formatting carries from line 1 into line 2, but the preview and alignment assume it resets
+- Where: src/lib/motd-format.ts:258 (getStoredMotdValue), parseMotdPreviewLines / applyMotdAlignment (~:586-620)
+- What happens: both lines are stored as one value joined by a literal `\n`. Minecraft parses it as one legacy string, so a color or decoration active at the end of line 1 continues into line 2. The preview renders line 2 from the base style. Centered or right-aligned padding is measured with the wrong width (for example bold), and `§n`/`§m` underline or strike the padding. This is the README item "Add &r at end of the first line".
+- Trigger: line 1 `§aHello`, line 2 `World`. The preview shows default-colored "World"; in game it's green.
+- How to confirm: Confirmed 2026-12-12 (preview side): `parseMotdPreviewLines('§aHello\nWorld','legacy')` gives line 1 color `#55ff55` and line 2 no color. `getStoredMotdValue` stores `\u00A7aHello\nWorld` with no `§r` before the `\n`. The in-game carry-over was not checked with a client; it matches the README report.
+- Suggested test: `getStoredMotdValue('§aHello\nWorld','legacy')` emits `§r` before `\n`, and `getEditableMotdValue` strips it on load.
+- Status: open
+
+## BUG-019 [low] [confirmed] Update check reads an imported server's Minecraft version as a build number
+- Where: src/lib/server-update-service.ts:68 (parseVersionParts default branch), :214 (same-family build comparison); src-tauri/src/app/support/mserve_config.rs:234 (default_provider_for_file sets provider_version to the inferred MC version)
+- What happens: on import, `paper-1.21-50.jar` gives `provider_version = "1.21"`, and `Number("1.21")` = 1.21 is treated as the build. Any real build of the same family looks newer, so the server is offered an "update" to the build it already runs. An empty provider_version gives `Number('') = 0`, with the same false positive. Three-part versions give NaN, which becomes null, so real same-family updates are never offered.
+- Trigger: import a Paper server whose jar name contains a two-part MC version, then run the update check.
+- How to confirm: Confirmed 2026-12-12: `checkServerJarUpdate` for an imported `paper-26.2-48.jar` (`provider_version: '26.2'`, `minecraft_version: '26.2'`), with build 48 as the latest, returned `update-available` with "26.2 (build 26.2) -> 26.2 (build 48)": an update to the build the server already runs. Minecraft's year-based versions (`26.1`, `26.2`) are two-part, so every Paper import of a current version now hits this. The repo's own e2e cache holds `paper-26.2-48.jar`. Consider raising the severity.
+- Suggested test: the same, expecting a non-update. Only `^\d+$` counts as a build.
+- Status: open
+
+## BUG-020 [low] [confirmed] `minecraft:stop` typed in the console is treated as an unrequested exit and triggers auto-restart
+- Where: src-tauri/src/app/commands/runtime.rs:985 (is_stop_command); the frontend `isStopCommand` mirror has the same gap
+- What happens: only a bare `stop` / `end` / `shutdown` marks the stop as requested. `minecraft:stop` exits with code 0 but `requested=false`, so `maybe_auto_restart` restarts the server 5s later when auto-restart is on.
+- Trigger: auto-restart enabled, type `minecraft:stop` in the terminal.
+- How to confirm: Confirmed 2026-12-12: `is_stop_command("minecraft:stop", &["stop"], false)` returns false, and the frontend `isStopCommand` compares the whole word the same way. A real Paper 26.2 server given `minecraft:stop` on its console shut down cleanly with exit code 0, which counts as an unrequested exit.
+- Suggested test: that assertion returns true (strip a `minecraft:` namespace).
+- Status: open
+
+## BUG-021 [low] [likely] Start can reap an already-exited child and replace the runtime without a terminal event
+- Where: src-tauri/src/app/commands/runtime.rs:687 (already-running check via `child.try_wait()`), :736
+- What happens: if the JVM exited but the supervisor hasn't polled yet (up to 1s while starting, 5s while online), the start's `try_wait` reaps it and overwrites the entry. The old supervisor exits on the generation mismatch. As a result there is no crashed/offline event, no on-close backup, and no `release_child_from_app_lifetime` (on Linux the pgid stays tracked).
+- Trigger: Force Kill, then Start within the poll interval. (The crash trigger isn't reachable from the UI: Start is offered only for `offline`/`crashed`/`sleeping` (`canStartStatus`), and the UI learns of a crash only from the supervisor's own event. But `forceKillServer` in src/lib/server-controls.ts sets `offline` as soon as `force_kill_server` returns, which happens right after `child.kill()` and before the supervisor reaps.)
+- How to confirm: read the code. A supervisor test with the fake server can interleave the exit and a start. Re-checked 2026-12-12 by reading, not run: on `try_wait() == Some(_)` the start path falls through to `guard.insert` with a new generation. The old supervisor then hits `Phase1::Stop => return` (supervisor.rs:505), so no terminal event, no on-close backup, and no `release_child_from_app_lifetime`.
+  Traced again 2026-12-12, still not run (no mock `AppHandle` available). In the force-kill path the missing event and backup do no harm: the UI is already `offline`, and `force_killed` skips the backup anyway. The real effect is on Linux: the old pgid stays in the exit-hook list, and on app exit it is SIGKILLed even though that PID may have been reused. Restart is not affected: restart_server waits for `child.is_none()`, which only the supervisor sets.
+- Suggested test: when `try_wait` returns `Some`, the start returns "still shutting down" instead of replacing the entry.
+- Status: open
+
+## BUG-022 [low] [confirmed] Forge argfile selection takes the first directory entry, not the installed version
+- Where: src-tauri/src/app/commands/runtime.rs:61 (resolve_launch_argfile)
+- What happens: the first `fs::read_dir` entry under `libraries/net/minecraftforge/forge/` that has `win_args.txt` / `unix_args.txt` wins. After an in-place Forge reinstall or upgrade, NTFS's name order typically picks the older loader version. Linux order is unspecified.
+- Trigger: two Forge version directories under libraries/.
+- How to confirm: Confirmed 2026-12-12: with `1.20.1-47.2.0` and `1.20.1-47.3.0` both holding `win_args.txt` and mserve.json at 47.3.0, `resolve_launch_argfile` returned `@libraries\net\minecraftforge\forge\1.20.1-47.2.0\win_args.txt` (Windows/NTFS).
+- Suggested test: with two versions present, the newest (or the one matching mserve.json's provider_version) is chosen.
+- Status: open
+
+## BUG-023 [low] [likely] The Forge/NeoForge installer runs with no timeout or cancellation
+- Where: src-tauri/src/app/commands/loader_install.rs:68 (run_loader_installer, `.output()`)
+- What happens: the installer downloads libraries itself. A stalled connection or a hung JVM blocks the spawn_blocking task, and the create-server wizard or modpack install, forever. Fresh-directory cleanup only runs after the call returns.
+- Trigger: network stall during Forge library download.
+- How to confirm: point the installer at a blocked maven host. The command never resolves. Re-checked 2026-12-12 by reading: loader_install.rs `run_loader_installer` calls `.output()` with no timeout and no kill path. Not run against a stalled host.
+  Premise weakened 2026-12-12: NeoForge's installer (neoforged/LegacyInstaller `DownloadUtils.getConnection`) sets `setConnectTimeout(5000)` and `setReadTimeout(5000)` on every connection, so a stalled download fails after 5s instead of hanging. LegacyInstaller is a fork of Forge's installer and keeps its package, so Forge most likely does the same, but Forge's source couldn't be fetched to check. What's left is a hung JVM or processor step, with no known trigger. Consider lowering this to a hardening item.
+- Suggested test: n/a (integration). Wrap with a wait-timeout and kill.
+- Status: open
+
+## BUG-024 [low] [confirmed] NeoForge installer and Purpur jars are downloaded without the published checksum
+- Where: src-tauri/src/app/commands/modpack.rs:210 (NeoForge installer passes `None`); src-tauri/src/app/commands/providers.rs (resolve_purpur sets no hash)
+- What happens: contradicts src-tauri/CLAUDE.md ("Pass the provider's published hash as a Checksum whenever there is one"). NeoForge's Maven publishes `.sha1`/`.sha256` (the Forge path already uses them), and Purpur's API publishes an md5 per build.
+- Trigger: any NeoForge modpack or Purpur server creation.
+- How to confirm: Confirmed 2026-12-12: modpack.rs:218 passes `None` for the NeoForge installer, and `resolve_purpur` sets `sha256: None, sha1: None`. Both sources publish hashes: `…/neoforge-21.1.77-installer.jar.sha1` returns 200, and the Purpur API returns `"md5"` per build. Note that `Checksum` has no Md5 variant yet.
+- Suggested test: the resolved Purpur provider carries a checksum, and the NeoForge installer download passes one.
+- Status: open
+
+## BUG-025 [low] [confirmed] Elevated Windows firewall setup reports success when earlier rules failed
+- Where: src-tauri/src/app/support/windows_firewall.rs:110 (forward_port_windows_firewall_elevated)
+- What happens: the 8 netsh calls are joined with ` & ` under `cmd /c`, so the exit code reflects only the last `add` (UDP out). A failed TCP-inbound `add` still returns Ok with all four rule names.
+- Trigger: any netsh add failure other than the last.
+- How to confirm: Confirmed 2026-12-12: `cmd /d /c "dir C:\no_such_dir >nul 2>&1 & echo ok >nul"` exits 0 even though the first command failed, so only the last command's exit code reaches `$proc.ExitCode`. Not run elevated with a real failing `netsh add`.
+- Suggested test: n/a (Windows-only shell). Chain the adds with `&&`, or check each rule afterwards.
+- Status: open
+
+## BUG-026 [low] [confirmed] Backup path guard accepts the `.backups` root itself
+- Where: src-tauri/src/app/commands/backups.rs:14 (resolve_backup_inside_root, `starts_with` is true for equal paths)
+- What happens: `delete_server_backup` with `backupDirectory = <server>/.backups` would trash every backup, locked ones included. The current UI only passes real backup folders, so this is a latent guard gap.
+- Trigger: an IPC call with the root path.
+- How to confirm: Confirmed 2026-12-12: `resolve_backup_inside_root(dir, "<dir>/.backups")` returned `Ok(<dir>\.backups)`.
+- Suggested test: that call returns Err.
+- Status: open
+
+## BUG-027 [low] [confirmed] `--nogui` recovery drops nogui entirely instead of trying the bare `nogui` spelling
+- Where: src/lib/server-start-recovery.ts:126 (strip-and-retry), src/lib/server-flags-service.ts:15 (stripNoguiFlags)
+- What happens: on an "unrecognized option" boot failure, both `--nogui` and `nogui` are removed. A Forge build that rejects `--nogui` but accepts `nogui` (the spelling Forge's own run.bat/run.sh use) restarts with no nogui at all, and the server GUI window opens. Related to the README item "fix --nogui not working forge".
+- Trigger: a Forge server whose launcher rejects `--nogui`.
+- How to confirm: run that Forge server with `--nogui` and then with `nogui`. Re-checked 2026-12-12: the code half is confirmed. A scratch test of `recoverFromBootCrash` with `['--nogui']` persisted `customFlags: []` and never tried `nogui`. The premise that some Forge build rejects `--nogui` but accepts `nogui` is NOT verified: no Forge server was available, and vanilla's own parser (which modern Forge hands off to) accepts both spellings. Confirm with a real Forge build before fixing.
+  Confirmed 2026-12-12 on a real launcher, not Forge: the e2e cache's `paper-1.10.2.jar` (CraftBukkit's joptsimple `Main`) given `--nogui` exits at once with `SEVERE: nogui is not a recognized option`. Given bare `nogui` it boots to "Done". That error line matches `isNoguiUnsupportedError`, and `--nogui` is the default `custom_flags` for every new non-proxy server (CreateServerContext.tsx, mserve-server-mapper.ts), so recovery fires for any server on this launcher generation and drops nogui entirely. Retrying with bare `nogui` would have worked. Not checked: whether the server GUI window then opens. A hidden-window launch of the no-nogui run showed no main window, which isn't conclusive. Forge itself is still unverified.
+- Suggested test: in server-start-recovery.test.ts, a nogui failure with `['--nogui']` retries with `['nogui']` first.
+- Status: open
+
+## BUG-028 [low] [confirmed] Editing enable-rcon / broadcast-rcon-to-ops is accepted, then silently reverted on next start
+- Where: src-tauri/src/app/support/server_properties.rs:60 (ensure_rcon_enabled forces both); src-tauri/src/app/commands/config_files.rs:125 (APPLY_ALLOWED_KEYS includes broadcast-rcon-to-ops); Advanced section of the server.properties editor
+- What happens: RCON is mserve-managed (by design, per CLAUDE.md), but the editor lets the user change these keys and reports success. The next start undoes it. This is the README report "rcon not being disabled".
+- Trigger: set `enable-rcon=false` in the editor, save, then start.
+- How to confirm: Confirmed 2026-12-12: a server.properties saved with `enable-rcon=false` and `broadcast-rcon-to-ops=true` came back as `enable-rcon=true` and `broadcast-rcon-to-ops=false` after `ensure_rcon_enabled` (the start path). The Advanced section lists every non-featured key, the RCON keys included, as editable.
+- Suggested test: the editor renders managed RCON keys read-only, or the save rejects them with an explanation.
+- Status: open
+
+## BUG-029 [low] [not a bug] Java download progress misses early progress events
+- Where: src/data/java-download.tsx:107 (startDownload invokes before the `java-download-progress` listener is attached; listener effect at :126)
+- What happens: the listener is attached in an effect after `phase: 'downloading'` renders, and `listen()` is async. Events emitted before then are dropped, so on fast downloads the bar sits near 0% until done.
+- Trigger: a fast or cached Java download.
+- How to confirm: log event receipt timestamps against the invoke call.
+- Suggested test: subscribe at provider mount, or await `listen` before invoking.
+- Status: closed (not a bug, 2026-12-12). Each `java-download-progress` event carries the absolute `progress`, not a delta, so a dropped early event is corrected by the next one, and the bar cannot "sit near 0% until done". The backend also makes the Adoptium API lookup (a network round trip) before its first emit, which gives `listen()` time to attach. At most the initial 0% event is lost, which is harmless.
+
+## BUG-030 [low] [confirmed] A world folder without level.dat is backed up but never restored
+- Where: src-tauri/src/app/support/backups.rs:211 (backup_world_paths, via scan.rs list_worlds, which accepts `world`/`world_nether`/`world_the_end` by name) vs :513 (list_backup_worlds, which needs a level.dat); used by restore_backup_contents (:691) and detect_backup_contents (:528)
+- What happens: the snapshot copies a world folder picked up by its name, but restore and content detection only accept folders that contain a level.dat. Such a world is silently left out of a restore, and a backup holding only that world is refused with "Selected backup has no restorable contents."
+- Trigger: a `world_nether` or `world_the_end` folder with no level.dat (for example a vanilla-layout leftover, or a folder copied in by hand), backed up and then restored. Bukkit-style dimension folders normally have their own level.dat, so this is rare.
+- How to confirm: Confirmed 2026-12-12 by `world_without_level_dat_is_backed_up_but_never_restored_current_behaviour_possible_bug` in src-tauri/src/app/support/backups/characterization_tests.rs.
+- Suggested test: flip that test. Restore brings the folder back, or the snapshot skips it with the same rule restore uses.
+- Status: open
+
+## BUG-031 [low] [confirmed] Port reassignment can hand out an already-claimed 65535
+- Where: src-tauri/src/app/commands/runtime.rs:393 (find_next_available_port, the `port < u16::MAX` loop bound)
+- What happens: the search stops at 65535 without checking whether it is in use, so when every port from the start port up to 65535 is claimed it returns a claimed port. Two managed servers then share it.
+- Trigger: managed servers active on every port from the search start up to 65535. The start path searches from 25565, so this needs 40,000 active servers, or a future caller that searches from a high start port.
+- How to confirm: Confirmed 2026-12-12 by `next_available_port_returns_a_claimed_65535_current_behaviour_possible_bug` in src-tauri/src/app/commands/runtime/characterization_tests.rs.
+- Suggested test: flip that test. Exhausting the range returns an error (or None) instead of a claimed port.
+- Status: open
