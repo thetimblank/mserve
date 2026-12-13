@@ -27,7 +27,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: import a 1.12.2 Forge server, tick Whitelist and save.
 - How to confirm: reproduced with the same Vitest probe. `gamemode=0\ndifficulty=1\n…` plus a white-list edit throws.
 - Suggested test: round-trip `gamemode=0\ndifficulty=1` with an unrelated edit and assert that both values are preserved as written.
-- Status: open
+- Status: fixed in fix/bug-002 (tests: "keeps a pre-1.14 numeric gamemode/difficulty as written when saving an unrelated edit (BUG-002)", "shows a numeric gamemode/difficulty as its named option and saves a new pick as a number (BUG-002)", "keeps an unrecognized enum value the user did not touch instead of refusing to save (BUG-002)" in src/components/server-config-file-editor/properties-config.test.ts)
 
 ## BUG-003 [high] [confirmed] Starting a server wipes a server.properties that isn't valid UTF-8
 - Where: src-tauri/src/app/support/server_properties.rs:60 (ensure_rcon_enabled), :92 (apply_properties `fs::read_to_string(..).unwrap_or_default()`); called from src-tauri/src/app/commands/runtime.rs:771
