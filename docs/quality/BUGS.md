@@ -59,7 +59,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: take a backup with scope worlds+plugins, switch the scope back to worlds, install a new plugin, then restore the older backup.
 - How to confirm: Confirmed 2026-12-12: scratch test replaying the restore command body (scope `["worlds"]`, backup holding `plugins/A.jar`, server holding `plugins/B.jar`). The restore returned `Ok(["worlds", "plugins"])` and `B.jar` existed nowhere afterwards, not even in the pre_restore snapshot.
 - Suggested test: the pre-restore snapshot covers every scope item the selected backup will overwrite (the union of the current scope and the backup's contents).
-- Status: open
+- Status: fixed in fix/bug-006. The pre_restore snapshot now copies the union of the current scope and everything the selected backup will replace (by its on-disk layout), plus any same-named world folder the world scan misses. Covered by `pre_restore_snapshot_covers_everything_the_restore_overwrites` and `pre_restore_snapshot_captures_world_folders_the_scan_does_not_recognize` in src-tauri/src/app/support/backups.rs.
 
 ## BUG-007 [medium] [confirmed] Restoring a backup is refused when the server currently has nothing to back up
 - Where: src-tauri/src/app/commands/backups.rs:123 → src-tauri/src/app/support/backups.rs:71 (snapshot_then_retain) → :279 (ensure_backup_fits, `size == 0` returns Err)
