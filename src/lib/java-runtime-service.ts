@@ -8,6 +8,8 @@ export type JavaRuntimeInfo = {
 	majorVersion: number;
 	version: string;
 	source: JavaRuntimeSource;
+	/** CPU architecture from the runtime's `release` file (`x64`, `x86`, `aarch64`, `arm`, …); null = unknown. */
+	arch?: string | null;
 };
 
 export type JavaRuntimeDetectionResult = {
@@ -31,6 +33,18 @@ export const findJavaRuntimeByExecutablePath = (
 	);
 };
 
+/** A 32-bit JVM can't reserve a multi-GB heap, so it is only a last resort. */
+export const isJava32Bit = (runtime: JavaRuntimeInfo) => runtime.arch === 'x86' || runtime.arch === 'arm';
+
+/** 0 = known 64-bit (or another non-32-bit arch), 1 = unknown, 2 = 32-bit. */
+const archRank = (runtime: JavaRuntimeInfo) => (isJava32Bit(runtime) ? 2 : runtime.arch ? 0 : 1);
+
+/** Newest major first; within a major, 64-bit before unknown before 32-bit, then by path. */
+export const compareJavaRuntimes = (left: JavaRuntimeInfo, right: JavaRuntimeInfo) =>
+	right.majorVersion - left.majorVersion ||
+	archRank(left) - archRank(right) ||
+	left.executablePath.localeCompare(right.executablePath);
+
 export const resolveJavaRuntimeForRequirement = (
 	runtimes: JavaRuntimeInfo[],
 	requirement: JavaRequirement,
@@ -39,7 +53,11 @@ export const resolveJavaRuntimeForRequirement = (
 	const bestInstalledMajor = chooseBestInstalledJava(installedMajors, requirement);
 	if (!bestInstalledMajor) return null;
 
-	return runtimes.find((runtime) => runtime.majorVersion === bestInstalledMajor) ?? null;
+	const sameMajor = runtimes.filter((runtime) => runtime.majorVersion === bestInstalledMajor);
+	return sameMajor.reduce<JavaRuntimeInfo | null>(
+		(best, runtime) => (!best || archRank(runtime) < archRank(best) ? runtime : best),
+		null,
+	);
 };
 
 export const detectJavaRuntimes = () =>
@@ -52,11 +70,7 @@ export const detectJavaRuntimes = () =>
 				source: runtime.source,
 			}))
 			.filter((runtime) => runtime.executablePath.length > 0)
-			.sort((left, right) =>
-				right.majorVersion === left.majorVersion
-					? left.executablePath.localeCompare(right.executablePath)
-					: right.majorVersion - left.majorVersion,
-			),
+			.sort(compareJavaRuntimes),
 		errors: result.errors,
 		scannedCandidates: Math.max(0, Number(result.scannedCandidates) || 0),
 	}));

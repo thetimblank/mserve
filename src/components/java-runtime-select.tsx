@@ -5,6 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { chooseBestInstalledJava, isJavaCompatible, resolveJavaRequirement } from '@/lib/java-compatibility';
 import {
 	findJavaRuntimeByExecutablePath,
+	isJava32Bit,
 	resolveJavaRuntimeForRequirement,
 	type JavaRuntimeInfo,
 } from '@/lib/java-runtime-service';
@@ -120,6 +121,7 @@ const JavaRuntimeSelect: React.FC<JavaRuntimeSelectProps> = ({
 						<SelectItem key={runtime.executablePath} value={runtime.executablePath}>
 							<span className='flex items-center gap-2'>
 								<span>Java {runtime.majorVersion}</span>
+								{isJava32Bit(runtime) && <span className='text-xs text-muted-foreground'>32-bit</span>}
 								{tone && <CompatibilityTag tone={tone} />}
 							</span>
 						</SelectItem>
