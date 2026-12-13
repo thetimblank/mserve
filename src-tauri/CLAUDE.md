@@ -59,7 +59,9 @@ src/app/
     ├── telemetry.rs       live sample collection (SLP + RCON TPS + sysinfo)
     ├── telemetry_store.rs  SQLite time-series (append + bucket-averaged range query)
     ├── mserve_config.rs   mserve.json read/normalize/write (atomic), provider inference
-    ├── server_properties.rs  server.properties read/update, RCON provisioning
+    ├── server_properties.rs  server.properties read/update (byte-level, keeps the file's
+    │                      encoding: UTF-8 or Latin-1), RCON provisioning
+    ├── file_errors.rs     plain-language read/write errors (permission denied, file in use)
     ├── rcon.rs            hand-rolled Source RCON client
     ├── players.rs         `list` + keepInventory over RCON, ops/whitelist lookup (players panel)
     ├── mc_protocol.rs     Minecraft VarInt/String codec, handshake + status packets
