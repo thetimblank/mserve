@@ -600,6 +600,9 @@ struct JavaRuntimeInfo {
     major_version: u32,
     version: String,
     source: String,
+    /// CPU architecture from the runtime's `release` file (`OS_ARCH`), normalized
+    /// to `x64`, `x86`, `aarch64`, `arm` or the raw value. `None` = unknown.
+    arch: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

@@ -353,21 +353,74 @@ fn parse_java_major(version: &str) -> Option<u32> {
 
 /// Fast path: read the `release` file shipped in every modern JDK/JRE instead of
 /// spawning `java -version`. The file lives at `<home>/release` where `<home>`
-/// is the parent of the `bin` directory and contains `JAVA_VERSION="…"`.
-fn read_release_version(java_executable: &Path) -> Option<String> {
+/// is the parent of the `bin` directory and contains `JAVA_VERSION="…"` and
+/// `OS_ARCH="…"`.
+fn read_release_info(java_executable: &Path) -> Option<ReleaseInfo> {
     let home = java_executable.parent()?.parent()?;
     let content = std::fs::read_to_string(home.join("release")).ok()?;
+    Some(parse_release_file(&content))
+}
+
+#[derive(Default)]
+struct ReleaseInfo {
+    version: Option<String>,
+    arch: Option<String>,
+}
+
+fn parse_release_file(content: &str) -> ReleaseInfo {
+    let mut info = ReleaseInfo::default();
 
     for line in content.lines() {
-        if let Some(rest) = line.trim().strip_prefix("JAVA_VERSION=") {
-            let value = rest.trim().trim_matches('"').trim();
-            if !value.is_empty() {
-                return Some(value.to_string());
+        let Some((key, value)) = line.trim().split_once('=') else {
+            continue;
+        };
+        let value = value.trim().trim_matches('"').trim();
+        match key.trim() {
+            "JAVA_VERSION" if info.version.is_none() && !value.is_empty() => {
+                info.version = Some(value.to_string());
             }
+            "OS_ARCH" if info.arch.is_none() => info.arch = normalize_java_arch(value),
+            _ => {}
         }
     }
 
-    None
+    info
+}
+
+/// Maps the JDK's `os.arch` spellings onto one name per architecture, so a
+/// 32-bit `i586` JRE and a 64-bit `amd64` one can be told apart.
+fn normalize_java_arch(raw: &str) -> Option<String> {
+    let value = raw.trim().to_ascii_lowercase();
+    let normalized = match value.as_str() {
+        "" => return None,
+        "amd64" | "x86_64" | "x64" => "x64",
+        "x86" | "i386" | "i486" | "i586" | "i686" => "x86",
+        "aarch64" | "arm64" => "aarch64",
+        "arm" | "aarch32" => "arm",
+        other if other.starts_with("armv") => "arm",
+        other => other,
+    };
+    Some(normalized.to_string())
+}
+
+/// 0 = known 64-bit (or another non-32-bit arch), 1 = unknown, 2 = 32-bit. A
+/// 32-bit JVM can't reserve a multi-GB heap, so it ranks last within a major.
+fn arch_rank(arch: Option<&str>) -> u8 {
+    match arch {
+        Some("x86" | "arm") => 2,
+        Some(_) => 0,
+        None => 1,
+    }
+}
+
+/// Newest major first; within a major, 64-bit before unknown before 32-bit,
+/// then by path for a stable order.
+fn compare_java_runtimes(left: &JavaRuntimeInfo, right: &JavaRuntimeInfo) -> std::cmp::Ordering {
+    right
+        .major_version
+        .cmp(&left.major_version)
+        .then_with(|| arch_rank(left.arch.as_deref()).cmp(&arch_rank(right.arch.as_deref())))
+        .then_with(|| left.executable_path.cmp(&right.executable_path))
 }
 
 fn version_via_command(candidate: &JavaCandidate) -> Result<String, String> {
@@ -406,7 +459,8 @@ fn version_via_command(candidate: &JavaCandidate) -> Result<String, String> {
 }
 
 fn inspect_java_candidate(candidate: &JavaCandidate) -> Result<JavaRuntimeInfo, String> {
-    let version = match read_release_version(&candidate.path) {
+    let release = read_release_info(&candidate.path).unwrap_or_default();
+    let version = match release.version {
         Some(value) if parse_java_major(&value).is_some() => value,
         _ => version_via_command(candidate)?,
     };
@@ -424,6 +478,7 @@ fn inspect_java_candidate(candidate: &JavaCandidate) -> Result<JavaRuntimeInfo, 
         major_version,
         version,
         source: candidate.source.to_string(),
+        arch: release.arch,
     })
 }
 
@@ -474,16 +529,104 @@ fn detect_java_runtimes_blocking(app: &tauri::AppHandle) -> JavaRuntimeDetection
     let mut runtimes = runtimes.into_inner().unwrap();
     let errors = errors.into_inner().unwrap();
 
-    runtimes.sort_by(|left, right| {
-        right
-            .major_version
-            .cmp(&left.major_version)
-            .then_with(|| left.executable_path.cmp(&right.executable_path))
-    });
+    runtimes.sort_by(compare_java_runtimes);
 
     JavaRuntimeDetectionResult {
         runtimes,
         errors,
         scanned_candidates,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn runtime(path: &str, major_version: u32, arch: Option<&str>) -> JavaRuntimeInfo {
+        JavaRuntimeInfo {
+            executable_path: path.to_string(),
+            major_version,
+            version: format!("{major_version}.0.1"),
+            source: "common_install_dir".to_string(),
+            arch: arch.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn release_file_yields_version_and_normalized_arch() {
+        let x86 = parse_release_file(
+            "JAVA_VERSION=\"1.8.0_401\"\nOS_NAME=\"Windows\"\nOS_ARCH=\"i586\"\n",
+        );
+        assert_eq!(x86.version.as_deref(), Some("1.8.0_401"));
+        assert_eq!(x86.arch.as_deref(), Some("x86"));
+
+        let x64 = parse_release_file("JAVA_VERSION=\"21.0.5\"\nOS_ARCH=\"amd64\"\n");
+        assert_eq!(x64.arch.as_deref(), Some("x64"));
+
+        let linux_arm = parse_release_file("OS_ARCH=\"aarch64\"\nJAVA_VERSION=\"17.0.9\"\n");
+        assert_eq!(linux_arm.version.as_deref(), Some("17.0.9"));
+        assert_eq!(linux_arm.arch.as_deref(), Some("aarch64"));
+
+        let no_arch = parse_release_file("JAVA_VERSION=\"17.0.9\"\n");
+        assert_eq!(no_arch.arch, None);
+    }
+
+    #[test]
+    fn normalize_java_arch_maps_jdk_spellings() {
+        for raw in ["amd64", "x86_64", "X64"] {
+            assert_eq!(normalize_java_arch(raw).as_deref(), Some("x64"), "{raw}");
+        }
+        for raw in ["i386", "i586", "i686", "x86"] {
+            assert_eq!(normalize_java_arch(raw).as_deref(), Some("x86"), "{raw}");
+        }
+        for raw in ["aarch64", "arm64"] {
+            assert_eq!(
+                normalize_java_arch(raw).as_deref(),
+                Some("aarch64"),
+                "{raw}"
+            );
+        }
+        assert_eq!(normalize_java_arch("arm").as_deref(), Some("arm"));
+        assert_eq!(normalize_java_arch("ppc64le").as_deref(), Some("ppc64le"));
+        assert_eq!(normalize_java_arch("  "), None);
+    }
+
+    #[test]
+    fn sort_puts_64_bit_before_32_bit_within_a_major() {
+        // "Program Files (x86)" sorts before "Program Files\" byte-wise, so a
+        // plain path sort would pick the 32-bit JRE first.
+        let mut runtimes = [
+            runtime(
+                r"C:\Program Files (x86)\Java\jre1.8.0_401\bin\java.exe",
+                8,
+                Some("x86"),
+            ),
+            runtime(
+                r"C:\Program Files\Java\jre1.8.0_401\bin\java.exe",
+                8,
+                Some("x64"),
+            ),
+            runtime(
+                r"C:\Program Files\Java\jdk-21\bin\java.exe",
+                21,
+                Some("x64"),
+            ),
+            runtime("/usr/lib/jvm/java-8/bin/java", 8, None),
+        ];
+        runtimes.sort_by(compare_java_runtimes);
+
+        let order: Vec<_> = runtimes
+            .iter()
+            .map(|r| r.executable_path.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                r"C:\Program Files\Java\jdk-21\bin\java.exe",
+                r"C:\Program Files\Java\jre1.8.0_401\bin\java.exe",
+                "/usr/lib/jvm/java-8/bin/java",
+                r"C:\Program Files (x86)\Java\jre1.8.0_401\bin\java.exe",
+            ]
+        );
     }
 }
