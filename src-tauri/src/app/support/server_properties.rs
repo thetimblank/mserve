@@ -8,34 +8,188 @@
 //! approach of writing commands to stdin and scraping interleaved stdout.
 
 use super::super::RconConfig;
+use super::file_errors::{file_read_error, file_write_error};
 use rand::Rng;
 use std::collections::HashSet;
 use std::fs;
+use std::io;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
+const PROPERTIES_FILE_NAME: &str = "server.properties";
+const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
+
 fn properties_path(directory: &Path) -> PathBuf {
-    directory.join("server.properties")
+    directory.join(PROPERTIES_FILE_NAME)
+}
+
+/// How a `server.properties` file's bytes are encoded on disk.
+///
+/// Minecraft writes either plain ASCII (older versions escape everything else
+/// as `\uXXXX`) or UTF-8, and reads a file that isn't valid UTF-8 as
+/// ISO-8859-1. Such a file usually comes from an "ANSI" editor, for example a
+/// pasted `§` color code or an accented world name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum PropertiesEncoding {
+    Utf8,
+    Latin1,
+}
+
+/// UTF-16 text (Notepad's "Unicode"), with or without a byte order mark. A
+/// real properties file never contains a NUL byte, and Minecraft can't read
+/// UTF-16, so mserve leaves such a file alone rather than edit it byte by byte.
+fn is_utf16(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) || bytes.contains(&0)
+}
+
+fn utf16_error() -> String {
+    "server.properties is saved as \"Unicode\" (UTF-16) text, which Minecraft can't read, so the \
+     server ignores its settings. mserve left it unchanged. Open it in a text editor and save it \
+     again with the encoding set to UTF-8."
+        .to_string()
+}
+
+/// Decodes `server.properties` the way Minecraft reads it: as UTF-8 when it is
+/// valid, otherwise as ISO-8859-1. Every byte is an ISO-8859-1 character
+/// (U+0000 to U+00FF), so the fallback is lossless and `encode_properties`
+/// turns the text back into the same bytes.
+pub(in crate::app) fn decode_properties(
+    bytes: &[u8],
+) -> Result<(String, PropertiesEncoding), String> {
+    if is_utf16(bytes) {
+        return Err(utf16_error());
+    }
+    Ok(match std::str::from_utf8(bytes) {
+        Ok(text) => (text.to_string(), PropertiesEncoding::Utf8),
+        Err(_) => (
+            bytes.iter().map(|&byte| char::from(byte)).collect(),
+            PropertiesEncoding::Latin1,
+        ),
+    })
+}
+
+/// Encodes text for a `server.properties` in `encoding`. A character
+/// ISO-8859-1 can't hold becomes a `\uXXXX` escape, which every Minecraft
+/// version reads back as that character.
+pub(in crate::app) fn encode_properties(text: &str, encoding: PropertiesEncoding) -> Vec<u8> {
+    match encoding {
+        PropertiesEncoding::Utf8 => text.as_bytes().to_vec(),
+        PropertiesEncoding::Latin1 => {
+            let mut out = Vec::with_capacity(text.len());
+            for ch in text.chars() {
+                match u8::try_from(u32::from(ch)) {
+                    Ok(byte) => out.push(byte),
+                    Err(_) => out.extend_from_slice(java_unicode_escape(ch).as_bytes()),
+                }
+            }
+            out
+        }
+    }
+}
+
+/// Encodes the config editor's text for the `server.properties` at `path` in
+/// the encoding that file already uses, so a save never changes how Minecraft
+/// reads the values the user didn't touch. A new file is UTF-8.
+pub(in crate::app) fn encode_properties_like_file(
+    path: &Path,
+    text: &str,
+) -> Result<Vec<u8>, String> {
+    let encoding = match fs::read(path) {
+        Ok(bytes) => decode_properties(&bytes)?.1,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => PropertiesEncoding::Utf8,
+        Err(err) => return Err(file_read_error(PROPERTIES_FILE_NAME, &err)),
+    };
+    Ok(encode_properties(text, encoding))
+}
+
+/// `ch` as Java `.properties` `\uXXXX` escapes (a surrogate pair outside the BMP).
+fn java_unicode_escape(ch: char) -> String {
+    let mut units = [0u16; 2];
+    ch.encode_utf16(&mut units)
+        .iter()
+        .map(|unit| format!(r"\u{unit:04X}"))
+        .collect()
+}
+
+/// Splits the start of a property entry into `(key, value)` the way Java's
+/// `Properties` does: leading whitespace is skipped, `#` and `!` start a
+/// comment, and the key ends at the first `=`, `:` or whitespace. Escapes are
+/// not decoded; the keys mserve touches never contain any.
+fn split_property(line: &[u8]) -> Option<(&[u8], &[u8])> {
+    let line = line.trim_ascii_start();
+    if line.is_empty() || line[0] == b'#' || line[0] == b'!' {
+        return None;
+    }
+    let key_end = line
+        .iter()
+        .position(|byte| matches!(byte, b'=' | b':' | b' ' | b'\t' | b'\x0c'))
+        .unwrap_or(line.len());
+    let mut rest = line[key_end..].trim_ascii_start();
+    if let Some((first, tail)) = rest.split_first()
+        && (*first == b'=' || *first == b':')
+    {
+        rest = tail;
+    }
+    Some((&line[..key_end], rest.trim_ascii()))
+}
+
+/// A line ending in an odd number of backslashes continues on the next one.
+fn continues_on_next_line(body: &[u8]) -> bool {
+    body.iter().rev().take_while(|byte| **byte == b'\\').count() % 2 == 1
+}
+
+/// One physical line of a `server.properties`.
+struct PhysicalLine<'a> {
+    /// The line including its `\n` or `\r\n` ending (none on a last line without one).
+    full: &'a [u8],
+    /// The line without its ending.
+    body: &'a [u8],
+    /// Part of the previous line's value (that line ended in a backslash).
+    is_continuation: bool,
+    /// Key and value when this line starts a property entry.
+    entry: Option<(&'a [u8], &'a [u8])>,
+}
+
+fn physical_lines(bytes: &[u8]) -> impl Iterator<Item = PhysicalLine<'_>> {
+    let mut continues = false;
+    bytes
+        .split_inclusive(|byte| *byte == b'\n')
+        .enumerate()
+        .map(move |(index, full)| {
+            let without_lf = full.strip_suffix(b"\n").unwrap_or(full);
+            let body = without_lf.strip_suffix(b"\r").unwrap_or(without_lf);
+            let is_continuation = continues;
+            let logical = match index {
+                0 => body.strip_prefix(UTF8_BOM).unwrap_or(body),
+                _ => body,
+            };
+            let entry = if is_continuation {
+                None
+            } else {
+                split_property(logical)
+            };
+            // Comments and blank lines never continue; values do.
+            continues = (is_continuation || entry.is_some()) && continues_on_next_line(body);
+            PhysicalLine {
+                full,
+                body,
+                is_continuation,
+                entry,
+            }
+        })
 }
 
 /// Reads a single non-empty property value (trimmed) from `server.properties`.
 pub(in crate::app) fn read_property(directory: &Path, key: &str) -> Option<String> {
-    let raw = fs::read_to_string(properties_path(directory)).ok()?;
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if let Some((found_key, value)) = trimmed.split_once('=')
-            && found_key.trim().eq_ignore_ascii_case(key)
-        {
-            let value = value.trim();
-            if !value.is_empty() {
-                return Some(value.to_string());
-            }
-        }
-    }
-    None
+    let bytes = fs::read(properties_path(directory)).ok()?;
+    let (text, _) = decode_properties(&bytes).ok()?;
+    physical_lines(text.as_bytes())
+        .filter_map(|line| line.entry)
+        .find(|(found_key, value)| {
+            found_key.eq_ignore_ascii_case(key.as_bytes()) && !value.is_empty()
+        })
+        // Split at ASCII bytes of valid UTF-8, so the value is valid UTF-8 too.
+        .and_then(|(_, value)| std::str::from_utf8(value).ok().map(str::to_string))
 }
 
 /// Reads an already-provisioned RCON config from `server.properties` without
@@ -87,61 +241,99 @@ pub(in crate::app) fn ensure_rcon_enabled(directory: &Path) -> Result<RconConfig
     Ok(RconConfig { port, password })
 }
 
-/// Rewrites `server.properties` so each `(key, value)` is present exactly once,
-/// preserving all other lines, comments, and ordering. Missing keys are appended.
-/// A missing file is created; a file that exists but can't be read as text (e.g.
-/// saved as ISO-8859-1 by another tool) is an error and is left untouched, since
-/// rewriting it from nothing would drop every other setting in it.
+/// Sets each `(key, value)` in `server.properties` exactly once, appending
+/// missing keys. Values are given in `.properties` form (`\u00A7`, `\\`).
+///
+/// The file is edited as raw bytes, not decoded and re-encoded: every line
+/// mserve doesn't change keeps its exact bytes, encoding, comments, order and
+/// line endings, and the lines it writes are plain ASCII, which reads the same
+/// in UTF-8 and ISO-8859-1. A missing file is created, an unchanged file is not
+/// rewritten, and a UTF-16 file is refused untouched.
 pub(in crate::app) fn apply_properties(
     directory: &Path,
     updates: &[(&str, String)],
 ) -> Result<(), String> {
     let path = properties_path(directory);
-    let existing = match fs::read_to_string(&path) {
-        Ok(content) => content,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
-            return Err(
-                "server.properties is not saved as UTF-8, so mserve left it unchanged. \
-                 Re-save it as UTF-8 to let mserve edit it."
-                    .to_string(),
-            );
-        }
-        Err(err) => {
-            return Err(format!(
-                "Could not read server.properties ({err}), so it was left unchanged."
-            ));
-        }
+    let existing = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(err) => return Err(file_read_error(PROPERTIES_FILE_NAME, &err)),
     };
+    if is_utf16(&existing) {
+        return Err(utf16_error());
+    }
+    let updated = apply_updates(&existing, updates);
+    if updated == existing {
+        return Ok(());
+    }
+    fs::write(&path, updated).map_err(|err| file_write_error(PROPERTIES_FILE_NAME, &err))
+}
 
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut out_lines: Vec<String> = Vec::new();
+fn apply_updates(existing: &[u8], updates: &[(&str, String)]) -> Vec<u8> {
+    let newline: &[u8] = if existing.windows(2).any(|pair| pair == b"\r\n") {
+        b"\r\n"
+    } else {
+        b"\n"
+    };
+    let mut out = Vec::with_capacity(existing.len() + 128);
+    let mut written: HashSet<String> = HashSet::new();
+    // The continuation lines of a replaced value belong to the old value.
+    let mut dropping_continuation = false;
 
-    for line in existing.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('#') || !trimmed.contains('=') {
-            out_lines.push(line.to_string());
+    for line in physical_lines(existing) {
+        if line.is_continuation {
+            if !dropping_continuation {
+                out.extend_from_slice(line.full);
+            }
             continue;
         }
-        let key = trimmed.split('=').next().unwrap_or("").trim();
-        if let Some((update_key, value)) = updates.iter().find(|(k, _)| k.eq_ignore_ascii_case(key))
-        {
-            out_lines.push(format!("{update_key}={value}"));
-            seen.insert(update_key.to_lowercase());
-        } else {
-            out_lines.push(line.to_string());
+        dropping_continuation = false;
+        let update = line.entry.and_then(|(key, _)| {
+            updates
+                .iter()
+                .find(|(update_key, _)| update_key.as_bytes().eq_ignore_ascii_case(key))
+        });
+        let Some((key, value)) = update else {
+            out.extend_from_slice(line.full);
+            continue;
+        };
+        if line.body.starts_with(UTF8_BOM) {
+            out.extend_from_slice(UTF8_BOM);
         }
+        out.extend_from_slice(property_line(key, value).as_bytes());
+        out.extend_from_slice(&line.full[line.body.len()..]);
+        dropping_continuation = continues_on_next_line(line.body);
+        written.insert(key.to_ascii_lowercase());
     }
 
     for (key, value) in updates {
-        if !seen.contains(&key.to_lowercase()) {
-            out_lines.push(format!("{key}={value}"));
+        if !written.insert(key.to_ascii_lowercase()) {
+            continue;
+        }
+        if !out.is_empty() && !out.ends_with(b"\n") {
+            out.extend_from_slice(newline);
+        }
+        out.extend_from_slice(property_line(key, value).as_bytes());
+        out.extend_from_slice(newline);
+    }
+    out
+}
+
+/// `key=value` as one plain-ASCII line. Backslashes are left alone (the value
+/// is already in `.properties` form); a raw line break, which would otherwise
+/// start a new property, and anything outside printable ASCII, whose bytes
+/// would depend on the file's encoding, become escapes.
+fn property_line(key: &str, value: &str) -> String {
+    let mut line = format!("{key}=");
+    for ch in value.chars() {
+        match ch {
+            '\n' => line.push_str(r"\n"),
+            '\r' => line.push_str(r"\r"),
+            '\t' | ' '..='~' => line.push(ch),
+            _ => line.push_str(&java_unicode_escape(ch)),
         }
     }
-
-    let mut content = out_lines.join("\n");
-    content.push('\n');
-    fs::write(&path, content).map_err(|err| err.to_string())
+    line
 }
 
 /// Asks the OS for a free loopback TCP port by binding to port 0 and reading the
@@ -184,12 +376,7 @@ pub(in crate::app) fn escape_property_value(value: &str) -> String {
             '\u{c}' => out.push_str(r"\f"),
             ' ' if index == 0 => out.push_str(r"\ "),
             ' '..='~' => out.push(ch),
-            _ => {
-                let mut units = [0u16; 2];
-                for unit in ch.encode_utf16(&mut units) {
-                    out.push_str(&format!(r"\u{unit:04X}"));
-                }
-            }
+            _ => out.push_str(&java_unicode_escape(ch)),
         }
     }
     out
@@ -202,12 +389,13 @@ pub(in crate::app) fn ensure_default_motd(directory: &Path, motd: &str) -> Resul
     if motd.trim().is_empty() {
         return Ok(false);
     }
-    // A file we can't read as text (e.g. saved as ISO-8859-1 by another tool) is
-    // left alone: rewriting it would drop every other setting in it.
-    if let Err(err) = fs::read_to_string(properties_path(directory))
-        && err.kind() != std::io::ErrorKind::NotFound
-    {
-        return Ok(false);
+    // Best effort: a file mserve can't open, or one in UTF-16 (which Minecraft
+    // can't read either), is left alone. Starting the server reports it.
+    match fs::read(properties_path(directory)) {
+        Ok(bytes) if is_utf16(&bytes) => return Ok(false),
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Ok(false),
     }
     if read_property(directory, "motd").is_some() {
         return Ok(false);
@@ -268,40 +456,248 @@ mod tests {
     }
 
     #[test]
-    fn default_motd_leaves_an_unreadable_file_untouched() {
+    fn default_motd_is_added_to_a_latin1_file_without_touching_its_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("server.properties");
-        // ISO-8859-1 bytes (0xE9 = e-acute) are not valid UTF-8.
         let latin1 = b"server-port=25570\nlevel-name=Caf\xe9\n".to_vec();
         fs::write(&path, &latin1).unwrap();
-        assert!(!ensure_default_motd(dir.path(), "Survival").unwrap());
-        assert_eq!(fs::read(&path).unwrap(), latin1);
+        assert!(ensure_default_motd(dir.path(), "Survival").unwrap());
+        let mut expected = latin1;
+        expected.extend_from_slice(b"motd=Survival\n");
+        assert_eq!(fs::read(&path).unwrap(), expected);
     }
 
-    /// A `server.properties` saved as ISO-8859-1 (0xE9 = e-acute), which is not
-    /// valid UTF-8. Returns the path and the exact bytes written.
+    #[test]
+    fn default_motd_leaves_a_utf16_file_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.properties");
+        let utf16 = utf16_le_with_bom("server-port=25570\n");
+        fs::write(&path, &utf16).unwrap();
+        assert!(!ensure_default_motd(dir.path(), "Survival").unwrap());
+        assert_eq!(fs::read(&path).unwrap(), utf16);
+    }
+
+    /// What Notepad writes for "Unicode": UTF-16LE with a byte order mark.
+    fn utf16_le_with_bom(text: &str) -> Vec<u8> {
+        let mut bytes = vec![0xFF, 0xFE];
+        for unit in text.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// A `server.properties` saved as ISO-8859-1 (0xE9 = e-acute, 0xA7 = the
+    /// section sign of a color code), which is not valid UTF-8. Returns the
+    /// path and the exact bytes written.
     fn write_latin1_properties(dir: &Path) -> (PathBuf, Vec<u8>) {
         let path = dir.join("server.properties");
-        let latin1 =
-            b"level-name=Caf\xe9\nonline-mode=true\nwhite-list=true\nserver-port=25570\n".to_vec();
+        let latin1 = b"#Minecraft server properties\nlevel-name=Caf\xe9\nmotd=\xa7aWelcome\nonline-mode=true\nwhite-list=true\nserver-port=25570\n".to_vec();
         fs::write(&path, &latin1).unwrap();
         (path, latin1)
     }
 
-    #[test]
-    fn ensure_rcon_enabled_never_truncates_a_non_utf8_file() {
+    /// Writes `content` as server.properties, applies `updates` and returns the file's bytes.
+    fn apply_to(content: &[u8], updates: &[(&str, &str)]) -> Vec<u8> {
         let dir = tempfile::tempdir().unwrap();
-        let (path, latin1) = write_latin1_properties(dir.path());
-        assert!(ensure_rcon_enabled(dir.path()).is_err());
-        assert_eq!(fs::read(&path).unwrap(), latin1);
+        let path = dir.path().join("server.properties");
+        fs::write(&path, content).unwrap();
+        let updates: Vec<(&str, String)> = updates
+            .iter()
+            .map(|(key, value)| (*key, (*value).to_string()))
+            .collect();
+        apply_properties(dir.path(), &updates).unwrap();
+        fs::read(&path).unwrap()
     }
 
     #[test]
-    fn set_server_port_never_truncates_a_non_utf8_file() {
+    fn ensure_rcon_enabled_keeps_every_byte_of_a_latin1_file() {
         let dir = tempfile::tempdir().unwrap();
         let (path, latin1) = write_latin1_properties(dir.path());
+        let config = ensure_rcon_enabled(dir.path()).unwrap();
+
+        let written = fs::read(&path).unwrap();
+        assert!(
+            written.starts_with(&latin1),
+            "original lines must be untouched"
+        );
+        let added = String::from_utf8(written[latin1.len()..].to_vec()).unwrap();
+        assert_eq!(
+            added,
+            format!(
+                "enable-rcon=true\nrcon.port={}\nrcon.password={}\nbroadcast-rcon-to-ops=false\n",
+                config.port, config.password
+            )
+        );
+
+        // The provisioned config is read back, so the next start reuses it
+        // without writing again.
+        let again = ensure_rcon_enabled(dir.path()).unwrap();
+        assert_eq!((again.port, again.password), (config.port, config.password));
+        assert_eq!(fs::read(&path).unwrap(), written);
+    }
+
+    #[test]
+    fn set_server_port_changes_only_its_line_in_a_latin1_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, latin1) = write_latin1_properties(dir.path());
+        set_server_port(dir.path(), 25571).unwrap();
+        let mut want = latin1;
+        let at = want.windows(5).position(|w| w == b"25570").unwrap();
+        want[at..at + 5].copy_from_slice(b"25571");
+        assert_eq!(fs::read(&path).unwrap(), want);
+        assert_eq!(
+            read_property(dir.path(), "level-name").unwrap(),
+            "Caf\u{e9}"
+        );
+    }
+
+    #[test]
+    fn a_utf16_file_is_refused_and_left_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.properties");
+        let utf16 = utf16_le_with_bom("level-name=world\nserver-port=25570\n");
+        fs::write(&path, &utf16).unwrap();
+
+        let err = ensure_rcon_enabled(dir.path()).unwrap_err();
+        assert!(err.contains("UTF-16"), "{err}");
         assert!(set_server_port(dir.path(), 25571).is_err());
-        assert_eq!(fs::read(&path).unwrap(), latin1);
+        assert_eq!(fs::read(&path).unwrap(), utf16);
+    }
+
+    #[test]
+    fn crlf_line_endings_are_kept_and_used_for_new_keys() {
+        assert_eq!(
+            apply_to(
+                b"a=1\r\nserver-port=1\r\n",
+                &[("server-port", "2"), ("motd", "hi")]
+            ),
+            b"a=1\r\nserver-port=2\r\nmotd=hi\r\n"
+        );
+    }
+
+    #[test]
+    fn a_last_line_without_a_newline_is_not_glued_to_a_new_key() {
+        assert_eq!(
+            apply_to(b"motd=x", &[("server-port", "2")]),
+            b"motd=x\nserver-port=2\n"
+        );
+    }
+
+    #[test]
+    fn a_utf8_bom_is_kept_and_the_first_key_still_matches() {
+        assert_eq!(
+            apply_to(
+                b"\xEF\xBB\xBFserver-port=1\nmotd=x\n",
+                &[("server-port", "2")]
+            ),
+            b"\xEF\xBB\xBFserver-port=2\nmotd=x\n"
+        );
+    }
+
+    #[test]
+    fn written_values_are_ascii_and_stay_on_one_line() {
+        assert_eq!(
+            apply_to(
+                b"motd=x\n",
+                &[("motd", "\u{a7}aCaf\u{e9}\nenable-rcon=false")]
+            ),
+            format!(
+                "motd={}aCaf{}{}enable-rcon=false\n",
+                unicode_escape("00A7"),
+                unicode_escape("00E9"),
+                r"\n"
+            )
+            .as_bytes()
+        );
+    }
+
+    #[test]
+    fn a_continued_value_is_replaced_whole_and_comments_are_not_keys() {
+        assert_eq!(
+            apply_to(
+                b"# server-port=1\nmotd=one \\\n  server-port=7\nlevel-name=w\n",
+                &[("motd", "new"), ("server-port", "2")]
+            ),
+            b"# server-port=1\nmotd=new\nlevel-name=w\nserver-port=2\n"
+        );
+    }
+
+    #[test]
+    fn colon_and_space_separators_are_recognized() {
+        assert_eq!(
+            apply_to(
+                b"server-port: 1\nmotd = x\n",
+                &[("server-port", "2"), ("motd", "y")]
+            ),
+            b"server-port=2\nmotd=y\n"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("server.properties"),
+            "server-ip : 10.0.0.5\n",
+        )
+        .unwrap();
+        assert_eq!(read_property(dir.path(), "server-ip").unwrap(), "10.0.0.5");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    // Windows-only test: clearing the read-only attribute doesn't widen access there.
+    #[allow(clippy::permissions_set_readonly_false)]
+    fn a_read_only_file_is_only_an_error_when_something_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.properties");
+        fs::write(&path, "server-port=25570\n").unwrap();
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions.clone()).unwrap();
+
+        let unchanged = set_server_port(dir.path(), 25570);
+        let changed = set_server_port(dir.path(), 25571);
+
+        permissions.set_readonly(false);
+        fs::set_permissions(&path, permissions).unwrap();
+        assert_eq!(unchanged, Ok(()));
+        let err = changed.unwrap_err();
+        assert!(
+            err.starts_with("mserve doesn't have permission to change server.properties"),
+            "{err}"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "server-port=25570\n");
+    }
+
+    #[test]
+    fn decoding_and_encoding_a_latin1_file_gives_back_the_same_bytes() {
+        let bytes: Vec<u8> = (1..=255).collect();
+        let (text, encoding) = decode_properties(&bytes).unwrap();
+        assert_eq!(encoding, PropertiesEncoding::Latin1);
+        assert_eq!(encode_properties(&text, encoding), bytes);
+    }
+
+    #[test]
+    fn the_editor_saves_in_the_encoding_already_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.properties");
+
+        // A new file is UTF-8.
+        assert_eq!(
+            encode_properties_like_file(&path, "motd=Caf\u{e9}\n").unwrap(),
+            "motd=Caf\u{e9}\n".as_bytes()
+        );
+
+        // A Latin-1 file stays Latin-1; what Latin-1 can't hold is escaped.
+        let (path, _) = write_latin1_properties(dir.path());
+        assert_eq!(
+            encode_properties_like_file(&path, "motd=Caf\u{e9} \u{20ac}\n").unwrap(),
+            format!("motd=Caf\u{e9} {}\n", unicode_escape("20AC"))
+                .chars()
+                .map(|ch| u8::try_from(u32::from(ch)).unwrap())
+                .collect::<Vec<u8>>()
+        );
+
+        // A UTF-16 file is refused.
+        fs::write(&path, utf16_le_with_bom("motd=x\n")).unwrap();
+        assert!(encode_properties_like_file(&path, "motd=y\n").is_err());
     }
 
     #[test]
