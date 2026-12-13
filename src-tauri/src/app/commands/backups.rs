@@ -1,7 +1,7 @@
 use super::super::support::{
     RestoreClaim, claim_restore, enforce_backup_retention, ensure_not_proxy,
     is_auto_backup_running, restore_backup_contents, server_key, set_backup_locked,
-    snapshot_then_retain,
+    snapshot_before_restore, snapshot_then_retain,
 };
 use super::super::{
     CreateBackupResult, RestoreBackupPayload, RestoreBackupResult, RuntimeState,
@@ -118,14 +118,9 @@ pub(in crate::app) async fn restore_server_backup(
         let selected_backup =
             resolve_backup_inside_root(&server_directory, &payload.backup_directory)?;
 
-        // Safety net: snapshot the current state before overwriting it, keeping
-        // the backup being restored protected from retention.
-        let (_, deleted_backups_count) = snapshot_then_retain(
-            &server_directory,
-            None,
-            "pre_restore",
-            std::slice::from_ref(&selected_backup),
-        )?;
+        // Safety net: snapshot the current state before overwriting it.
+        let (_, deleted_backups_count) =
+            snapshot_before_restore(&server_directory, &selected_backup)?;
 
         restore_backup_contents(&server_directory, &selected_backup)?;
 
