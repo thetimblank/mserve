@@ -156,7 +156,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: line 1 `§aHello`, line 2 `World`. The preview shows default-colored "World"; in game it's green.
 - How to confirm: Confirmed 2026-12-12 (preview side): `parseMotdPreviewLines('§aHello\nWorld','legacy')` gives line 1 color `#55ff55` and line 2 no color. `getStoredMotdValue` stores `\u00A7aHello\nWorld` with no `§r` before the `\n`. The in-game carry-over was not checked with a client; it matches the README report.
 - Suggested test: `getStoredMotdValue('§aHello\nWorld','legacy')` emits `§r` before `\n`, and `getEditableMotdValue` strips it on load.
-- Status: open
+- Status: fixed in fix/bug-018. A first line with a `§` code is stored with `§r` before the break, which is removed again on load. Covered by "resets formatting with §r before the line break so line 1 does not carry into line 2", "strips the line-break §r on load so the editor round-trips unchanged" and "leaves no style active at the end of stored line 1, matching the line 2 preview" in src/lib/motd-format.test.ts.
 
 ## BUG-019 [low] [confirmed] Update check reads an imported server's Minecraft version as a build number
 - Where: src/lib/server-update-service.ts:68 (parseVersionParts default branch), :214 (same-family build comparison); src-tauri/src/app/support/mserve_config.rs:234 (default_provider_for_file sets provider_version to the inferred MC version)

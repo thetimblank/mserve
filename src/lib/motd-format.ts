@@ -242,6 +242,23 @@ const encodeLegacyMotdText = (value: string) => {
 const clampMotdLines = (value: string, maxLines = MOTD_MAX_LINES) =>
 	normalizeLineBreaks(value).split('\n').slice(0, maxLines).join('\n');
 
+// Minecraft reads both legacy MOTD lines as one string, so a color or decoration
+// still active at the end of line 1 would carry into line 2 (and onto its
+// alignment padding). The preview and alignment treat each line as starting from
+// the base style, so the stored value resets before the break to match. A first
+// line without any code has nothing to carry and is stored as written.
+const LINE_BREAK_RESET = /§r\n/i;
+
+const addLineBreakReset = (value: string) => {
+	const breakIndex = value.indexOf('\n');
+	if (breakIndex === -1) return value;
+	// Codes may be typed as unicode escapes. A trailing lone `§` would turn the
+	// added reset into a visible `r`.
+	const firstLine = decodeLegacyMotdText(value.slice(0, breakIndex));
+	if (!firstLine.includes('§') || firstLine.endsWith('§')) return value;
+	return `${value.slice(0, breakIndex)}§r${value.slice(breakIndex)}`;
+};
+
 export const getEditableMotdValue = (value: string, format: MotdFormat) => {
 	if (format !== 'legacy') {
 		// TOML/MiniMessage round-trips newlines and whitespace through its serializer.
@@ -251,7 +268,10 @@ export const getEditableMotdValue = (value: string, format: MotdFormat) => {
 	// server.properties stores both MOTD lines on a single physical line joined by
 	// a literal `\n` escape; turn that back into a real newline for editing. The
 	// leading alignment backslash is preserved so the source editor can show it.
-	const withNewlines = decodeLegacyMotdText(value).replace(/\\n/g, '\n');
+	// The `§r` that getStoredMotdValue puts before the break is dropped again.
+	const withNewlines = decodeLegacyMotdText(value)
+		.replace(/\\n/g, '\n')
+		.replace(LINE_BREAK_RESET, '\n');
 	return clampMotdLines(withNewlines);
 };
 
@@ -264,7 +284,7 @@ export const getStoredMotdValue = (value: string, format: MotdFormat) => {
 	// Never write a real newline into server.properties — collapse the two lines
 	// onto one physical line with a literal `\n`, and protect leading whitespace on
 	// the first line with a backslash so the properties parser keeps it.
-	const encoded = encodeLegacyMotdText(clamped).replace(/\n/g, '\\n');
+	const encoded = encodeLegacyMotdText(addLineBreakReset(clamped)).replace(/\n/g, '\\n');
 	return applyMotdAlignmentEscape(encoded);
 };
 
