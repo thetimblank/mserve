@@ -43,7 +43,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: `ram_mode: "auto"`, a Java 17/21 runtime, and `custom_flags: ["-XX:+UseZGC"]`. The repo's own tests use ZGC as a typical custom flag (runtime.rs:1814).
 - How to confirm: Confirmed 2026-12-12: `resolve_server_start_args` with an auto heap on Java 21 plus `-XX:+UseZGC` gave `-Xmx3G -Xms1G -XX:+UseG1GC -XX:G1PeriodicGCInterval=60000 -XX:+UseZGC -jar …`. `java -XX:+UseG1GC -XX:+UseZGC -version` exits with "Multiple garbage collectors selected".
 - Suggested test: auto heap plus a custom `-XX:+Use*GC` flag (other than G1) produces neither `-XX:+UseG1GC` nor the G1 periodic flag.
-- Status: open
+- Status: fixed in fix/bug-004 (tests: `auto_heap_leaves_out_g1_when_extra_flags_pick_another_collector`, `auto_heap_keeps_uncommit_when_extra_flags_pick_g1` in src-tauri/src/app/commands/runtime.rs; `auto_heap_with_a_custom_gc_flag_passes_only_that_collector` in src-tauri/src/app/commands/runtime/characterization_tests.rs)
 
 ## BUG-005 [high] [confirmed] 32-bit and 64-bit Java can't be told apart, and the 32-bit one is picked first
 - Where: src-tauri/src/app/commands/java.rs:408 (inspect_java_candidate), :477 (sort); JavaRuntimeInfo in src-tauri/src/app/mod.rs; src/lib/java-runtime-service.ts:34 (resolveJavaRuntimeForRequirement), :55 (sort)
