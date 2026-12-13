@@ -437,4 +437,24 @@ mod tests {
         // The pre-existing motd line is untouched.
         assert!(result.contains("motd=Hello"));
     }
+
+    #[test]
+    fn apply_never_truncates_a_non_utf8_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.properties");
+        // ISO-8859-1 bytes (0xE9 = e-acute) are not valid UTF-8.
+        let latin1 = b"level-name=Caf\xe9\nonline-mode=false\n".to_vec();
+        std::fs::write(&path, &latin1).unwrap();
+
+        let result = apply_server_properties(ApplyServerPropertiesPayload {
+            directory: dir.path().to_string_lossy().to_string(),
+            updates: vec![PropertyUpdate {
+                key: "online-mode".to_string(),
+                value: "true".to_string(),
+            }],
+        });
+
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), latin1);
+    }
 }

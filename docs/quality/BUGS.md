@@ -35,7 +35,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a server.properties saved as ANSI/ISO-8859-1 (for example `level-name=Café` written by an old tool or editor), then Start.
 - How to confirm: Confirmed 2026-12-12: scratch test wrote the latin1 fixture (`level-name=Café`, `online-mode`, `white-list`) and called `ensure_rcon_enabled`. The file came back with only `enable-rcon`, `rcon.port`, `rcon.password` and `broadcast-rcon-to-ops`.
 - Suggested test: the latin1 fixture through `ensure_rcon_enabled` and `apply_properties` keeps its original bytes, or the call returns Err. It must never truncate the file.
-- Status: open
+- Status: fixed in fix/bug-003 (tests: server_properties::tests::ensure_rcon_enabled_never_truncates_a_non_utf8_file, set_server_port_never_truncates_a_non_utf8_file, ensure_rcon_enabled_creates_the_file_when_missing; config_files::tests::apply_never_truncates_a_non_utf8_file)
 
 ## BUG-004 [high] [confirmed] Auto RAM plus a custom GC flag makes the JVM refuse to start
 - Where: src-tauri/src/app/support/auto_ram.rs:298 (HeapSettings::jvm_args); src-tauri/src/app/commands/runtime.rs:194 (resolve_server_start_args)

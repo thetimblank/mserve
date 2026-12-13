@@ -89,12 +89,30 @@ pub(in crate::app) fn ensure_rcon_enabled(directory: &Path) -> Result<RconConfig
 
 /// Rewrites `server.properties` so each `(key, value)` is present exactly once,
 /// preserving all other lines, comments, and ordering. Missing keys are appended.
+/// A missing file is created; a file that exists but can't be read as text (e.g.
+/// saved as ISO-8859-1 by another tool) is an error and is left untouched, since
+/// rewriting it from nothing would drop every other setting in it.
 pub(in crate::app) fn apply_properties(
     directory: &Path,
     updates: &[(&str, String)],
 ) -> Result<(), String> {
     let path = properties_path(directory);
-    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let existing = match fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
+            return Err(
+                "server.properties is not saved as UTF-8, so mserve left it unchanged. \
+                 Re-save it as UTF-8 to let mserve edit it."
+                    .to_string(),
+            );
+        }
+        Err(err) => {
+            return Err(format!(
+                "Could not read server.properties ({err}), so it was left unchanged."
+            ));
+        }
+    };
 
     let mut seen: HashSet<String> = HashSet::new();
     let mut out_lines: Vec<String> = Vec::new();
@@ -258,6 +276,43 @@ mod tests {
         fs::write(&path, &latin1).unwrap();
         assert!(!ensure_default_motd(dir.path(), "Survival").unwrap());
         assert_eq!(fs::read(&path).unwrap(), latin1);
+    }
+
+    /// A `server.properties` saved as ISO-8859-1 (0xE9 = e-acute), which is not
+    /// valid UTF-8. Returns the path and the exact bytes written.
+    fn write_latin1_properties(dir: &Path) -> (PathBuf, Vec<u8>) {
+        let path = dir.join("server.properties");
+        let latin1 =
+            b"level-name=Caf\xe9\nonline-mode=true\nwhite-list=true\nserver-port=25570\n".to_vec();
+        fs::write(&path, &latin1).unwrap();
+        (path, latin1)
+    }
+
+    #[test]
+    fn ensure_rcon_enabled_never_truncates_a_non_utf8_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, latin1) = write_latin1_properties(dir.path());
+        assert!(ensure_rcon_enabled(dir.path()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), latin1);
+    }
+
+    #[test]
+    fn set_server_port_never_truncates_a_non_utf8_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, latin1) = write_latin1_properties(dir.path());
+        assert!(set_server_port(dir.path(), 25571).is_err());
+        assert_eq!(fs::read(&path).unwrap(), latin1);
+    }
+
+    #[test]
+    fn ensure_rcon_enabled_creates_the_file_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = ensure_rcon_enabled(dir.path()).unwrap();
+        let stored = read_rcon_config(dir.path()).unwrap();
+        assert_eq!(
+            (stored.port, stored.password),
+            (config.port, config.password)
+        );
     }
 
     #[test]

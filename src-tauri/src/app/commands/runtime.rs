@@ -755,8 +755,11 @@ pub(in crate::app) fn start_server_internal(
 
         // Persist a reassigned port so future starts and the frontend stay in sync.
         if server_port != configured_port {
-            set_server_port(&directory_path, server_port)
-                .unwrap_or_else(|e| eprintln!("[Server] Could not update server-port: {e}"));
+            // Port `configured_port` is taken by a sibling, so launching without
+            // the new port in server.properties would only collide with it.
+            set_server_port(&directory_path, server_port).map_err(|e| {
+                format!("Could not move the server to free port {server_port}: {e}")
+            })?;
             patch_mserve_json(
                 &directory_path,
                 &[("telemetry_port", serde_json::json!(server_port))],
@@ -768,7 +771,17 @@ pub(in crate::app) fn start_server_internal(
         let rcon = if is_proxy {
             None
         } else {
-            ensure_rcon_enabled(&directory_path).ok()
+            ensure_rcon_enabled(&directory_path)
+                .map_err(|err| {
+                    emit_system_line(
+                        &app,
+                        &directory,
+                        format!(
+                            "RCON was not set up, so live stats and console commands may not work. {err}"
+                        ),
+                    );
+                })
+                .ok()
         };
 
         let mut command = no_window_command(&java_executable);
