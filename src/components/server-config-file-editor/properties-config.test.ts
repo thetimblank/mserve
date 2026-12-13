@@ -318,9 +318,47 @@ describe('createServerPropertiesContent (characterization)', () => {
 		]);
 	});
 
-	it('cannot save a pre-1.14 file with numeric gamemode/difficulty (current behaviour, possible bug: BUG-002)', () => {
-		const legacy = FULL_FILE.replace('gamemode=survival', 'gamemode=0').replace('difficulty=easy', 'difficulty=1');
-		expect(() => saveUnchanged(legacy)).toThrow('Gamemode must be one of the supported options.');
+	const LEGACY_FILE = FULL_FILE.replace('gamemode=survival', 'gamemode=0').replace('difficulty=easy', 'difficulty=1');
+
+	it('keeps a pre-1.14 numeric gamemode/difficulty as written when saving an unrelated edit (BUG-002)', () => {
+		const { sourceValues, values } = parseServerPropertiesEditorState(
+			LEGACY_FILE,
+			serverProperties().featuredProperties,
+		);
+		const lines = linesOf(
+			createServerPropertiesContent(sourceValues, { ...values, 'white-list': 'true' }, serverProperties()),
+		);
+		expect(lines).toContain('gamemode=0');
+		expect(lines).toContain('difficulty=1');
+		expect(lines).toContain('white-list=true');
+		expect(saveUnchanged(LEGACY_FILE)).toBe(saveUnchanged(saveUnchanged(LEGACY_FILE)));
+	});
+
+	it('shows a numeric gamemode/difficulty as its named option and saves a new pick as a number (BUG-002)', () => {
+		const { sourceValues, values } = parseServerPropertiesEditorState(
+			LEGACY_FILE,
+			serverProperties().featuredProperties,
+		);
+		expect(values.gamemode).toBe('survival');
+		expect(values.difficulty).toBe('easy');
+		const lines = linesOf(
+			createServerPropertiesContent(
+				sourceValues,
+				{ ...values, gamemode: 'creative', difficulty: 'hard' },
+				serverProperties(),
+			),
+		);
+		expect(lines).toContain('gamemode=1');
+		expect(lines).toContain('difficulty=3');
+	});
+
+	it('keeps an unrecognized enum value the user did not touch instead of refusing to save (BUG-002)', () => {
+		const odd = FULL_FILE.replace('difficulty=easy', 'difficulty=7');
+		const { sourceValues, values } = parseServerPropertiesEditorState(odd, serverProperties().featuredProperties);
+		const save = (patch: Record<string, string>) =>
+			createServerPropertiesContent(sourceValues, { ...values, ...patch }, serverProperties());
+		expect(linesOf(save({ 'white-list': 'true' }))).toContain('difficulty=7');
+		expect(linesOf(save({ difficulty: 'normal' }))).toContain('difficulty=normal');
 	});
 });
 
