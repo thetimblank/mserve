@@ -70,7 +70,32 @@ pub(in crate::app) fn snapshot_then_retain(
 ) -> Result<(ScannedBackup, usize), String> {
     ensure_backup_fits(server_directory, extra_protected)?;
     let backup = create_backup_snapshot(server_directory, name, reason)?;
+    retain_after_snapshot(server_directory, backup, extra_protected)
+}
 
+/// The safety snapshot taken before `selected_backup` is restored. It copies
+/// the current scope plus everything `restore_backup_contents` will replace,
+/// so the restore never deletes anything the snapshot didn't capture. The
+/// backup being restored is protected from retention.
+pub(in crate::app) fn snapshot_before_restore(
+    server_directory: &Path,
+    selected_backup: &Path,
+) -> Result<(ScannedBackup, usize), String> {
+    let config = resolve_backup_config(server_directory)?;
+    let sources = pre_restore_source_paths(server_directory, &config.scope, selected_backup);
+    let extra_protected = [selected_backup.to_path_buf()];
+    ensure_sources_fit(server_directory, &config, &sources, &extra_protected)?;
+    let backup = create_snapshot_from_sources(server_directory, &sources, None, "pre_restore")?;
+    retain_after_snapshot(server_directory, backup, &extra_protected)
+}
+
+/// Applies retention with the just-created `backup` protected, rolling it back
+/// if retention can't make room.
+fn retain_after_snapshot(
+    server_directory: &Path,
+    backup: ScannedBackup,
+    extra_protected: &[PathBuf],
+) -> Result<(ScannedBackup, usize), String> {
     let mut protected = extra_protected.to_vec();
     protected.push(PathBuf::from(&backup.directory));
     match enforce_backup_retention(server_directory, &protected) {
@@ -257,9 +282,50 @@ fn backup_source_paths(directory: &Path, scope: &[String]) -> Vec<(String, Vec<P
     groups
 }
 
-/// Estimated on-disk size of the next backup for this server's scope.
-fn estimate_backup_size_bytes(directory: &Path, config: &BackupConfig) -> u64 {
-    backup_source_paths(directory, &config.scope)
+/// The sources the pre-restore snapshot must copy: the current scope, every
+/// scope item the backup holds (the restore replaces those), and any existing
+/// folder a backed-up world will replace even if the world scan doesn't
+/// recognize it (e.g. a world that lost its level.dat).
+fn pre_restore_source_paths(
+    directory: &Path,
+    scope: &[String],
+    backup_directory: &Path,
+) -> Vec<(String, Vec<PathBuf>)> {
+    // The on-disk layout (not the metadata) is what the restore acts on.
+    let mut combined = scope.to_vec();
+    combined.extend(detect_backup_contents(backup_directory, None));
+    let mut groups = backup_source_paths(directory, &normalize_backup_scope(Some(&combined)));
+
+    let world_index = groups.iter().position(|(item, _)| item == "worlds");
+    let mut world_paths = world_index.map_or_else(Vec::new, |index| groups[index].1.clone());
+    let captured = groups
+        .iter()
+        .flat_map(|(_, paths)| paths.iter())
+        .filter_map(|path| canonicalized_path(path))
+        .collect::<Vec<PathBuf>>();
+    for backup_world in list_backup_worlds(backup_directory) {
+        let Some(world_name) = backup_world.file_name() else {
+            continue;
+        };
+        let destination = directory.join(world_name);
+        // When in doubt, copy: a duplicate is harmless, a missing copy is data loss.
+        if destination.is_dir()
+            && canonicalized_path(&destination).is_none_or(|path| !captured.contains(&path))
+        {
+            world_paths.push(destination);
+        }
+    }
+    match world_index {
+        Some(index) => groups[index].1 = world_paths,
+        None if !world_paths.is_empty() => groups.insert(0, ("worlds".to_string(), world_paths)),
+        None => {}
+    }
+    groups
+}
+
+/// Total on-disk size of the given backup sources.
+fn sources_size_bytes(sources: &[(String, Vec<PathBuf>)]) -> u64 {
+    sources
         .iter()
         .flat_map(|(_, paths)| paths.iter())
         .fold(0_u64, |total, path| {
@@ -275,7 +341,17 @@ pub(in crate::app) fn ensure_backup_fits(
     protected: &[PathBuf],
 ) -> Result<(), String> {
     let config = resolve_backup_config(directory)?;
-    let size = estimate_backup_size_bytes(directory, &config);
+    let sources = backup_source_paths(directory, &config.scope);
+    ensure_sources_fit(directory, &config, &sources, protected)
+}
+
+fn ensure_sources_fit(
+    directory: &Path,
+    config: &BackupConfig,
+    sources: &[(String, Vec<PathBuf>)],
+    protected: &[PathBuf],
+) -> Result<(), String> {
+    let size = sources_size_bytes(sources);
     if size == 0 {
         return Err("Nothing to back up: the selected backup contents are empty.".to_string());
     }
@@ -589,7 +665,15 @@ pub(in crate::app) fn create_backup_snapshot(
 ) -> Result<ScannedBackup, String> {
     let config = resolve_backup_config(directory)?;
     let sources = backup_source_paths(directory, &config.scope);
+    create_snapshot_from_sources(directory, &sources, name, reason)
+}
 
+fn create_snapshot_from_sources(
+    directory: &Path,
+    sources: &[(String, Vec<PathBuf>)],
+    name: Option<String>,
+    reason: &str,
+) -> Result<ScannedBackup, String> {
     if sources.is_empty() {
         return Err(
             "Nothing to back up: the selected backup contents are empty for this server."
@@ -619,7 +703,7 @@ pub(in crate::app) fn create_backup_snapshot(
     }
 
     // A half-copied snapshot must never be listed (or restored) as a backup.
-    if let Err(err) = copy_backup_sources(&sources, &backup_dir) {
+    if let Err(err) = copy_backup_sources(sources, &backup_dir) {
         let _ = fs::remove_dir_all(&backup_dir);
         return Err(err);
     }
@@ -1104,6 +1188,98 @@ mod tests {
         let second = create_backup_snapshot(dir.path(), None, "manual").unwrap();
         assert_ne!(first.directory, second.directory);
         assert_eq!(list_backups(dir.path()).len(), 2);
+    }
+
+    fn write_file(path: &Path, contents: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+
+    /// Runs the restore the way `restore_server_backup` does: safety snapshot,
+    /// then restore. Returns the safety snapshot's directory.
+    fn restore_with_safety_snapshot(server: &Path, backup: &Path) -> PathBuf {
+        let (snapshot, _) = snapshot_before_restore(server, backup).unwrap();
+        restore_backup_contents(server, backup).unwrap();
+        PathBuf::from(snapshot.directory)
+    }
+
+    #[test]
+    fn pre_restore_snapshot_covers_everything_the_restore_overwrites() {
+        // BUG-006: the scope is worlds only, but the backup also holds plugins,
+        // mods and configs, which the restore replaces.
+        let dir = tempfile::tempdir().unwrap();
+        write_mserve_json(
+            dir.path(),
+            serde_json::json!({ "backup_scope": ["worlds"] }),
+        );
+        write_file(&dir.path().join("world").join("level.dat"), "current");
+        write_file(&dir.path().join("plugins").join("B.jar"), "current plugin");
+        write_file(&dir.path().join("mods").join("m.jar"), "current mod");
+        write_file(&dir.path().join("config").join("c.yml"), "current config");
+        write_file(&dir.path().join("ops.json"), "current ops");
+
+        let backup = dir.path().join(".backups").join("older");
+        write_file(&backup.join("world").join("level.dat"), "backup");
+        write_file(&backup.join("plugins").join("A.jar"), "backup plugin");
+        write_file(&backup.join("mods").join("n.jar"), "backup mod");
+        write_file(&backup.join("config").join("d.yml"), "backup config");
+        write_file(&backup.join("ops.json"), "backup ops");
+
+        let snapshot = restore_with_safety_snapshot(dir.path(), &backup);
+
+        assert!(!dir.path().join("plugins").join("B.jar").exists());
+        let read = |path: PathBuf| fs::read_to_string(path).unwrap();
+        assert_eq!(read(snapshot.join("world").join("level.dat")), "current");
+        assert_eq!(
+            read(snapshot.join("plugins").join("B.jar")),
+            "current plugin"
+        );
+        assert_eq!(read(snapshot.join("mods").join("m.jar")), "current mod");
+        assert_eq!(
+            read(snapshot.join("config").join("c.yml")),
+            "current config"
+        );
+        assert_eq!(read(snapshot.join("ops.json")), "current ops");
+        assert_eq!(
+            read_backup_metadata(&snapshot).unwrap().contents,
+            vec!["worlds", "plugins", "mods", "configs"]
+        );
+        // The backup being restored is untouched.
+        assert!(backup.join("plugins").join("A.jar").exists());
+    }
+
+    #[test]
+    fn pre_restore_snapshot_captures_world_folders_the_scan_does_not_recognize() {
+        // A world whose level.dat is gone isn't found by the world scan, but the
+        // restore still replaces the same-named folder.
+        let dir = tempfile::tempdir().unwrap();
+        write_mserve_json(
+            dir.path(),
+            serde_json::json!({ "backup_scope": ["worlds"] }),
+        );
+        write_file(&dir.path().join("world").join("level.dat"), "current");
+        write_file(
+            &dir.path().join("survival").join("region").join("r.0.0.mca"),
+            "current region",
+        );
+
+        let backup = dir.path().join(".backups").join("older");
+        write_file(&backup.join("survival").join("level.dat"), "backup");
+
+        let snapshot = restore_with_safety_snapshot(dir.path(), &backup);
+
+        assert!(
+            !dir.path()
+                .join("survival")
+                .join("region")
+                .join("r.0.0.mca")
+                .exists()
+        );
+        assert_eq!(
+            fs::read_to_string(snapshot.join("survival").join("region").join("r.0.0.mca")).unwrap(),
+            "current region"
+        );
+        assert!(snapshot.join("world").join("level.dat").exists());
     }
 
     #[test]
