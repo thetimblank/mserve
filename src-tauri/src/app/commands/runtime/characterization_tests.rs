@@ -345,9 +345,9 @@ fn plugin_inputs(total_gb: f64, java_major: Option<u32>) -> AutoRamInputs {
 }
 
 #[test]
-fn auto_heap_with_a_custom_gc_flag_passes_two_collectors_current_behaviour_possible_bug() {
-    // BUG-004: auto RAM adds -XX:+UseG1GC, and a user's own GC flag is kept
-    // too, so the JVM gets two collectors and refuses to start.
+fn auto_heap_with_a_custom_gc_flag_passes_only_that_collector() {
+    // BUG-004 (fixed): auto RAM used to add -XX:+UseG1GC next to a user's own
+    // GC flag, so the JVM got two collectors and refused to start.
     let mut config = manual_config();
     config.ram_mode = Some("auto".to_string());
     config.custom_flags = Some(strings(&["-XX:+UseZGC"]));
@@ -358,7 +358,13 @@ fn auto_heap_with_a_custom_gc_flag_passes_two_collectors_current_behaviour_possi
         "k",
     );
     let args = resolve_server_start_args(Path::new("."), &config, &heap);
-    assert!(args.contains(&"-XX:+UseG1GC".to_string()), "{args:?}");
+    assert!(!args.contains(&"-XX:+UseG1GC".to_string()), "{args:?}");
+    assert!(
+        !args
+            .iter()
+            .any(|arg| arg.starts_with("-XX:G1PeriodicGCInterval")),
+        "{args:?}"
+    );
     assert!(args.contains(&"-XX:+UseZGC".to_string()), "{args:?}");
 }
 
