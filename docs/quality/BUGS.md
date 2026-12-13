@@ -51,7 +51,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: Java 8 installed as both x86 and x64 (common with Oracle JRE 8), then create or start a server that needs Java 8.
 - How to confirm: Confirmed 2026-12-12: both sorts put the x86 path first. Rust's byte order does, and so does the frontend's `localeCompare` (Node ICU: `'C:\\Program Files (x86)\\…'.localeCompare('C:\\Program Files\\…') === -1`). `JavaRuntimeInfo` has no arch field, so nothing distinguishes the two entries. Not run against a real dual install.
 - Suggested test: in java-runtime-service.test.ts, given two runtimes of the same major (one under `Program Files (x86)`), `resolveJavaRuntimeForRequirement` prefers the 64-bit one once an `arch` field exists.
-- Status: open
+- Status: fixed in fix/bug-005 (tests: java.rs `release_file_yields_version_and_normalized_arch`, `normalize_java_arch_maps_jdk_spellings`, `sort_puts_64_bit_before_32_bit_within_a_major`; java-runtime-service.test.ts `prefers the 64-bit runtime over a 32-bit one of the same major`, `orders a 64-bit runtime before a 32-bit one of the same major`)
 
 ## BUG-006 [high] [confirmed] A restore permanently deletes plugins/, mods/ and config/ that the safety snapshot didn't capture
 - Where: src-tauri/src/app/support/backups.rs:692 (restore_backup_contents) vs :229 (backup_source_paths, which uses the *current* scope); src-tauri/src/app/commands/backups.rs:123
