@@ -2,18 +2,24 @@ use super::super::support::{
     apply_properties, decode_properties, encode_properties_like_file, file_read_error,
     file_write_error, not_utf8_text_error,
 };
-use super::super::{Deserialize, Serialize};
-use super::run_blocking;
+use super::super::{Deserialize, RuntimeState, Serialize, ServerRuntime};
+use super::{reload_whitelist_blocking, run_blocking};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use tauri::State;
 use tauri::ipc::Response;
 
+type Processes = Arc<Mutex<HashMap<String, ServerRuntime>>>;
+
 const SERVER_PROPERTIES_FILE_NAME: &str = "server.properties";
+const WHITELIST_FILE_NAME: &str = "whitelist.json";
 
 const MANAGED_CONFIG_FILE_NAMES: [&str; 10] = [
     SERVER_PROPERTIES_FILE_NAME,
     "ops.json",
-    "whitelist.json",
+    WHITELIST_FILE_NAME,
     "banned-ips.json",
     "banned-players.json",
     "bukkit.yml",
@@ -50,6 +56,8 @@ pub(crate) struct ManagedConfigFileStatus {
 pub(crate) struct ManagedConfigFileContent {
     file_name: String,
     content: String,
+    /// Set when the file was saved but the running server did not reload it.
+    warning: Option<String>,
 }
 
 fn normalize_managed_config_file_name(file_name: &str) -> Result<&'static str, String> {
@@ -114,12 +122,13 @@ pub(in crate::app) fn read_managed_server_config_file(
     Ok(ManagedConfigFileContent {
         file_name: file_name.to_string(),
         content,
+        warning: None,
     })
 }
 
-#[tauri::command]
-pub(in crate::app) fn write_managed_server_config_file(
+fn write_managed_server_config_file_blocking(
     payload: ManagedConfigFileWritePayload,
+    processes: &Processes,
 ) -> Result<ManagedConfigFileContent, String> {
     let (file_path, file_name) =
         resolve_managed_config_file_path(&payload.directory, &payload.file_name)?;
@@ -131,11 +140,38 @@ pub(in crate::app) fn write_managed_server_config_file(
         payload.content.as_bytes().to_vec()
     };
     fs::write(&file_path, bytes).map_err(|err| file_write_error(file_name, &err))?;
+    // A running server only picks up a saved whitelist when told to reload it,
+    // and would otherwise write its old list back over the edit. The file is
+    // saved either way, so a failed reload is a warning, not a failed save.
+    let warning = if file_name == WHITELIST_FILE_NAME {
+        reload_whitelist_blocking(&payload.directory, processes)
+            .err()
+            .map(|err| {
+                format!(
+                    "{file_name} was saved, but the running server didn't reload it ({err}). Run \"whitelist reload\" in the console, or the server may write its old list back over your changes."
+                )
+            })
+    } else {
+        None
+    };
 
     Ok(ManagedConfigFileContent {
         file_name: file_name.to_string(),
         content: payload.content,
+        warning,
     })
+}
+
+/// Saves a config file from the editor. Saving whitelist.json while the server
+/// runs also makes the server reload it (it talks to the server, so it runs off
+/// the main thread).
+#[tauri::command]
+pub(in crate::app) async fn write_managed_server_config_file(
+    payload: ManagedConfigFileWritePayload,
+    state: State<'_, RuntimeState>,
+) -> Result<ManagedConfigFileContent, String> {
+    let processes = state.processes.clone();
+    run_blocking(move || write_managed_server_config_file_blocking(payload, &processes)).await
 }
 
 /// Keys the security audit / featured-property editor is allowed to write via
@@ -334,7 +370,11 @@ pub(in crate::app) async fn read_server_icon_source(path: String) -> Result<Resp
 
 #[cfg(test)]
 mod tests {
+    use super::super::new_runtime;
     use super::*;
+    use crate::app::support::testkit::{FakeMinecraftServer, FakeServerConfig};
+    use crate::app::support::{StdinHandle, server_key};
+    use crate::app::{LifecycleState, RconConfig, RuntimeServerConfig};
 
     #[test]
     fn icon_source_accepts_common_image_types_only() {
@@ -497,11 +537,14 @@ mod tests {
                 .unwrap();
         assert_eq!(read.content, "level-name=Caf\u{e9}\nmotd=x\n");
 
-        write_managed_server_config_file(ManagedConfigFileWritePayload {
-            directory: dir.path().to_string_lossy().to_string(),
-            file_name: "server.properties".to_string(),
-            content: read.content.replace("motd=x", "motd=y"),
-        })
+        write_managed_server_config_file_blocking(
+            ManagedConfigFileWritePayload {
+                directory: dir.path().to_string_lossy().to_string(),
+                file_name: "server.properties".to_string(),
+                content: read.content.replace("motd=x", "motd=y"),
+            },
+            &Processes::default(),
+        )
         .unwrap();
         assert_eq!(
             std::fs::read(&path).unwrap(),
@@ -520,6 +563,164 @@ mod tests {
         let err = read_managed_server_config_file(managed_request(dir.path(), "server.properties"))
             .unwrap_err();
         assert!(err.contains("UTF-16"), "{err}");
+    }
+
+    const WHITELIST_RELOAD: &str = "whitelist reload";
+
+    fn save_empty_list(
+        directory: &Path,
+        file_name: &str,
+        processes: &Processes,
+    ) -> Result<ManagedConfigFileContent, String> {
+        write_managed_server_config_file_blocking(
+            ManagedConfigFileWritePayload {
+                directory: directory.to_string_lossy().to_string(),
+                file_name: file_name.to_string(),
+                content: "[]".to_string(),
+            },
+            processes,
+        )
+    }
+
+    /// A runtime map tracking the server in `directory` in `state`.
+    fn tracked(
+        directory: &Path,
+        state: LifecycleState,
+        rcon: Option<RconConfig>,
+        stdin: Option<StdinHandle>,
+    ) -> Processes {
+        let directory = directory.to_string_lossy().to_string();
+        let key = server_key(&directory);
+        let mut runtime = new_runtime(
+            directory,
+            &key,
+            &RuntimeServerConfig::default(),
+            "127.0.0.1".to_string(),
+            25565,
+            1,
+            state,
+        );
+        runtime.rcon = rcon;
+        runtime.stdin = stdin;
+        Arc::new(Mutex::new(HashMap::from([(key, runtime)])))
+    }
+
+    fn fake_rcon(server: &FakeMinecraftServer) -> RconConfig {
+        RconConfig {
+            port: server.rcon_port.unwrap(),
+            password: "secret".to_string(),
+        }
+    }
+
+    fn read_saved(directory: &Path, file_name: &str) -> String {
+        std::fs::read_to_string(directory.join(file_name)).unwrap()
+    }
+
+    #[test]
+    fn saving_the_whitelist_of_a_running_server_reloads_it_through_the_console() {
+        // `sort` prints the lines it read once its stdin closes, on Windows and
+        // Linux alike: a stand-in for the server console.
+        let mut console = std::process::Command::new("sort")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin: StdinHandle = Arc::new(Mutex::new(console.stdin.take().unwrap()));
+        let dir = tempfile::tempdir().unwrap();
+        let processes = tracked(dir.path(), LifecycleState::Online, None, Some(stdin));
+
+        save_empty_list(dir.path(), "whitelist.json", &processes).unwrap();
+
+        // Dropping the runtime closes the console's stdin.
+        processes.lock().unwrap().clear();
+        let output = console.wait_with_output().unwrap();
+        assert_eq!(read_saved(dir.path(), "whitelist.json"), "[]");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            WHITELIST_RELOAD
+        );
+    }
+
+    #[test]
+    fn saving_the_whitelist_of_an_external_server_reloads_it_over_rcon() {
+        let server = FakeMinecraftServer::start(FakeServerConfig::default());
+        let dir = tempfile::tempdir().unwrap();
+        let processes = tracked(
+            dir.path(),
+            LifecycleState::RunningExternal,
+            Some(fake_rcon(&server)),
+            None,
+        );
+
+        let saved = save_empty_list(dir.path(), "whitelist.json", &processes).unwrap();
+
+        assert_eq!(saved.warning, None);
+        assert_eq!(read_saved(dir.path(), "whitelist.json"), "[]");
+        assert_eq!(
+            *server.rcon_commands.lock().unwrap(),
+            vec![WHITELIST_RELOAD]
+        );
+    }
+
+    #[test]
+    fn a_server_that_does_not_know_the_reload_command_gets_a_warning() {
+        let server = FakeMinecraftServer::start(FakeServerConfig {
+            commands: vec![(
+                WHITELIST_RELOAD.to_string(),
+                "Unknown or incomplete command, see below for error".to_string(),
+            )],
+            ..FakeServerConfig::default()
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let processes = tracked(
+            dir.path(),
+            LifecycleState::Online,
+            Some(fake_rcon(&server)),
+            None,
+        );
+
+        let saved = save_empty_list(dir.path(), "whitelist.json", &processes).unwrap();
+
+        assert!(saved.warning.is_some());
+    }
+
+    #[test]
+    fn a_whitelist_the_running_server_could_not_reload_is_saved_and_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        // Running, but with neither a console nor RCON to reach it.
+        let processes = tracked(dir.path(), LifecycleState::RunningExternal, None, None);
+
+        let saved = save_empty_list(dir.path(), "whitelist.json", &processes).unwrap();
+
+        let warning = saved.warning.unwrap();
+        assert!(warning.contains("whitelist reload"), "{warning}");
+        assert_eq!(read_saved(dir.path(), "whitelist.json"), "[]");
+    }
+
+    #[test]
+    fn saving_sends_nothing_when_the_server_is_down_or_the_file_is_not_the_whitelist() {
+        let server = FakeMinecraftServer::start(FakeServerConfig::default());
+        let dir = tempfile::tempdir().unwrap();
+
+        // Not tracked, or sleeping: no JVM holds the list, it reads the file on boot.
+        save_empty_list(dir.path(), "whitelist.json", &Processes::default()).unwrap();
+        let sleeping = tracked(
+            dir.path(),
+            LifecycleState::Sleeping,
+            Some(fake_rcon(&server)),
+            None,
+        );
+        save_empty_list(dir.path(), "whitelist.json", &sleeping).unwrap();
+        // Only the whitelist has a reload command.
+        let online = tracked(
+            dir.path(),
+            LifecycleState::Online,
+            Some(fake_rcon(&server)),
+            None,
+        );
+        save_empty_list(dir.path(), "ops.json", &online).unwrap();
+
+        assert!(server.rcon_commands.lock().unwrap().is_empty());
     }
 
     #[test]
