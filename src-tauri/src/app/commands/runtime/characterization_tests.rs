@@ -655,6 +655,53 @@ fn next_available_port_returns_none_when_every_port_up_to_65535_is_claimed() {
     );
 }
 
+#[test]
+fn a_game_server_moves_to_the_next_free_port_when_its_port_is_claimed() {
+    let processes: HashMap<String, ServerRuntime> = [runtime_with(
+        "a",
+        "127.0.0.1",
+        25565,
+        LifecycleState::Online,
+    )]
+    .into_iter()
+    .collect();
+    assert_eq!(
+        resolve_start_port(&processes, "127.0.0.1", 25565, "b", false),
+        Ok(25566)
+    );
+    assert_eq!(
+        resolve_start_port(&processes, "127.0.0.1", 25570, "b", false),
+        Ok(25570)
+    );
+}
+
+#[test]
+fn a_proxy_start_on_a_claimed_port_is_refused_instead_of_reassigned() {
+    // BUG-014: proxies bind from velocity.toml / config.yml, so a reassigned
+    // port written to server.properties and mserve.json was never used and
+    // left the readiness probe watching the wrong port.
+    let processes: HashMap<String, ServerRuntime> = [runtime_with(
+        "backend",
+        "127.0.0.1",
+        25565,
+        LifecycleState::Online,
+    )]
+    .into_iter()
+    .collect();
+    let error = resolve_start_port(&processes, "127.0.0.1", 25565, "proxy", true)
+        .expect_err("a proxy must not be moved to another port");
+    assert!(error.contains("25565"), "{error}");
+    assert!(
+        !error.contains('\u{2014}'),
+        "no em dash in UI copy: {error}"
+    );
+    // A free port is kept as configured.
+    assert_eq!(
+        resolve_start_port(&processes, "127.0.0.1", 25577, "proxy", true),
+        Ok(25577)
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Reservations and adoption
 // ---------------------------------------------------------------------------
