@@ -267,6 +267,8 @@ fn replace_install_dir(staging_dir: &Path, install_dir: &Path) -> Result<(), Str
         return fs::rename(staging_dir, install_dir).map_err(|err| err.to_string());
     }
 
+    keep_runtime_folder_name(staging_dir, install_dir)?;
+
     let retired = install_dir.with_extension("old");
     let _ = fs::remove_dir_all(&retired);
     fs::rename(install_dir, &retired).map_err(|err| {
@@ -278,4 +280,99 @@ fn replace_install_dir(staging_dir: &Path, install_dir: &Path) -> Result<(), Str
     }
     let _ = fs::remove_dir_all(&retired);
     Ok(())
+}
+
+/// The one subdirectory of `dir` that holds a Java runtime (an archive's root
+/// folder, such as `jdk-21.0.5+11-jre`). Stray files like `desktop.ini` or
+/// `.DS_Store` are ignored; `None` when there is no such folder or several.
+fn runtime_folder(dir: &Path) -> Option<PathBuf> {
+    let mut runtimes = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir() && find_java_executable(path, 2).is_some());
+    let only = runtimes.next()?;
+    runtimes.next().is_none().then_some(only)
+}
+
+/// Adoptium names the archive's root folder after the patch release
+/// (`jdk-21.0.5+11-jre` → `jdk-21.0.8+9-jre`), and servers pin the absolute
+/// path to `java` inside it. Gives the staged runtime the installed one's
+/// folder name so those pins keep working after the swap. The folder name can
+/// then lag behind the patch version inside; detection reads the real version.
+fn keep_runtime_folder_name(staging_dir: &Path, install_dir: &Path) -> Result<(), String> {
+    let (Some(staged), Some(installed)) =
+        (runtime_folder(staging_dir), runtime_folder(install_dir))
+    else {
+        return Ok(());
+    };
+    let Some(name) = installed.file_name() else {
+        return Ok(());
+    };
+    if staged.file_name() == Some(name) {
+        return Ok(());
+    }
+    fs::rename(&staged, staging_dir.join(name))
+        .map_err(|err| format!("Could not prepare the downloaded Java runtime: {err}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_runtime(root: &Path, folder: &str, marker: &str) -> PathBuf {
+        let bin = root.join(folder).join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let java = bin.join(java_executable_name());
+        fs::write(&java, marker).unwrap();
+        java
+    }
+
+    #[test]
+    fn redownload_keeps_pinned_java_path_working() {
+        let root = tempfile::tempdir().unwrap();
+        let install_dir = root.path().join("temurin-21");
+        let staging_dir = root.path().join(".temurin-21.staging");
+        let pinned = write_runtime(&install_dir, "jdk-21.0.5+11-jre", "old");
+        write_runtime(&staging_dir, "jdk-21.0.8+9-jre", "new");
+
+        replace_install_dir(&staging_dir, &install_dir).unwrap();
+
+        assert_eq!(fs::read_to_string(&pinned).unwrap(), "new");
+        assert!(!staging_dir.exists());
+        assert!(!install_dir.with_extension("old").exists());
+        assert_eq!(fs::read_dir(&install_dir).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn redownload_keeps_pinned_path_despite_stray_files() {
+        let root = tempfile::tempdir().unwrap();
+        let install_dir = root.path().join("temurin-21");
+        let staging_dir = root.path().join(".temurin-21.staging");
+        let pinned = write_runtime(&install_dir, "jdk-21.0.5+11-jre", "old");
+        fs::write(install_dir.join("desktop.ini"), "").unwrap();
+        write_runtime(&staging_dir, "jdk-21.0.8+9-jre", "new");
+
+        replace_install_dir(&staging_dir, &install_dir).unwrap();
+
+        assert_eq!(fs::read_to_string(&pinned).unwrap(), "new");
+        assert!(!install_dir.join("jdk-21.0.8+9-jre").exists());
+    }
+
+    #[test]
+    fn first_download_keeps_the_vendor_folder_name() {
+        let root = tempfile::tempdir().unwrap();
+        let install_dir = root.path().join("temurin-21");
+        let staging_dir = root.path().join(".temurin-21.staging");
+        write_runtime(&staging_dir, "jdk-21.0.8+9-jre", "new");
+
+        replace_install_dir(&staging_dir, &install_dir).unwrap();
+
+        let java = install_dir
+            .join("jdk-21.0.8+9-jre")
+            .join("bin")
+            .join(java_executable_name());
+        assert_eq!(fs::read_to_string(java).unwrap(), "new");
+        assert!(!staging_dir.exists());
+    }
 }
