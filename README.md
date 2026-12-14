@@ -50,19 +50,11 @@ Using semver `vmajor.minor.fix` e.g. `v4.0.12`
 - improve current help pages and maybe add some more smaller ones
 - improve some UI like the plugins, datapacks, and backups pages, and more
 - clean up all of the animations
-- Verify error reporting
+- Verify error reporting, and improve bug/error handling across mserve.
 - dont lock server settings (rather, show them as pending and save them after the server starts again in an intuitive manner)
 - Better sleeping UX for player (Works, but server says its stopped and doesnt ping at all while its waking/starting)
 - proper ui for config files, e.g. true false will be a toggle, dropdowns for things like settings that can only be creative, survival, multiplayer.
-
-Bugs
-
-- Add &r at end of the first line/content to fix motd formatting
-- 64 bit vs 32 bit java detection (List seperately or find other workaround, because not showing the bits will show multiple versions with no real way to distinguish them, which causes issues when the user selects the wrong one)
-- fix --nogui not working forge (sometimes it is just "nogui")
-- advanced mode vs standard mode
-- whitelist doesn't work properly (User reported it not working on his forge server (White list turning wasn't on, saving the whitelist file didnt work))
-- config files [saving doesn't work properly (no changes), rcon not being disabled (need a dedicated switch, because mserve overwrites the one chosen in the server.properties, also bugged where a user reported that the rcon key showed as a gamemode), player reported that when he changed the command block to a different setting it didnt save; same root issue.]
+- double check support for providers with comprehensive tests and thorough config support, may add full spigot support
 
 Supported Providers
 
