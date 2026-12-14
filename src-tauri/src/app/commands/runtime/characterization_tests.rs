@@ -522,8 +522,14 @@ fn proxy_detection_and_shutdown_commands_by_provider_name() {
         ("Velocity-CTD", true, &["shutdown", "end", "stop"]),
         ("bungeecord", true, &["end"]),
         ("Waterfall", true, &["end"]),
-        ("paper", false, &["stop"]),
+        ("paper", false, &["stop", "minecraft:stop"]),
+        ("Purpur", false, &["stop", "minecraft:stop"]),
+        ("spigot", false, &["stop", "minecraft:stop"]),
+        ("folia", false, &["stop", "minecraft:stop"]),
+        ("vanilla", false, &["stop"]),
+        ("fabric", false, &["stop"]),
         ("forge", false, &["stop"]),
+        ("neoforge", false, &["stop"]),
         ("", false, &["stop"]),
     ];
     for (name, is_proxy, commands) in cases {
@@ -756,9 +762,15 @@ fn owned_directories_include_reservations_but_not_sleeping_or_adopted() {
 
 #[test]
 fn stop_commands_are_matched_with_namespace_or_slash() {
-    // BUG-020 (fixed): `minecraft:stop` and a leftover `/stop` are recognized,
-    // so the exit reads as requested and does not trigger auto-restart.
-    assert!(is_stop_command("minecraft:stop", &["stop"], false));
+    // BUG-020 (fixed): `minecraft:stop` is recognized where the provider runs
+    // it (Bukkit family), and a leftover `/stop` everywhere, so the exit reads
+    // as requested and does not trigger auto-restart.
+    assert!(is_stop_command(
+        "minecraft:stop",
+        &["stop", "minecraft:stop"],
+        false
+    ));
+    assert!(!is_stop_command("minecraft:stop", &["stop"], false));
     assert!(is_stop_command("/stop", &["stop"], false));
     assert!(is_stop_command("\tStop\n", &["stop"], false));
     assert!(!is_stop_command("", &["stop"], false));
