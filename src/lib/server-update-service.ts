@@ -34,6 +34,12 @@ type VersionParts = {
 	build: number | null;
 };
 
+/** A build number, or null unless the value is all digits. An imported server's
+ *  `provider_version` can hold the jar's MC version (`26.2`) or be empty, and
+ *  neither is a build. */
+const parseBuildNumber = (value: string): number | null =>
+	/^\d+$/.test(value) ? Number(value) : null;
+
 /** Splits a provider's stored version into a comparable family + build. */
 const parseVersionParts = (
 	providerId: ProviderName | string,
@@ -55,8 +61,7 @@ const parseVersionParts = (
 	if (id === 'bungeecord') {
 		// Rolling proxy: no Minecraft/family version, just an incrementing Jenkins
 		// build number. A constant family lets same-family build comparison apply.
-		const build = Number(rawProviderVersion);
-		return { family: 'latest', build: Number.isFinite(build) ? build : null };
+		return { family: 'latest', build: parseBuildNumber(rawProviderVersion) };
 	}
 
 	if (id === 'vanilla') {
@@ -65,10 +70,9 @@ const parseVersionParts = (
 	}
 
 	// Paper / Folia: `provider_version` is the numeric build, family is the MC version.
-	const build = Number(rawProviderVersion);
 	return {
 		family: minecraftVersion.trim(),
-		build: Number.isFinite(build) ? build : null,
+		build: parseBuildNumber(rawProviderVersion),
 	};
 };
 
@@ -186,6 +190,15 @@ export const checkServerJarUpdate = async (provider: Provider): Promise<ServerUp
 			resolved.minecraft_version,
 		);
 		latest = { family: latestRow.version, build: resolvedParts.build };
+	}
+
+	// Same version but no known build (an imported jar): it may already be the
+	// latest build, or an old one, so neither "update" nor "up to date" is true.
+	if (current.family === latest.family && current.build == null && latest.build != null) {
+		return {
+			status: 'unsupported',
+			reason: "This server's build is unknown, so updates can't be compared.",
+		};
 	}
 
 	const currentLabel = formatVersionLabel(current);
