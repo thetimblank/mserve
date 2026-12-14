@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 /// How the fake server should behave for a single test.
@@ -45,6 +46,8 @@ pub(in crate::app) struct FakeMinecraftServer {
     pub host: String,
     pub game_port: u16,
     pub rcon_port: Option<u16>,
+    /// Every command the fake server executed over RCON, in order.
+    pub rcon_commands: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakeMinecraftServer {
@@ -53,6 +56,7 @@ impl FakeMinecraftServer {
         let game_port = game_listener.local_addr().unwrap().port();
 
         let slp_json = build_status_json(&config);
+        let rcon_commands = Arc::new(Mutex::new(Vec::new()));
         thread::spawn(move || {
             for stream in game_listener.incoming() {
                 let Ok(stream) = stream else { continue };
@@ -73,12 +77,14 @@ impl FakeMinecraftServer {
                 commands.insert("tick query".to_string(), tick);
             }
             commands.extend(config.commands.iter().cloned());
+            let received = rcon_commands.clone();
             thread::spawn(move || {
                 for stream in rcon_listener.incoming() {
                     let Ok(stream) = stream else { continue };
                     let password = password.clone();
                     let commands = commands.clone();
-                    thread::spawn(move || handle_rcon(stream, &password, &commands));
+                    let received = received.clone();
+                    thread::spawn(move || handle_rcon(stream, &password, &commands, &received));
                 }
             });
             port
@@ -88,6 +94,7 @@ impl FakeMinecraftServer {
             host: "127.0.0.1".to_string(),
             game_port,
             rcon_port,
+            rcon_commands,
         }
     }
 }
@@ -189,7 +196,12 @@ fn write_rcon_packet(stream: &mut TcpStream, id: i32, packet_type: i32, body: &s
     let _ = stream.flush();
 }
 
-fn handle_rcon(mut stream: TcpStream, password: &str, commands: &HashMap<String, String>) {
+fn handle_rcon(
+    mut stream: TcpStream,
+    password: &str,
+    commands: &HashMap<String, String>,
+    received: &Mutex<Vec<String>>,
+) {
     loop {
         let mut length_buf = [0u8; 4];
         if stream.read_exact(&mut length_buf).is_err() {
@@ -212,6 +224,9 @@ fn handle_rcon(mut stream: TcpStream, password: &str, commands: &HashMap<String,
                 write_rcon_packet(&mut stream, reply_id, RCON_AUTH_RESPONSE, "");
             }
             RCON_EXEC => {
+                if let Ok(mut received) = received.lock() {
+                    received.push(body.clone());
+                }
                 let response = commands.get(body.as_str()).cloned().unwrap_or_default();
                 write_rcon_packet(&mut stream, id, RCON_RESPONSE, &response);
             }

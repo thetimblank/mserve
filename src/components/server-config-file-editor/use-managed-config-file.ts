@@ -80,7 +80,11 @@ export const useManagedConfigFile = ({
 			const content = callbacksRef.current.buildContent();
 			const result = await writeManagedConfigFile(serverDirectory, fileName, content);
 			callbacksRef.current.applyContent(result.content);
-			toast.success(`${title} saved.`);
+			if (result.warning) {
+				toast.warning(result.warning);
+			} else {
+				toast.success(`${title} saved.`);
+			}
 			await callbacksRef.current.onSaved?.();
 		} catch (err) {
 			setError(getErrorMessage(err, `Could not save ${fileName}.`));
