@@ -473,6 +473,31 @@ fn is_port_claimed(
     })
 }
 
+/// The port a start binds: `configured_port`, or the next free one when an
+/// active sibling already claims it on `host`. Proxies are refused instead:
+/// they bind from velocity.toml / config.yml, not the server.properties a
+/// reassignment writes, so moving them would only point mserve at a port the
+/// proxy never uses.
+fn resolve_start_port(
+    processes: &HashMap<String, ServerRuntime>,
+    host: &str,
+    configured_port: u16,
+    key: &str,
+    is_proxy: bool,
+) -> Result<u16, String> {
+    if !is_port_claimed(processes, host, configured_port, key) {
+        return Ok(configured_port);
+    }
+    if is_proxy {
+        return Err(format!(
+            "Port {configured_port} is already used by another running server. A proxy takes its port from its own config file (velocity.toml or config.yml), so mserve can't move it. Stop the other server, or change the port in that file and in this server's Telemetry port setting."
+        ));
+    }
+    find_next_available_port(processes, DEFAULT_MC_PORT, key).ok_or_else(|| {
+        format!("No free port is available for this server (port {configured_port} is in use).")
+    })
+}
+
 /// A runtime record for `config` with no process attached: the start path
 /// reserves the key with one of these and fills the child in once it spawned;
 /// adoption keeps it process-less.
@@ -747,20 +772,13 @@ pub(in crate::app) fn start_server_internal(
         }
 
         // Sequential port assignment: if the resolved port is already claimed by
-        // another active managed server, step up to the next free port. Decided
+        // another active managed server, step up to the next free port (proxies
+        // are refused instead, see `resolve_start_port`). Decided
         // under the same lock that publishes the reservation (which carries the
         // port), so two siblings starting together can't both pick the same one.
         // Runs before the old entry is torn down, so a "no free port" error leaves
         // a sleeping server's wake listener and public access intact.
-        let server_port = if is_port_claimed(&guard, &host, configured_port, &key) {
-            find_next_available_port(&guard, DEFAULT_MC_PORT, &key).ok_or_else(|| {
-                format!(
-                    "No free port is available for this server (port {configured_port} is in use)."
-                )
-            })?
-        } else {
-            configured_port
-        };
+        let server_port = resolve_start_port(&guard, &host, configured_port, &key, is_proxy)?;
 
         if let Some(existing) = guard.get_mut(&key) {
             stop_sleep_listener(existing);
@@ -810,7 +828,8 @@ pub(in crate::app) fn start_server_internal(
         }
 
         // Persist a reassigned port so future starts and the frontend stay in sync.
-        if server_port != configured_port {
+        // Never for proxies: they don't read server.properties (BUG-014).
+        if server_port != configured_port && !is_proxy {
             // Port `configured_port` is taken by a sibling, so launching without
             // the new port in server.properties would only collide with it.
             set_server_port(&directory_path, server_port).map_err(|e| {
