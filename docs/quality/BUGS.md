@@ -271,7 +271,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a velocity.toml missing one of the featured keys (hand-trimmed, or from an older Velocity that lacked a newer key), then open it in the editor and save.
 - How to confirm: not run. Follows from the code: `currentValue` defaults to `''` and the number/boolean/enum branches never check for a blank value.
 - Suggested test: in a toml-config test, save a velocity.toml lacking `show-max-players` and a boolean featured key with no edits, and assert neither is written as `0`/`false` and the save doesn't throw.
-- Status: open
+- Status: fixed in fix/bug-032 (tests: "saves a file missing featured keys without writing 0 or false for them (BUG-032)", "adds nothing to a minimal file saved with no edits (BUG-032)", "still writes a missing featured key the user set explicitly (BUG-032)", "does not refuse to save when a featured enum key is missing (BUG-032)" in src/components/server-config-file-editor/config-editors.test.ts)
 
 ## BUG-033 [medium] [likely] Clearing a featured server.properties field that had a value saves it blank with no error
 - Where: src/components/server-config-file-editor/properties-config.ts:137 (blank-value branch of createServerPropertiesContent)
