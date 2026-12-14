@@ -1,5 +1,6 @@
 use super::super::{ScannedDatapack, ScannedPlugin, ScannedWorld};
 use super::content_meta::read_content_meta;
+use super::items::level_directory;
 use std::collections::HashMap;
 use std::fs;
 use std::net::{IpAddr, UdpSocket};
@@ -293,6 +294,7 @@ pub(in crate::app) fn list_datapacks(directory: &Path, explicit: bool) -> Vec<Sc
                     .filter(|name| !name.is_empty())
                     .or_else(|| infer_datapack_name(file_name, explicit)),
                 file: file_name.to_string(),
+                path: path.to_string_lossy().into_owned(),
                 url: meta
                     .map(|item| item.page_url.clone())
                     .filter(|url| !url.is_empty()),
@@ -307,7 +309,7 @@ pub(in crate::app) fn list_datapacks(directory: &Path, explicit: bool) -> Vec<Sc
     };
 
     read(
-        directory.join("world").join("datapacks"),
+        level_directory(directory).join("datapacks"),
         true,
         &mut datapacks,
     );
@@ -391,5 +393,37 @@ mod tests {
         assert_eq!(by_file("tweaks.zip").size, Some(7));
         assert_eq!(by_file("terrain").source, None);
         assert_eq!(by_file("terrain").size, Some(2));
+    }
+
+    #[test]
+    fn datapacks_are_listed_from_the_level_name_world() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("server.properties"),
+            "level-name=survival\n",
+        )
+        .unwrap();
+        let datapacks = dir.path().join("survival").join("datapacks");
+        fs::create_dir_all(&datapacks).unwrap();
+        fs::write(datapacks.join("pack.zip"), b"zip").unwrap();
+        // A leftover `world` folder the server no longer loads.
+        let stray = dir.path().join("world").join("datapacks");
+        fs::create_dir_all(&stray).unwrap();
+        fs::write(stray.join("stale.zip"), b"zip").unwrap();
+
+        let items = list_datapacks(dir.path(), false);
+
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.file.as_str())
+                .collect::<Vec<_>>(),
+            ["pack.zip"]
+        );
+        assert!(items[0].activated);
+        assert_eq!(
+            std::path::PathBuf::from(&items[0].path),
+            datapacks.join("pack.zip")
+        );
     }
 }

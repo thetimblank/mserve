@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { invoke } from '@tauri-apps/api/core';
 import { Plug } from 'lucide-react';
 import { openMenu } from '@/test/radix-menu';
 import type { ServerContentItem } from '@/data/servers';
 import ServerItemList from './server-item-list';
 
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => undefined) }));
 vi.mock('@tauri-apps/api/webview', () => ({
 	getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }),
 }));
@@ -89,5 +91,22 @@ describe('ServerItemList', () => {
 		const empty = screen.getByText('No plugins yet').closest('[data-slot="empty-state"]') as HTMLElement;
 		fireEvent.click(within(empty).getByRole('button', { name: 'Find on Modrinth' }));
 		expect(onFindOnModrinth).toHaveBeenCalledTimes(1);
+	});
+
+	it('opens a datapack at the path the scan reported, which follows level-name', async () => {
+		renderList({
+			type: 'datapack',
+			title: 'Datapacks',
+			items: [
+				{ name: 'Tweaks', file: 'tweaks.zip', activated: true, path: 'C:/servers/test/survival/datapacks/tweaks.zip' },
+			],
+		});
+
+		fireEvent.click(screen.getByRole('button', { name: 'Open Folder' }));
+		await waitFor(() =>
+			expect(invoke).toHaveBeenCalledWith('open_server_path', {
+				path: 'C:/servers/test/survival/datapacks/tweaks.zip',
+			}),
+		);
 	});
 });

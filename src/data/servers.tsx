@@ -94,6 +94,8 @@ export type ServerContentItem = {
 	source?: string;
 	/** When the item landed in the server folder (ms since the epoch). */
 	addedAt?: number;
+	/** Where the item is on disk, sent by the scan for datapacks (their world folder follows `level-name`). */
+	path?: string;
 };
 
 export interface Server extends MserveJsonProps {

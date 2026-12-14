@@ -91,6 +91,8 @@ const getItemPath = (serverDirectory: string, itemType: ItemType, item: Item) =>
 	if (itemType === 'world') {
 		return item.activated ? join(item.file) : join('inactive', 'worlds', item.file);
 	}
+	// The scan reports the real path: the active folder follows `level-name`.
+	if (item.path) return item.path;
 	return item.activated ? join('world', 'datapacks', item.file) : join('inactive', 'datapacks', item.file);
 };
 
