@@ -91,7 +91,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: edit server.properties, switch to another settings section, start the server, then click "Save file" in the leftover toast.
 - How to confirm: Confirmed 2026-12-12: renderHook of `useUnsavedChangesToast` with `isDirty: true`, then unmount. The toast was shown once and `toast.dismiss` was called 0 times. SettingsLayout renders only the displayed section, so switching sections does unmount the editor, and `write_managed_config_file` has no running-server check.
 - Suggested test: the same RTL test, asserting dismiss on unmount (compare server-list-settings-section.tsx:145, which does this).
-- Status: open
+- Status: fixed in fix/bug-010 (covered by use-unsaved-changes-toast.test.tsx: "dismisses the unsaved-changes toast when the editor unmounts", "dismisses the old toast when the toast id changes")
 
 ## BUG-011 [medium] [confirmed] Double-clicking "Create server" runs creation twice into the same folder
 - Where: src/pages/create-server/CreateServerContext.tsx:347 (createServer); button at src/pages/create-server/slides/SlideReview.tsx:44
