@@ -179,15 +179,17 @@ fn killed_without_exit_code_is_a_crash() {
 }
 
 #[test]
-fn user_stop_during_sleep_transition_still_sleeps_current_behaviour_possible_bug() {
-    // BUG-008: a Stop/Force Kill while an idle-sleep stop is in flight keeps
-    // `sleep_requested`, so the exit parks the server in Sleeping (and a
-    // non-zero exit code from the kill doesn't change that).
-    assert_eq!(
-        terminal_state(true, true, Some(1)),
-        LifecycleState::Sleeping
-    );
-    assert_eq!(terminal_state(true, true, None), LifecycleState::Sleeping);
+fn force_killed_exit_skips_the_on_close_backup_even_into_sleep() {
+    // BUG-008: a sleep exit used to back up unconditionally. A force-kill (the
+    // stop grace ran out) cut the save off, so it never earns the on-close
+    // backup, whether the exit ends the runtime or parks it in Sleeping. (A
+    // user Stop/Force Kill during the sleep transition no longer reaches
+    // Sleeping at all: commands/runtime.rs `mark_stopping` clears the sleep
+    // request.)
+    assert!(backs_up_on_close(true, false));
+    assert!(!backs_up_on_close(true, true));
+    assert!(!backs_up_on_close(false, false));
+    assert!(!backs_up_on_close(false, true));
 }
 
 // ---------------------------------------------------------------------------

@@ -1057,7 +1057,10 @@ pub(in crate::app) fn emit_offline(app: &tauri::AppHandle, event: ServerRuntimeS
 
 /// Flags a runtime as gracefully stopping (idempotent). Already-terminal
 /// (offline/crashed) runtimes are left as-is so their state isn't resurrected.
+/// A stop overrides a pending sleep request, so the exit lands Offline instead
+/// of parking in Sleeping (use `mark_sleeping` to stop into sleep).
 fn mark_stopping(runtime: &mut ServerRuntime) {
+    runtime.sleep_requested = false;
     runtime.stop_requested = true;
     runtime.stop_requested_at = Some(Instant::now());
     if !matches!(
@@ -1066,6 +1069,13 @@ fn mark_stopping(runtime: &mut ServerRuntime) {
     ) {
         runtime.state = LifecycleState::Stopping;
     }
+}
+
+/// Flags a runtime as gracefully stopping into sleep mode: the supervisor reads
+/// `sleep_requested` on exit and parks the server in `Sleeping`.
+fn mark_sleeping(runtime: &mut ServerRuntime) {
+    mark_stopping(runtime);
+    runtime.sleep_requested = true;
 }
 
 /// After an out-of-lock RCON shutdown, marks the runtime stopping — if it is still
@@ -1205,8 +1215,7 @@ fn sleep_server_blocking(
         );
     }
 
-    runtime.sleep_requested = true;
-    mark_stopping(runtime);
+    mark_sleeping(runtime);
     let event = state_event(runtime);
     let stop = stop_request(runtime);
     drop(guard);

@@ -75,7 +75,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: click Sleep (or let the idle timer fire), then click Stop or Force Kill before the JVM exits (within about 10s).
 - How to confirm: Confirmed 2026-12-12: `terminal_state(true, true, Some(0))` returns `Sleeping`. The only write of `sleep_requested = false` is supervisor.rs:434, inside the sleep branch. The sleep branch (supervisor.rs:~553) calls `run_auto_backup(OnClose)` with no `force_killed` check. The full Stop-during-sleep sequence was not run against the fake server.
 - Suggested test: after a stop or force-kill request, `terminal_state` for that runtime is Offline. A supervisor-level test with the fake server asserts no on-close backup after a force-kill.
-- Status: open
+- Status: fixed in fix/bug-008 (covered by runtime characterization_tests.rs "mark_stopping_cancels_a_pending_sleep_request", "mark_sleeping_stops_with_the_sleep_request_set"; supervisor characterization_tests.rs "force_killed_exit_skips_the_on_close_backup_even_into_sleep")
 
 ## BUG-009 [medium] [confirmed] whitelist.json / ops.json / ban-list edits made while the server runs are ignored, then overwritten
 - Where: src/pages/server/server-settings-panel.tsx:254 (these files are deliberately left out of LOCKED_SECTION_IDS); save path src/components/server-config-file-editor/use-managed-config-file.ts:73; src-tauri/src/app/commands/config_files.rs (write only)
