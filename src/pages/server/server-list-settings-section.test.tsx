@@ -90,7 +90,7 @@ describe('ServerListSettingsSection', () => {
 			expect(invokeMock).toHaveBeenCalledWith('apply_server_properties', {
 				payload: {
 					directory: 'C:/servers/Survival',
-					updates: [{ key: 'motd', value: `${escape('00A7')}aHi\\nWorld` }],
+					updates: [{ key: 'motd', value: `${escape('00A7')}aHi${escape('00A7')}r\\nWorld` }],
 				},
 			}),
 		);

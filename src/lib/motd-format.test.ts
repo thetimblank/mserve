@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
 	applyMotdAlignment,
+	baseMotdStyle,
 	getEditableMotdValue,
 	getStoredMotdValue,
 	parseMotdPreviewLines,
@@ -18,7 +19,7 @@ describe('legacy MOTD store/load round-trip (server.properties)', () => {
 		// No real newline in the stored value.
 		expect(stored.includes('\n')).toBe(false);
 		// Literal backslash-n separates the lines, section sign is escaped.
-		expect(stored).toBe('\\u00A7cHello\\nWorld');
+		expect(stored).toBe('\\u00A7cHello\\u00A7r\\nWorld');
 	});
 
 	it('escapes every non-ASCII character, not only the section sign', () => {
@@ -53,6 +54,48 @@ describe('legacy MOTD store/load round-trip (server.properties)', () => {
 
 		// Re-storing the loaded value is idempotent (no second backslash).
 		expect(getStoredMotdValue(loaded, 'legacy')).toBe(stored);
+	});
+
+	// BUG-018: Minecraft parses both lines as one legacy string, so a color or
+	// decoration active at the end of line 1 would carry into line 2 (and onto its
+	// alignment padding). The preview renders line 2 from the base style, so the
+	// stored value must reset formatting before the line break.
+	it('resets formatting with §r before the line break so line 1 does not carry into line 2', () => {
+		expect(getStoredMotdValue(`${SECTION}aHello\nWorld`, 'legacy')).toBe('\\u00A7aHello\\u00A7r\\nWorld');
+		// A plain first line has nothing to carry, so it stays as written.
+		expect(getStoredMotdValue('Hello\nWorld', 'legacy')).toBe('Hello\\nWorld');
+		// A single line has no break to protect.
+		expect(getStoredMotdValue(`${SECTION}aHello`, 'legacy')).toBe('\\u00A7aHello');
+		// A code typed as an escape counts too.
+		expect(getStoredMotdValue('\\u00A7aHello\nWorld', 'legacy')).toBe('\\u00A7aHello\\u00A7r\\nWorld');
+		// A trailing lone section sign is left alone rather than turned into a visible `r`.
+		expect(getStoredMotdValue(`Hello${SECTION}\nWorld`, 'legacy')).toBe('Hello\\u00A7\\nWorld');
+	});
+
+	it('strips the line-break §r on load so the editor round-trips unchanged', () => {
+		const editable = `${SECTION}aHello\nWorld`;
+		const stored = getStoredMotdValue(editable, 'legacy');
+		expect(getEditableMotdValue(stored, 'legacy')).toBe(editable);
+		// Uppercase or a raw section sign (written by other tools) load the same way.
+		expect(getEditableMotdValue(`${SECTION}aHello${SECTION}R\\nWorld`, 'legacy')).toBe(editable);
+
+		// A §r the user typed at the end of line 1 survives a load/store cycle.
+		const explicitReset = `${SECTION}aHello${SECTION}r\nWorld`;
+		const reloaded = getEditableMotdValue(getStoredMotdValue(explicitReset, 'legacy'), 'legacy');
+		expect(reloaded).toBe(explicitReset);
+	});
+
+	it('leaves no style active at the end of stored line 1, matching the line 2 preview', () => {
+		const stored = getStoredMotdValue(`${SECTION}a${SECTION}nHello\nWorld`, 'legacy');
+		const [storedLine1] = getEditableMotdValue(stored, 'legacy').split('\n');
+		// What Minecraft carries into line 2: the style a character right after the
+		// stored line 1 (codes included) would get.
+		const storedLine1Codes = stored.split('\\n')[0].replace(/\\u00A7/g, SECTION);
+		expect(storedLine1).toBe(`${SECTION}a${SECTION}nHello`);
+		const runs = parseMotdPreviewLines(`${storedLine1Codes}X`, 'legacy')[0];
+		const carried = runs[runs.length - 1];
+		expect(carried?.text).toBe('X');
+		expect(carried?.style).toEqual(baseMotdStyle());
 	});
 
 	it('does not double-escape an already-escaped value', () => {

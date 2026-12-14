@@ -4,6 +4,7 @@ mod backups;
 mod content_meta;
 mod core;
 mod download;
+mod file_errors;
 mod gateway;
 mod items;
 #[cfg(target_os = "linux")]
@@ -35,6 +36,7 @@ pub(super) use backups::*;
 pub(super) use content_meta::*;
 pub(super) use core::*;
 pub(super) use download::*;
+pub(super) use file_errors::*;
 pub(super) use gateway::resolve_default_gateway;
 pub(super) use items::*;
 #[cfg(target_os = "linux")]

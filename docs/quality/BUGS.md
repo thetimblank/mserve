@@ -27,7 +27,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: import a 1.12.2 Forge server, tick Whitelist and save.
 - How to confirm: reproduced with the same Vitest probe. `gamemode=0\ndifficulty=1\n…` plus a white-list edit throws.
 - Suggested test: round-trip `gamemode=0\ndifficulty=1` with an unrelated edit and assert that both values are preserved as written.
-- Status: open
+- Status: fixed in fix/bug-002 (tests: "keeps a pre-1.14 numeric gamemode/difficulty as written when saving an unrelated edit (BUG-002)", "shows a numeric gamemode/difficulty as its named option and saves a new pick as a number (BUG-002)", "keeps an unrecognized enum value the user did not touch instead of refusing to save (BUG-002)" in src/components/server-config-file-editor/properties-config.test.ts)
 
 ## BUG-003 [high] [confirmed] Starting a server wipes a server.properties that isn't valid UTF-8
 - Where: src-tauri/src/app/support/server_properties.rs:60 (ensure_rcon_enabled), :92 (apply_properties `fs::read_to_string(..).unwrap_or_default()`); called from src-tauri/src/app/commands/runtime.rs:771
@@ -35,7 +35,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a server.properties saved as ANSI/ISO-8859-1 (for example `level-name=Café` written by an old tool or editor), then Start.
 - How to confirm: Confirmed 2026-12-12: scratch test wrote the latin1 fixture (`level-name=Café`, `online-mode`, `white-list`) and called `ensure_rcon_enabled`. The file came back with only `enable-rcon`, `rcon.port`, `rcon.password` and `broadcast-rcon-to-ops`.
 - Suggested test: the latin1 fixture through `ensure_rcon_enabled` and `apply_properties` keeps its original bytes, or the call returns Err. It must never truncate the file.
-- Status: open
+- Status: fixed in fix/bug-003. `apply_properties` now edits the file as bytes: untouched lines keep their exact bytes and encoding, and written lines are plain ASCII (`\uXXXX` for anything else), so a Latin-1 file is edited, not refused or truncated. The config editor reads a Latin-1 file as Latin-1 and saves it back in the same encoding. A UTF-16 file (which Minecraft can't read either) is refused untouched with a plain explanation. Read/write failures from missing permission or another program holding the file get plain-language messages (support/file_errors.rs). Tests: server_properties::tests (`ensure_rcon_enabled_keeps_every_byte_of_a_latin1_file`, `set_server_port_changes_only_its_line_in_a_latin1_file`, `a_utf16_file_is_refused_and_left_untouched`, line ending/BOM/continuation cases), config_files::tests (`apply_edits_a_latin1_file_without_touching_other_lines`, `the_editor_round_trips_a_latin1_server_properties`), file_errors::tests.
 
 ## BUG-004 [high] [confirmed] Auto RAM plus a custom GC flag makes the JVM refuse to start
 - Where: src-tauri/src/app/support/auto_ram.rs:298 (HeapSettings::jvm_args); src-tauri/src/app/commands/runtime.rs:194 (resolve_server_start_args)
@@ -43,7 +43,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: `ram_mode: "auto"`, a Java 17/21 runtime, and `custom_flags: ["-XX:+UseZGC"]`. The repo's own tests use ZGC as a typical custom flag (runtime.rs:1814).
 - How to confirm: Confirmed 2026-12-12: `resolve_server_start_args` with an auto heap on Java 21 plus `-XX:+UseZGC` gave `-Xmx3G -Xms1G -XX:+UseG1GC -XX:G1PeriodicGCInterval=60000 -XX:+UseZGC -jar …`. `java -XX:+UseG1GC -XX:+UseZGC -version` exits with "Multiple garbage collectors selected".
 - Suggested test: auto heap plus a custom `-XX:+Use*GC` flag (other than G1) produces neither `-XX:+UseG1GC` nor the G1 periodic flag.
-- Status: open
+- Status: fixed in fix/bug-004 (tests: `auto_heap_leaves_out_g1_when_extra_flags_pick_another_collector`, `auto_heap_keeps_uncommit_when_extra_flags_pick_g1` in src-tauri/src/app/commands/runtime.rs; `auto_heap_with_a_custom_gc_flag_passes_only_that_collector` in src-tauri/src/app/commands/runtime/characterization_tests.rs)
 
 ## BUG-005 [high] [confirmed] 32-bit and 64-bit Java can't be told apart, and the 32-bit one is picked first
 - Where: src-tauri/src/app/commands/java.rs:408 (inspect_java_candidate), :477 (sort); JavaRuntimeInfo in src-tauri/src/app/mod.rs; src/lib/java-runtime-service.ts:34 (resolveJavaRuntimeForRequirement), :55 (sort)
@@ -51,7 +51,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: Java 8 installed as both x86 and x64 (common with Oracle JRE 8), then create or start a server that needs Java 8.
 - How to confirm: Confirmed 2026-12-12: both sorts put the x86 path first. Rust's byte order does, and so does the frontend's `localeCompare` (Node ICU: `'C:\\Program Files (x86)\\…'.localeCompare('C:\\Program Files\\…') === -1`). `JavaRuntimeInfo` has no arch field, so nothing distinguishes the two entries. Not run against a real dual install.
 - Suggested test: in java-runtime-service.test.ts, given two runtimes of the same major (one under `Program Files (x86)`), `resolveJavaRuntimeForRequirement` prefers the 64-bit one once an `arch` field exists.
-- Status: open
+- Status: fixed in fix/bug-005 (tests: java.rs `release_file_yields_version_and_normalized_arch`, `normalize_java_arch_maps_jdk_spellings`, `sort_puts_64_bit_before_32_bit_within_a_major`; java-runtime-service.test.ts `prefers the 64-bit runtime over a 32-bit one of the same major`, `orders a 64-bit runtime before a 32-bit one of the same major`)
 
 ## BUG-006 [high] [confirmed] A restore permanently deletes plugins/, mods/ and config/ that the safety snapshot didn't capture
 - Where: src-tauri/src/app/support/backups.rs:692 (restore_backup_contents) vs :229 (backup_source_paths, which uses the *current* scope); src-tauri/src/app/commands/backups.rs:123
@@ -59,7 +59,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: take a backup with scope worlds+plugins, switch the scope back to worlds, install a new plugin, then restore the older backup.
 - How to confirm: Confirmed 2026-12-12: scratch test replaying the restore command body (scope `["worlds"]`, backup holding `plugins/A.jar`, server holding `plugins/B.jar`). The restore returned `Ok(["worlds", "plugins"])` and `B.jar` existed nowhere afterwards, not even in the pre_restore snapshot.
 - Suggested test: the pre-restore snapshot covers every scope item the selected backup will overwrite (the union of the current scope and the backup's contents).
-- Status: open
+- Status: fixed in fix/bug-006. The pre_restore snapshot now copies the union of the current scope and everything the selected backup will replace (by its on-disk layout), plus any same-named world folder the world scan misses. Covered by `pre_restore_snapshot_covers_everything_the_restore_overwrites` and `pre_restore_snapshot_captures_world_folders_the_scan_does_not_recognize` in src-tauri/src/app/support/backups.rs.
 
 ## BUG-007 [medium] [confirmed] Restoring a backup is refused when the server currently has nothing to back up
 - Where: src-tauri/src/app/commands/backups.rs:123 → src-tauri/src/app/support/backups.rs:71 (snapshot_then_retain) → :279 (ensure_backup_fits, `size == 0` returns Err)
@@ -156,7 +156,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: line 1 `§aHello`, line 2 `World`. The preview shows default-colored "World"; in game it's green.
 - How to confirm: Confirmed 2026-12-12 (preview side): `parseMotdPreviewLines('§aHello\nWorld','legacy')` gives line 1 color `#55ff55` and line 2 no color. `getStoredMotdValue` stores `\u00A7aHello\nWorld` with no `§r` before the `\n`. The in-game carry-over was not checked with a client; it matches the README report.
 - Suggested test: `getStoredMotdValue('§aHello\nWorld','legacy')` emits `§r` before `\n`, and `getEditableMotdValue` strips it on load.
-- Status: open
+- Status: fixed in fix/bug-018. A first line with a `§` code is stored with `§r` before the break, which is removed again on load. Covered by "resets formatting with §r before the line break so line 1 does not carry into line 2", "strips the line-break §r on load so the editor round-trips unchanged" and "leaves no style active at the end of stored line 1, matching the line 2 preview" in src/lib/motd-format.test.ts.
 
 ## BUG-019 [low] [confirmed] Update check reads an imported server's Minecraft version as a build number
 - Where: src/lib/server-update-service.ts:68 (parseVersionParts default branch), :214 (same-family build comparison); src-tauri/src/app/support/mserve_config.rs:234 (default_provider_for_file sets provider_version to the inferred MC version)

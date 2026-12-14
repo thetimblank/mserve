@@ -12,6 +12,8 @@ type ManagedConfigPropertyType = 'boolean' | 'number' | 'string' | 'enum' | 'lis
 type ManagedConfigPropertyOption = {
 	label: string;
 	value: string;
+	/** The numeric id pre-1.14 servers write (and still accept) for this option. */
+	legacyValue?: string;
 };
 
 export type ManagedConfigPropertyDefinition = {
@@ -123,10 +125,10 @@ const SERVER_PROPERTIES_FEATURED_PROPERTIES: ManagedConfigPropertyDefinition[] =
 		description: 'Default gamemode assigned to new players.',
 		type: 'enum',
 		options: [
-			{ label: 'Survival', value: 'survival' },
-			{ label: 'Creative', value: 'creative' },
-			{ label: 'Adventure', value: 'adventure' },
-			{ label: 'Spectator', value: 'spectator' },
+			{ label: 'Survival', value: 'survival', legacyValue: '0' },
+			{ label: 'Creative', value: 'creative', legacyValue: '1' },
+			{ label: 'Adventure', value: 'adventure', legacyValue: '2' },
+			{ label: 'Spectator', value: 'spectator', legacyValue: '3' },
 		],
 		defaultValue: 'survival',
 	},
@@ -136,10 +138,10 @@ const SERVER_PROPERTIES_FEATURED_PROPERTIES: ManagedConfigPropertyDefinition[] =
 		description: 'World difficulty setting used by the server.',
 		type: 'enum',
 		options: [
-			{ label: 'Peaceful', value: 'peaceful' },
-			{ label: 'Easy', value: 'easy' },
-			{ label: 'Normal', value: 'normal' },
-			{ label: 'Hard', value: 'hard' },
+			{ label: 'Peaceful', value: 'peaceful', legacyValue: '0' },
+			{ label: 'Easy', value: 'easy', legacyValue: '1' },
+			{ label: 'Normal', value: 'normal', legacyValue: '2' },
+			{ label: 'Hard', value: 'hard', legacyValue: '3' },
 		],
 		defaultValue: 'easy',
 	},
