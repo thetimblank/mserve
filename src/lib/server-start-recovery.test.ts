@@ -32,11 +32,11 @@ const env = (over: Partial<RecoveryEnvironment> = {}): RecoveryEnvironment => ({
 });
 
 describe('server start recovery', () => {
-	it('strips an unsupported --nogui once and retries with the same Java', async () => {
+	it('strips an unsupported bare nogui once and retries with the same Java', async () => {
 		const recovery = createStartRecovery('C:/jdk21/bin/java.exe', 21);
-		const target = server();
+		const target = server({ custom_flags: ['nogui'] });
 		const environment = env();
-		noteRecoveryOutput(recovery, target, 'Unrecognized option: --nogui');
+		noteRecoveryOutput(recovery, target, 'Unrecognized option: nogui');
 
 		const first = await recoverFromBootCrash(recovery, target, environment);
 		expect(first).toEqual({ kind: 'retry', executablePath: 'C:/jdk21/bin/java.exe' });
@@ -46,8 +46,57 @@ describe('server start recovery', () => {
 		});
 		expect(environment.updateServer).toHaveBeenCalledWith('srv', { custom_flags: [] });
 
+		noteRecoveryOutput(recovery, target, 'Unrecognized option: nogui');
+		expect(await recoverFromBootCrash(recovery, target, environment)).toEqual({ kind: 'none' });
+	});
+
+	it('retries an unsupported --nogui as bare nogui first, then drops it if that fails too', async () => {
+		const recovery = createStartRecovery('C:/jdk21/bin/java.exe', 21);
+		const environment = env();
+		const target = server({ custom_flags: ['-Dfoo=1', '--nogui', '--port', '25566'] });
+		noteRecoveryOutput(recovery, target, 'SEVERE: nogui is not a recognized option');
+
+		const first = await recoverFromBootCrash(recovery, target, environment);
+		expect(first).toEqual({ kind: 'retry', executablePath: 'C:/jdk21/bin/java.exe' });
+		const bareFlags = ['-Dfoo=1', 'nogui', '--port', '25566'];
+		expect(invokeMock).toHaveBeenLastCalledWith('set_server_custom_flags', {
+			directory: 'C:/servers/srv',
+			customFlags: bareFlags,
+		});
+		expect(environment.updateServer).toHaveBeenLastCalledWith('srv', { custom_flags: bareFlags });
+
+		const bareTarget = server({ custom_flags: bareFlags });
+		noteRecoveryOutput(recovery, bareTarget, 'SEVERE: nogui is not a recognized option');
+		const second = await recoverFromBootCrash(recovery, bareTarget, environment);
+		expect(second).toEqual({ kind: 'retry', executablePath: 'C:/jdk21/bin/java.exe' });
+		const strippedFlags = ['-Dfoo=1', '--port', '25566'];
+		expect(invokeMock).toHaveBeenLastCalledWith('set_server_custom_flags', {
+			directory: 'C:/servers/srv',
+			customFlags: strippedFlags,
+		});
+		expect(environment.updateServer).toHaveBeenLastCalledWith('srv', { custom_flags: strippedFlags });
+
+		const strippedTarget = server({ custom_flags: strippedFlags });
+		noteRecoveryOutput(recovery, strippedTarget, 'SEVERE: nogui is not a recognized option');
+		expect(await recoverFromBootCrash(recovery, strippedTarget, environment)).toEqual({ kind: 'none' });
+	});
+
+	it('tries bare nogui at most once even if the server still lists --nogui', async () => {
+		const recovery = createStartRecovery('C:/jdk21/bin/java.exe', 21);
+		const environment = env();
+		// Stale server data: the retry is judged against the old `--nogui` flags.
+		const target = server();
+		noteRecoveryOutput(recovery, target, 'Unrecognized option: --nogui');
+		expect((await recoverFromBootCrash(recovery, target, environment)).kind).toBe('retry');
+		expect(environment.updateServer).toHaveBeenLastCalledWith('srv', { custom_flags: ['nogui'] });
+
+		noteRecoveryOutput(recovery, target, 'Unrecognized option: --nogui');
+		expect((await recoverFromBootCrash(recovery, target, environment)).kind).toBe('retry');
+		expect(environment.updateServer).toHaveBeenLastCalledWith('srv', { custom_flags: [] });
+
 		noteRecoveryOutput(recovery, target, 'Unrecognized option: --nogui');
 		expect(await recoverFromBootCrash(recovery, target, environment)).toEqual({ kind: 'none' });
+		expect(environment.updateServer).toHaveBeenCalledTimes(2);
 	});
 
 	it('steps down to the next installed Java and pins it once the server comes up', async () => {
