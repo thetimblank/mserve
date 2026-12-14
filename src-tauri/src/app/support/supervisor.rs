@@ -95,6 +95,14 @@ fn terminal_state(
     }
 }
 
+/// Pure decision: does an exit earn the on-close backup? A boot failure has
+/// nothing new to save, and a force-kill (by the user or the stop-grace
+/// escalation) cut the save off, whether the exit ends the runtime or parks it
+/// in sleep.
+fn backs_up_on_close(ever_online: bool, force_killed: bool) -> bool {
+    ever_online && !force_killed
+}
+
 /// Pure decision: should the backend auto-restart this exited server? Restarts
 /// apply to any *unrequested* close (crash or clean exit) — matching the old
 /// frontend behavior — but only once the run reached `online` (so boot failures
@@ -245,6 +253,7 @@ struct TerminalOutcome {
 struct SleepOutcome {
     event: ServerRuntimeStateEvent,
     params: SleepListenerParams,
+    back_up: bool,
 }
 
 enum Phase1 {
@@ -444,6 +453,10 @@ pub(in crate::app) fn spawn_supervisor(
                                 Phase1::Sleep(SleepOutcome {
                                     event: state_event(runtime),
                                     params,
+                                    back_up: backs_up_on_close(
+                                        runtime.ever_online,
+                                        runtime.force_killed,
+                                    ),
                                 })
                             } else {
                                 runtime.state = next;
@@ -508,7 +521,7 @@ pub(in crate::app) fn spawn_supervisor(
                     // A boot failure has nothing new to save, and a force-kill left
                     // the world unsaved. Claim the backup slot before announcing the
                     // exit, so a restart can't start a JVM under the copy.
-                    let back_up = outcome.ever_online && !outcome.force_killed;
+                    let back_up = backs_up_on_close(outcome.ever_online, outcome.force_killed);
                     let early_claim = back_up.then(|| try_claim_auto_backup(&directory)).flatten();
                     let _ = app.emit("server-runtime-state", outcome.event.clone());
                     playit::emit_tunnel_state(&app, &directory, "offline", None, None);
@@ -549,8 +562,11 @@ pub(in crate::app) fn spawn_supervisor(
                                 &directory,
                                 "No players online. The server is now sleeping and will wake automatically when someone joins.",
                             );
-                            // The process saved and exited, like a graceful stop.
-                            run_auto_backup(&app, &directory, AutoBackupReason::OnClose, None);
+                            // The process saved and exited, like a graceful stop
+                            // (unless the stop grace ran out and it was killed).
+                            if sleep.back_up {
+                                run_auto_backup(&app, &directory, AutoBackupReason::OnClose, None);
+                            }
                         }
                         Err(err) => {
                             let Some(mut removed) = remove_if_current(&processes, &key, generation)

@@ -694,13 +694,26 @@ fn mark_stopping_flags_active_states_and_leaves_terminal_ones() {
 }
 
 #[test]
-fn mark_stopping_keeps_a_pending_sleep_request_current_behaviour_possible_bug() {
-    // BUG-008: a Stop during the idle-sleep stop leaves `sleep_requested` set,
-    // so the supervisor's terminal_state still picks Sleeping.
+fn mark_stopping_cancels_a_pending_sleep_request() {
+    // BUG-008: a Stop, Force Kill or console `stop` during the idle-sleep stop
+    // must land Offline, so it drops the sleep request the supervisor's
+    // terminal_state reads (which would otherwise pick Sleeping).
     let (_, mut runtime) = runtime_with("a", "h", 1, LifecycleState::Stopping);
     runtime.sleep_requested = true;
     mark_stopping(&mut runtime);
+    assert!(!runtime.sleep_requested);
+    assert!(runtime.stop_requested);
+    assert_eq!(runtime.state, LifecycleState::Stopping);
+}
+
+#[test]
+fn mark_sleeping_stops_with_the_sleep_request_set() {
+    let (_, mut runtime) = runtime_with("a", "h", 1, LifecycleState::Online);
+    mark_sleeping(&mut runtime);
     assert!(runtime.sleep_requested);
+    assert!(runtime.stop_requested);
+    assert!(runtime.stop_requested_at.is_some());
+    assert_eq!(runtime.state, LifecycleState::Stopping);
 }
 
 #[test]
