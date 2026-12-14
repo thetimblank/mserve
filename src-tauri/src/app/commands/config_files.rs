@@ -1,12 +1,17 @@
-use super::super::support::apply_properties;
+use super::super::support::{
+    apply_properties, decode_properties, encode_properties_like_file, file_read_error,
+    file_write_error, not_utf8_text_error,
+};
 use super::super::{Deserialize, Serialize};
 use super::run_blocking;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::ipc::Response;
 
+const SERVER_PROPERTIES_FILE_NAME: &str = "server.properties";
+
 const MANAGED_CONFIG_FILE_NAMES: [&str; 10] = [
-    "server.properties",
+    SERVER_PROPERTIES_FILE_NAME,
     "ops.json",
     "whitelist.json",
     "banned-ips.json",
@@ -97,7 +102,14 @@ pub(in crate::app) fn read_managed_server_config_file(
 ) -> Result<ManagedConfigFileContent, String> {
     let (file_path, file_name) =
         resolve_managed_config_file_path(&payload.directory, &payload.file_name)?;
-    let content = fs::read_to_string(&file_path).map_err(|err| err.to_string())?;
+    let bytes = fs::read(&file_path).map_err(|err| file_read_error(file_name, &err))?;
+    // server.properties may be ISO-8859-1, which Minecraft reads too; the
+    // other files are read as UTF-8 by the server.
+    let content = if file_name == SERVER_PROPERTIES_FILE_NAME {
+        decode_properties(&bytes)?.0
+    } else {
+        String::from_utf8(bytes).map_err(|_| not_utf8_text_error(file_name))?
+    };
 
     Ok(ManagedConfigFileContent {
         file_name: file_name.to_string(),
@@ -111,7 +123,14 @@ pub(in crate::app) fn write_managed_server_config_file(
 ) -> Result<ManagedConfigFileContent, String> {
     let (file_path, file_name) =
         resolve_managed_config_file_path(&payload.directory, &payload.file_name)?;
-    fs::write(&file_path, payload.content.as_bytes()).map_err(|err| err.to_string())?;
+    // Save server.properties in the encoding it already has, so a Latin-1 file
+    // edited here still reads the same on servers that read it as Latin-1.
+    let bytes = if file_name == SERVER_PROPERTIES_FILE_NAME {
+        encode_properties_like_file(&file_path, &payload.content)?
+    } else {
+        payload.content.as_bytes().to_vec()
+    };
+    fs::write(&file_path, bytes).map_err(|err| file_write_error(file_name, &err))?;
 
     Ok(ManagedConfigFileContent {
         file_name: file_name.to_string(),
@@ -436,5 +455,79 @@ mod tests {
         assert!(result.contains("white-list=true"));
         // The pre-existing motd line is untouched.
         assert!(result.contains("motd=Hello"));
+    }
+
+    fn managed_request(directory: &Path, file_name: &str) -> ManagedConfigFileRequest {
+        ManagedConfigFileRequest {
+            directory: directory.to_string_lossy().to_string(),
+            file_name: file_name.to_string(),
+        }
+    }
+
+    #[test]
+    fn apply_edits_a_latin1_file_without_touching_other_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.properties");
+        // ISO-8859-1 bytes (0xE9 = e-acute) are not valid UTF-8.
+        std::fs::write(&path, b"level-name=Caf\xe9\nonline-mode=false\n").unwrap();
+
+        apply_server_properties(ApplyServerPropertiesPayload {
+            directory: dir.path().to_string_lossy().to_string(),
+            updates: vec![PropertyUpdate {
+                key: "online-mode".to_string(),
+                value: "true".to_string(),
+            }],
+        })
+        .unwrap();
+
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"level-name=Caf\xe9\nonline-mode=true\n"
+        );
+    }
+
+    #[test]
+    fn the_editor_round_trips_a_latin1_server_properties() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.properties");
+        std::fs::write(&path, b"level-name=Caf\xe9\nmotd=x\n").unwrap();
+
+        let read =
+            read_managed_server_config_file(managed_request(dir.path(), "server.properties"))
+                .unwrap();
+        assert_eq!(read.content, "level-name=Caf\u{e9}\nmotd=x\n");
+
+        write_managed_server_config_file(ManagedConfigFileWritePayload {
+            directory: dir.path().to_string_lossy().to_string(),
+            file_name: "server.properties".to_string(),
+            content: read.content.replace("motd=x", "motd=y"),
+        })
+        .unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"level-name=Caf\xe9\nmotd=y\n"
+        );
+    }
+
+    #[test]
+    fn the_editor_refuses_a_utf16_server_properties() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("server.properties"),
+            [0xFF, 0xFE, b'a', 0, b'=', 0, b'1', 0],
+        )
+        .unwrap();
+        let err = read_managed_server_config_file(managed_request(dir.path(), "server.properties"))
+            .unwrap_err();
+        assert!(err.contains("UTF-16"), "{err}");
+    }
+
+    #[test]
+    fn the_editor_explains_a_non_utf8_yaml_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("bukkit.yml"), b"name: Caf\xe9\n").unwrap();
+        let err =
+            read_managed_server_config_file(managed_request(dir.path(), "bukkit.yml")).unwrap_err();
+        assert!(err.starts_with("bukkit.yml contains characters"), "{err}");
     }
 }

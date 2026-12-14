@@ -93,10 +93,19 @@ export const parseServerPropertiesEditorState = (
 		);
 	}
 
-	return {
-		sourceValues,
-		values: Object.fromEntries(sourceValues.entries()),
-	};
+	const values: PropertyValues = Object.fromEntries(sourceValues.entries());
+
+	// Pre-1.14 servers write enums as numeric ids (`gamemode=0`). Show the named
+	// option; createServerPropertiesContent writes the id back.
+	for (const property of properties) {
+		if (property.type !== 'enum') continue;
+		const option = property.options?.find(
+			(candidate) => candidate.legacyValue !== undefined && candidate.legacyValue === values[property.key],
+		);
+		if (option) values[property.key] = option.value;
+	}
+
+	return { sourceValues, values };
 };
 
 export const createServerPropertiesContent = (
@@ -147,10 +156,18 @@ export const createServerPropertiesContent = (
 		}
 
 		if (property.type === 'enum') {
-			if (!property.options?.some((option) => option.value === currentValue)) {
+			const sourceValue = sourceValues.get(property.key);
+			const option = property.options?.find((candidate) => candidate.value === currentValue);
+			if (!option) {
+				// A value the user didn't touch is kept as written, so an unknown
+				// option never blocks saving an unrelated field.
+				if (currentValue === sourceValue) continue;
 				throw new Error(`${property.label} must be one of the supported options.`);
 			}
-			nextValues.set(property.key, currentValue);
+			const writtenAsLegacyId = property.options?.some(
+				(candidate) => candidate.legacyValue !== undefined && candidate.legacyValue === sourceValue,
+			);
+			nextValues.set(property.key, writtenAsLegacyId ? (option.legacyValue ?? option.value) : option.value);
 			continue;
 		}
 

@@ -9,7 +9,7 @@ import { AlertTriangle, Clipboard, ClipboardCheck, RefreshCcw } from 'lucide-rea
 import { useExperience } from '@/data/user';
 import { useJavaRuntimes } from '@/data/java-runtimes';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
-import type { JavaRuntimeInfo } from '@/lib/java-runtime-service';
+import { isJava32Bit, type JavaRuntimeInfo } from '@/lib/java-runtime-service';
 
 const sourceLabel = (source: string) => {
 	if (source === 'path') return 'PATH';
@@ -35,6 +35,9 @@ export function RuntimeCard({ runtime }: { runtime: JavaRuntimeInfo }) {
 				<span className='text-xs rounded-full bg-accent text-accent-foreground px-2 py-1'>
 					{sourceLabel(runtime.source)}
 				</span>
+				{isJava32Bit(runtime) && (
+					<span className='text-xs rounded-full bg-accent text-accent-foreground px-2 py-1'>32-bit</span>
+				)}
 			</div>
 			<Tooltip>
 				<TooltipTrigger asChild>

@@ -191,17 +191,36 @@ fn describe_ignored_heap_flags(ignored: &[String]) -> Option<String> {
     })
 }
 
+/// Flags that pick a garbage collector other than G1. HotSpot refuses to start
+/// with two collectors, so auto RAM's G1 flags yield to one of these.
+fn selects_non_g1_collector(flag: &str) -> bool {
+    [
+        "-XX:+UseSerialGC",
+        "-XX:+UseParallelGC",
+        "-XX:+UseParallelOldGC",
+        "-XX:+UseConcMarkSweepGC",
+        "-XX:+UseZGC",
+        "-XX:+UseShenandoahGC",
+        "-XX:+UseEpsilonGC",
+    ]
+    .contains(&flag)
+}
+
 fn resolve_server_start_args(
     directory: &Path,
     config: &RuntimeServerConfig,
     heap: &HeapSettings,
 ) -> Vec<String> {
-    let mut args = heap.jvm_args();
     let SplitFlags {
         jvm: jvm_flags,
         server: server_flags,
         ..
     } = split_config_flags(config);
+    let mut heap = *heap;
+    if jvm_flags.iter().any(|flag| selects_non_g1_collector(flag)) {
+        heap.periodic_uncommit = false;
+    }
+    let mut args = heap.jvm_args();
     args.extend(jvm_flags);
 
     // Forge/NeoForge installations launch through their generated argfile;
@@ -755,8 +774,11 @@ pub(in crate::app) fn start_server_internal(
 
         // Persist a reassigned port so future starts and the frontend stay in sync.
         if server_port != configured_port {
-            set_server_port(&directory_path, server_port)
-                .unwrap_or_else(|e| eprintln!("[Server] Could not update server-port: {e}"));
+            // Port `configured_port` is taken by a sibling, so launching without
+            // the new port in server.properties would only collide with it.
+            set_server_port(&directory_path, server_port).map_err(|e| {
+                format!("Could not move the server to free port {server_port}: {e}")
+            })?;
             patch_mserve_json(
                 &directory_path,
                 &[("telemetry_port", serde_json::json!(server_port))],
@@ -768,7 +790,17 @@ pub(in crate::app) fn start_server_internal(
         let rcon = if is_proxy {
             None
         } else {
-            ensure_rcon_enabled(&directory_path).ok()
+            ensure_rcon_enabled(&directory_path)
+                .map_err(|err| {
+                    emit_system_line(
+                        &app,
+                        &directory,
+                        format!(
+                            "RCON was not set up, so live stats and console commands may not work. {err}"
+                        ),
+                    );
+                })
+                .ok()
         };
 
         let mut command = no_window_command(&java_executable);
@@ -1806,6 +1838,38 @@ mod tests {
                 "--nogui"
             ]
         );
+    }
+
+    #[test]
+    fn auto_heap_leaves_out_g1_when_extra_flags_pick_another_collector() {
+        // Regression (BUG-004): `-XX:+UseG1GC` plus a user `-XX:+UseZGC`
+        // made HotSpot exit with "Multiple garbage collectors selected".
+        for collector in ["-XX:+UseZGC", "-XX:+UseShenandoahGC", "-XX:+UseParallelGC"] {
+            let mut config = config(Some("auto"));
+            config.custom_flags = Some(vec![collector.to_string(), "--nogui".to_string()]);
+            let (heap, _) = resolve_heap(&config, Some(&plugin_inputs(32.0)), &HashMap::new(), "a");
+            let args = resolve_server_start_args(Path::new("."), &config, &heap);
+            assert_eq!(
+                args,
+                vec![
+                    "-Xmx3G",
+                    "-Xms768M",
+                    collector,
+                    "-jar",
+                    "paper.jar",
+                    "--nogui"
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn auto_heap_keeps_uncommit_when_extra_flags_pick_g1() {
+        let mut config = config(Some("auto"));
+        config.custom_flags = Some(vec!["-XX:+UseG1GC".to_string()]);
+        let (heap, _) = resolve_heap(&config, Some(&plugin_inputs(32.0)), &HashMap::new(), "a");
+        let args = resolve_server_start_args(Path::new("."), &config, &heap);
+        assert!(args.contains(&"-XX:G1PeriodicGCInterval=60000".to_string()));
     }
 
     #[test]
