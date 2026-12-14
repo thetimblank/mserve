@@ -148,7 +148,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: upload `world.zip` whose single root entry is `world/level.dat`.
 - How to confirm: Confirmed 2026-12-12: `extract_zip_to_directory` of a `world.zip` whose root is `world/level.dat` produced `world/world/level.dat`, and no `world/level.dat`.
 - Suggested test: when every entry shares one top-level directory that contains level.dat, it is flattened.
-- Status: open
+- Status: fixed in fix/bug-017. World upload now installs the folder inside a zip when it is the only folder at the zip's root (`__MACOSX` aside, loose files such as a README dropped) and holds `level.dat`; `extract_zip_to_directory` is unchanged, so backup restore extracts as before. Tests in src-tauri/src/app/commands/items.rs: "world_zip_with_one_top_level_world_folder_is_flattened", "flattened_world_takes_the_zip_name_and_ignores_macos_metadata_and_loose_files", "world_zip_with_level_dat_at_its_root_is_extracted_as_is", "world_zip_whose_single_folder_has_no_level_dat_is_not_flattened", "world_zip_with_several_folders_is_not_flattened".
 
 ## BUG-018 [low] [confirmed] Legacy MOTD formatting carries from line 1 into line 2, but the preview and alignment assume it resets
 - Where: src/lib/motd-format.ts:258 (getStoredMotdValue), parseMotdPreviewLines / applyMotdAlignment (~:586-620)
