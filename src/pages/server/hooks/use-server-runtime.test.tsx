@@ -7,11 +7,10 @@ import { createProvider } from '@/lib/server-provider';
 // The runtime hook leans on three context providers + the toast lib. Mock them
 // so the hook can be driven in isolation by emitted backend events.
 vi.mock('@/data/user', () => ({ useUser: () => ({ user: { java_installation_default: '' } }) }));
-vi.mock('@/data/java-runtimes', () => ({
-	useJavaRuntimes: () => ({
-		runtimes: [{ executablePath: 'C:/jdk21/bin/java.exe', majorVersion: 21, version: '21.0.1', source: 'path' }],
-	}),
-}));
+vi.mock('@/data/java-runtimes', () => {
+	const runtimes = [{ executablePath: 'C:/jdk21/bin/java.exe', majorVersion: 21, version: '21.0.1', source: 'path' }];
+	return { useJavaRuntimes: () => ({ runtimes, waitForRuntimes: async () => runtimes }) };
+});
 vi.mock('@/data/java-download', () => ({ useJavaDownload: () => ({ ensureJava: vi.fn() }) }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
 

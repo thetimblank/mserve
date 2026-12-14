@@ -3,8 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { mockInvoke } from '@/test/tauri-mock';
+import { createProvider } from '@/lib/server-provider';
+import { UserProvider } from './user';
 import { JavaRuntimesProvider } from './java-runtimes';
-import { JavaDownloadProvider, useJavaDownload } from './java-download';
+import { JavaDownloadProvider, useJavaDownload, useServerJavaResolver } from './java-download';
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
 
@@ -46,5 +48,41 @@ describe('ensureJava', () => {
 		fireEvent.click(await screen.findByRole('button', { name: 'Download Java 17' }));
 		await expect(other).resolves.toEqual(runtime(17));
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+});
+
+describe('useServerJavaResolver', () => {
+	it('waits for startup Java detection instead of offering a download', async () => {
+		// Detection is still running when the user clicks Serve.
+		let finishDetection!: () => void;
+		const detection = new Promise<void>((done) => {
+			finishDetection = done;
+		});
+		mockInvoke('detect_java_runtimes', async () => {
+			await detection;
+			return { runtimes: [runtime(21)], errors: [], scannedCandidates: 1 };
+		});
+		const userWrapper = ({ children }: { children: React.ReactNode }) => (
+			<UserProvider>{wrapper({ children })}</UserProvider>
+		);
+		const { result } = renderHook(() => useServerJavaResolver(), { wrapper: userWrapper });
+
+		let resolved!: Promise<string | null>;
+		act(() => {
+			resolved = result.current({
+				provider: createProvider('paper', { minecraft_version: '1.21.4', provider_version: '1' }),
+				java_installation: '',
+			});
+		});
+
+		// No download prompt while detection is still in flight.
+		await act(async () => {});
+		expect(screen.queryByRole('dialog')).toBeNull();
+
+		await act(async () => {
+			finishDetection();
+		});
+		await expect(resolved).resolves.toBe(runtime(21).executablePath);
+		expect(screen.queryByRole('dialog')).toBeNull();
 	});
 });
