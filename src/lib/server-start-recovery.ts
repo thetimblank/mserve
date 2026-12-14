@@ -3,7 +3,8 @@
  * app-wide `ServerRuntimeMonitor` so a server recovers the same way wherever it
  * was started:
  *
- *  - a jar that rejects `--nogui`: drop the flag from mserve.json and retry once;
+ *  - a jar that rejects `--nogui`: switch it to bare `nogui` in mserve.json and
+ *    retry once; if that is rejected too, drop the flag and retry once more;
  *  - a wrong-Java boot failure (automatic Java only): step down to the next
  *    installed runtime, then offer to download the recommended one, once;
  *  - pin the Java a step-down found, so the next start is instant.
@@ -15,7 +16,13 @@
 import type { Server, ServerUpdate } from '@/data/servers';
 import { planJavaFallback, resolveServerJavaExecutable } from '@/lib/java-resolution';
 import type { JavaRuntimeInfo } from '@/lib/java-runtime-service';
-import { hasNoguiFlag, setServerCustomFlags, stripNoguiFlags } from '@/lib/server-flags-service';
+import {
+	hasDashedNoguiFlag,
+	hasNoguiFlag,
+	setServerCustomFlags,
+	stripNoguiFlags,
+	toBareNoguiFlags,
+} from '@/lib/server-flags-service';
 import { getErrorMessage, isJavaVersionError, isNoguiUnsupportedError } from '@/lib/utils';
 
 /** Per-server bookkeeping for one start cycle (create a fresh one per start). */
@@ -23,6 +30,7 @@ export type StartRecovery = {
 	everRunning: boolean;
 	javaErrorFlagged: boolean;
 	noguiErrorFlagged: boolean;
+	noguiBareAttempted: boolean;
 	noguiStripAttempted: boolean;
 	javaDownloadOffered: boolean;
 	attemptedMajors: number[];
@@ -55,6 +63,7 @@ export const createStartRecovery = (
 	everRunning: false,
 	javaErrorFlagged: false,
 	noguiErrorFlagged: false,
+	noguiBareAttempted: false,
 	noguiStripAttempted: false,
 	javaDownloadOffered: false,
 	attemptedMajors: majorVersion == null ? [] : [majorVersion],
@@ -123,24 +132,44 @@ export const recoverFromBootCrash = async (
 	if (recovery.everRunning) return { kind: 'none' };
 
 	const flags = server.custom_flags ?? [];
-	if (recovery.noguiErrorFlagged && !recovery.noguiStripAttempted && hasNoguiFlag(flags)) {
+	// Two steps, each at most once per chain: `--nogui` becomes bare `nogui`,
+	// and only if that fails too is the flag dropped.
+	const noguiStep =
+		!recovery.noguiErrorFlagged || !hasNoguiFlag(flags)
+			? null
+			: !recovery.noguiBareAttempted && hasDashedNoguiFlag(flags)
+				? 'bare'
+				: !recovery.noguiStripAttempted
+					? 'strip'
+					: null;
+	if (noguiStep) {
 		recovery.noguiErrorFlagged = false;
-		recovery.noguiStripAttempted = true;
+		if (noguiStep === 'bare') recovery.noguiBareAttempted = true;
+		else recovery.noguiStripAttempted = true;
 		const retry = createResolvedStartRecovery(server, env);
 		const executablePath = recovery.executable ?? retry.executable;
 		if (executablePath) {
-			const nextFlags = stripNoguiFlags(flags);
+			const nextFlags = noguiStep === 'bare' ? toBareNoguiFlags(flags) : stripNoguiFlags(flags);
 			try {
 				await setServerCustomFlags(server.directory, nextFlags);
 			} catch (err) {
 				return {
 					kind: 'failed',
-					message: getErrorMessage(err, "Failed to remove '--nogui' from the server config."),
+					message: getErrorMessage(
+						err,
+						noguiStep === 'bare'
+							? "Failed to switch '--nogui' to 'nogui' in the server config."
+							: "Failed to remove 'nogui' from the server config.",
+					),
 				};
 			}
 			env.updateServer(server.id, { custom_flags: nextFlags });
 			recovery.executable = executablePath;
-			env.report("This server doesn't support '--nogui'. Removed it and trying again...");
+			env.report(
+				noguiStep === 'bare'
+					? "This server doesn't support '--nogui'. Trying 'nogui' instead..."
+					: "This server doesn't support 'nogui'. Removed it and trying again...",
+			);
 			return { kind: 'retry', executablePath };
 		}
 	}

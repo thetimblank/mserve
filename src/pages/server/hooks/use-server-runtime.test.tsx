@@ -188,7 +188,7 @@ describe('useServerRuntime — event-driven lifecycle', () => {
 		expect(spies.setServerStatus).not.toHaveBeenCalled();
 	});
 
-	it("strips an unsupported '--nogui' on a boot crash and retries once", async () => {
+	it("switches an unsupported '--nogui' to bare 'nogui' on a boot crash and retries once", async () => {
 		mockInvoke('get_server_start_command', () => 'java -Xmx4G -jar server.jar --nogui');
 		mockInvoke('start_server', () => undefined);
 		mockInvoke('set_server_custom_flags', () => undefined);
@@ -219,15 +219,15 @@ describe('useServerRuntime — event-driven lifecycle', () => {
 			});
 		});
 
-		// The flag is dropped from mserve.json + the local store, and the server
-		// is started again rather than being surfaced as a crash.
+		// The flag is rewritten to bare `nogui` in mserve.json + the local store,
+		// and the server is started again rather than being surfaced as a crash.
 		await waitFor(() =>
 			expect(invokeMock).toHaveBeenCalledWith('set_server_custom_flags', {
 				directory: DIR,
-				customFlags: [],
+				customFlags: ['nogui'],
 			}),
 		);
-		expect(spies.updateServer).toHaveBeenCalledWith('srv-1', { custom_flags: [] });
+		expect(spies.updateServer).toHaveBeenCalledWith('srv-1', { custom_flags: ['nogui'] });
 		await waitFor(() =>
 			expect(invokeMock).toHaveBeenCalledWith(
 				'start_server',
