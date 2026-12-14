@@ -99,7 +99,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: double-click "Create server".
 - How to confirm: Confirmed 2026-12-12: rendered `CreateServerProvider` (vanilla jar path) with `validate_path` held on a deferred promise, then called `createServer()` twice. `initialize_server` was invoked 2 times. The backend partly guards the installer paths (`install_into_fresh_directory` refuses a non-empty folder), but the plain-jar path and an empty-folder race are not covered.
 - Suggested test: the same, asserting a single invocation (an in-flight ref guard at the top of createServer).
-- Status: open
+- Status: fixed in fix/bug-011 (test: CreateServerContext.test.tsx "runs only once when clicked twice while the folder check is pending (BUG-011)")
 
 ## BUG-012 [medium] [confirmed] Datapacks always go to world/datapacks and ignore level-name
 - Where: src-tauri/src/app/support/items.rs:28 (item_roots); src-tauri/src/app/support/scan.rs:309 (list_datapacks); src-tauri/src/app/commands/modrinth.rs:545 (Modrinth datapack install)
