@@ -33,6 +33,8 @@ export type ServerBackupsChangedEvent = {
 
 export type RestoreServerBackupResult = {
 	deletedBackupsCount: number;
+	/** False when nothing the restore replaces held any data, so no safety snapshot was taken. */
+	snapshotCreated: boolean;
 };
 
 export type ScanServerContentsResult = {
