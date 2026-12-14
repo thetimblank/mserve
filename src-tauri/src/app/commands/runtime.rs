@@ -409,8 +409,9 @@ fn provider_is_proxy(config: &RuntimeServerConfig) -> bool {
 
 /// Console commands that shut a server down, per provider; the first is the one
 /// sent for a graceful stop. BungeeCord/Waterfall only know `end`; Velocity's
-/// `shutdown` also answers to `end` and `stop`. Mirrored by `isStopCommand` in
-/// `src/pages/server/server-utils.ts`.
+/// `shutdown` also answers to `end` and `stop`. Bukkit-family servers also run
+/// the namespaced `minecraft:stop`; vanilla and modded servers reject it.
+/// Mirrored by `isStopCommand` in `src/pages/server/server-utils.ts`.
 fn shutdown_commands_for(config: &RuntimeServerConfig) -> &'static [&'static str] {
     let name = config
         .provider
@@ -421,6 +422,11 @@ fn shutdown_commands_for(config: &RuntimeServerConfig) -> &'static [&'static str
         &["shutdown", "end", "stop"]
     } else if name.contains("bungee") || name.contains("waterfall") {
         &["end"]
+    } else if ["paper", "spigot", "purpur", "folia", "bukkit"]
+        .iter()
+        .any(|family| name.contains(family))
+    {
+        &["stop", "minecraft:stop"]
     } else {
         &["stop"]
     }
@@ -1069,22 +1075,25 @@ pub(in crate::app) async fn get_auto_ram_plan(
 /// [`shutdown_commands_for`]), matching the frontend's `isStopCommand`. Used so a
 /// console-typed stop is recorded as a requested close (no crash, no
 /// auto-restart). Proxies take a trailing reason (`end <message>`); game servers
-/// only a bare `stop`, optionally namespaced (`minecraft:stop`). Leading slashes
-/// are ignored, like the caller strips them before writing to stdin.
+/// only a bare `stop` (or `minecraft:stop` where the provider runs it). Matching
+/// ignores case and works on the [`normalize_console_command`] form.
 fn is_stop_command(command: &str, shutdown_commands: &[&str], is_proxy: bool) -> bool {
-    let command = command.trim().trim_start_matches('/').trim();
+    let command = normalize_console_command(command);
     let word = if is_proxy {
         command.split_whitespace().next().unwrap_or_default()
     } else {
-        const NAMESPACE: &str = "minecraft:";
-        match command.get(..NAMESPACE.len()) {
-            Some(prefix) if prefix.eq_ignore_ascii_case(NAMESPACE) => &command[NAMESPACE.len()..],
-            _ => command,
-        }
+        command
     };
     shutdown_commands
         .iter()
         .any(|candidate| candidate.eq_ignore_ascii_case(word))
+}
+
+/// The console line as written to the server's stdin: surrounding whitespace
+/// and any leading slashes removed, so `/ stop` is sent (and classified) as
+/// `stop`.
+fn normalize_console_command(command: &str) -> &str {
+    command.trim().trim_start_matches('/').trim()
 }
 
 /// Signals a sleeping server's wake listener to shut down (releasing the port).
@@ -1455,11 +1464,10 @@ fn send_server_command_blocking(
     processes: &Processes,
     app: &tauri::AppHandle,
 ) -> Result<(), String> {
-    let trimmed = command.trim();
-    if trimmed.is_empty() {
+    if command.trim().is_empty() {
         return Ok(());
     }
-    let normalized = trimmed.trim_start_matches('/').to_string();
+    let normalized = normalize_console_command(command).to_string();
 
     let key = server_key(directory);
     let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
@@ -1830,6 +1838,7 @@ mod tests {
     const GAME: &[&str] = &["stop"];
     const BUNGEE: &[&str] = &["end"];
     const VELOCITY: &[&str] = &["shutdown", "end", "stop"];
+    const BUKKIT: &[&str] = &["stop", "minecraft:stop"];
 
     #[test]
     fn game_servers_only_stop_on_a_bare_stop() {
@@ -1857,18 +1866,41 @@ mod tests {
     }
 
     #[test]
-    fn game_servers_stop_on_a_namespaced_or_slashed_stop() {
-        // Regression (BUG-020): `minecraft:stop` read as an unrequested exit,
-        // so the server auto-restarted right after the user stopped it.
-        assert!(is_stop_command("minecraft:stop", GAME, false));
-        assert!(is_stop_command(" Minecraft:STOP ", GAME, false));
-        assert!(is_stop_command("/stop", GAME, false));
-        assert!(is_stop_command("//minecraft:stop", GAME, false));
-        assert!(!is_stop_command("minecraft:stop now", GAME, false));
-        assert!(!is_stop_command("bukkit:stop", GAME, false));
-        assert!(!is_stop_command("minecraft:", GAME, false));
-        // Proxies have no `minecraft:` namespace.
+    fn bukkit_servers_also_stop_on_a_namespaced_stop() {
+        // Regression (BUG-020): `minecraft:stop` read as an unrequested exit
+        // on Paper, so the server auto-restarted right after the user stopped it.
+        assert!(is_stop_command("minecraft:stop", BUKKIT, false));
+        assert!(is_stop_command(" Minecraft:STOP ", BUKKIT, false));
+        assert!(is_stop_command("//minecraft:stop", BUKKIT, false));
+        assert!(is_stop_command("stop", BUKKIT, false));
+        assert!(!is_stop_command("minecraft:stop now", BUKKIT, false));
+        assert!(!is_stop_command("bukkit:stop", BUKKIT, false));
+        assert!(!is_stop_command("minecraft:", BUKKIT, false));
+    }
+
+    #[test]
+    fn vanilla_and_modded_servers_ignore_a_namespaced_stop() {
+        // They reject `minecraft:stop`, so marking it stopping would get the
+        // still-running server force-killed after the stop grace.
+        assert!(!is_stop_command("minecraft:stop", GAME, false));
         assert!(!is_stop_command("minecraft:end", BUNGEE, true));
+    }
+
+    #[test]
+    fn stop_matching_ignores_case_slashes_and_padding() {
+        assert!(is_stop_command("STOP", GAME, false));
+        assert!(is_stop_command("/stop", GAME, false));
+        assert!(is_stop_command("/ stop", GAME, false));
+        assert!(is_stop_command(" // Stop ", GAME, false));
+        assert!(is_stop_command("/ END Maintenance", BUNGEE, true));
+    }
+
+    #[test]
+    fn console_commands_are_sent_without_slashes_or_padding() {
+        assert_eq!(normalize_console_command("/ stop"), "stop");
+        assert_eq!(normalize_console_command("  //say hi  "), "say hi");
+        assert_eq!(normalize_console_command("list"), "list");
+        assert_eq!(normalize_console_command("/"), "");
     }
 
     fn config(ram_mode: Option<&str>) -> RuntimeServerConfig {
