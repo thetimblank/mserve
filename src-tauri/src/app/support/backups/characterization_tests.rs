@@ -405,9 +405,9 @@ fn list_backups_without_backup_folder_is_empty() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn ensure_backup_fits_refuses_an_empty_scope_current_behaviour_possible_bug() {
-    // BUG-007: a restore takes a safety snapshot first, so a server with nothing
-    // in its backup scope can't be restored at all.
+fn ensure_backup_fits_refuses_an_empty_scope() {
+    // A backup of nothing is refused. A restore skips its safety snapshot in
+    // that case instead of being refused (BUG-007).
     let dir = tempfile::tempdir().unwrap();
     write_mserve_json(dir.path(), serde_json::json!({}));
     assert_eq!(
