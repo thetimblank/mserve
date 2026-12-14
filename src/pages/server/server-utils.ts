@@ -136,21 +136,27 @@ export const notifyDeletedBackups = (count: number) => {
  * Console commands that shut a server down, per provider. Mirrors
  * `shutdown_commands_for` in `src-tauri/src/app/commands/runtime.rs`:
  * BungeeCord/Waterfall only know `end`; Velocity's `shutdown` also answers to
- * `end` and `stop`.
+ * `end` and `stop`. Bukkit-family servers also run the namespaced
+ * `minecraft:stop`; vanilla and modded servers reject it.
  */
 const shutdownCommandsFor = (providerName: string): string[] => {
 	const name = providerName.toLowerCase();
 	if (name.includes('velocity')) return ['shutdown', 'end', 'stop'];
 	if (name.includes('bungee') || name.includes('waterfall')) return ['end'];
+	if (['paper', 'spigot', 'purpur', 'folia', 'bukkit'].some((family) => name.includes(family))) {
+		return ['stop', 'minecraft:stop'];
+	}
 	return ['stop'];
 };
 
 /**
  * True when a console command shuts the server down. Proxies take a trailing
- * reason (`end <message>`); game servers only a bare `stop`.
+ * reason (`end <message>`); game servers only a bare `stop` (or
+ * `minecraft:stop` where the provider runs it). Ignores case, padding and
+ * leading slashes. Mirrors the backend's `is_stop_command`.
  */
 export const isStopCommand = (command: string, provider?: Provider | ProviderName | null) => {
-	const normalized = command.replace(/^\//, '').trim().toLowerCase();
+	const normalized = command.trim().replace(/^\/+/, '').trim().toLowerCase();
 	const word = isProxyProvider(provider) ? (normalized.split(/\s+/)[0] ?? '') : normalized;
 	const providerName = (typeof provider === 'object' ? provider?.name : provider) ?? '';
 	return shutdownCommandsFor(providerName).includes(word);
