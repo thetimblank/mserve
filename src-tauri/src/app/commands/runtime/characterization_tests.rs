@@ -568,24 +568,42 @@ fn next_available_port_skips_active_ports_on_any_host() {
     .into_iter()
     .collect();
 
-    assert_eq!(find_next_available_port(&processes, 25565, "x"), 25567);
-    assert_eq!(find_next_available_port(&processes, 25565, "a"), 25565);
-    assert_eq!(find_next_available_port(&processes, 30000, "x"), 30000);
-    assert_eq!(find_next_available_port(&HashMap::new(), 1, "x"), 1);
+    assert_eq!(
+        find_next_available_port(&processes, 25565, "x"),
+        Some(25567)
+    );
+    assert_eq!(
+        find_next_available_port(&processes, 25565, "a"),
+        Some(25565)
+    );
+    assert_eq!(
+        find_next_available_port(&processes, 30000, "x"),
+        Some(30000)
+    );
+    assert_eq!(find_next_available_port(&HashMap::new(), 1, "x"), Some(1));
+    assert_eq!(
+        find_next_available_port(&HashMap::new(), u16::MAX, "x"),
+        Some(u16::MAX)
+    );
 }
 
 #[test]
-fn next_available_port_returns_a_claimed_65535_current_behaviour_possible_bug() {
-    // BUG-031: the search stops at u16::MAX without checking it, so when every
-    // port from the start up to 65535 is taken it returns a claimed port.
+fn next_available_port_returns_none_when_every_port_up_to_65535_is_claimed() {
+    // BUG-031: when every port from the start up to 65535 is taken, the search
+    // must not hand out the claimed 65535.
     let processes: HashMap<String, ServerRuntime> = [
         runtime_with("a", "127.0.0.1", 65534, LifecycleState::Online),
         runtime_with("b", "127.0.0.1", 65535, LifecycleState::Online),
     ]
     .into_iter()
     .collect();
-    assert_eq!(find_next_available_port(&processes, 65534, "x"), 65535);
     assert!(is_port_claimed(&processes, "127.0.0.1", 65535, "x"));
+    assert_eq!(find_next_available_port(&processes, 65534, "x"), None);
+    // 65535 itself is still handed out when it is free.
+    assert_eq!(
+        find_next_available_port(&processes, 65534, "b"),
+        Some(65535)
+    );
 }
 
 // ---------------------------------------------------------------------------
