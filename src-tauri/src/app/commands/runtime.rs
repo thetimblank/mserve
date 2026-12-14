@@ -57,20 +57,51 @@ fn resolve_launch_argfile(directory: &Path, config: &RuntimeServerConfig) -> Opt
         "unix_args.txt"
     };
 
-    // One subdirectory per installed loader version (normally exactly one).
-    let entries = fs::read_dir(&vendor_dir).ok()?;
-    for entry in entries.flatten() {
-        let candidate = entry.path().join(args_file_name);
-        if candidate.is_file() {
-            let relative = candidate
-                .strip_prefix(directory)
-                .map(Path::to_path_buf)
-                .unwrap_or(candidate);
-            return Some(format!("@{}", relative.to_string_lossy()));
-        }
-    }
+    // One subdirectory per installed loader version, normally exactly one.
+    // mserve only installs into a fresh directory, so a second folder means the
+    // installer was rerun by hand (usually an upgrade) and mserve.json's
+    // provider_version is stale. `read_dir` order is unspecified: take the newest.
+    let candidate = fs::read_dir(&vendor_dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let candidate = entry.path().join(args_file_name);
+            candidate
+                .is_file()
+                .then(|| (entry.file_name().to_string_lossy().into_owned(), candidate))
+        })
+        .max_by(|(left, _), (right, _)| compare_loader_versions(left, right))?
+        .1;
 
-    None
+    let relative = candidate.strip_prefix(directory).unwrap_or(&candidate);
+    Some(format!("@{}", relative.to_string_lossy()))
+}
+
+/// One piece of a loader version folder name, ordered so that a pre-release
+/// tag sorts below the release it precedes (`20.4.80-beta` < `20.4.80`) and
+/// numbers compare numerically (`47.10.0` > `47.9.0`).
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum VersionSegment<'a> {
+    Text(&'a str),
+    End,
+    Number(u64, &'a str),
+}
+
+/// Orders loader version folder names (`1.20.1-47.3.0`, `21.1.77`) from
+/// oldest to newest; equal versions fall back to the raw name so the pick
+/// never depends on directory order.
+fn compare_loader_versions(left: &str, right: &str) -> std::cmp::Ordering {
+    fn segments(name: &str) -> impl Iterator<Item = VersionSegment<'_>> {
+        name.split(|ch: char| !ch.is_ascii_alphanumeric())
+            .map(|segment| match segment.parse() {
+                Ok(number) => VersionSegment::Number(number, segment),
+                Err(_) => VersionSegment::Text(segment),
+            })
+            .chain(std::iter::once(VersionSegment::End))
+    }
+    segments(left)
+        .cmp(segments(right))
+        .then_with(|| left.cmp(right))
 }
 
 /// JVM options that take their value as the next token (`--add-opens x=y`).
