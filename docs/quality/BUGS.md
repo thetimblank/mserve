@@ -392,3 +392,67 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: not run. Found while fixing BUG-012.
 - Suggested test: with bukkit.yml setting `world-container: worlds` and `level-name=world`, `level_directory` returns `worlds/world`.
 - Status: open
+
+## BUG-048 [medium] [likely] Crash recovery and externally started servers still see an empty Java list during the startup scan
+- Where: src/pages/server/hooks/use-server-runtime.ts:101 (recoveryEnvRef holds `javaRuntimes` from the last render), :312 and :385 (boot-crash recovery and starts mserve didn't trigger read it)
+- What happens: BUG-013 made Start wait for the startup Java scan (`waitForRuntimes`), but these two paths still read the runtime list as it was when the page rendered. A boot crash or a supervisor-driven start in the first seconds after launch sees no Java and can offer a download or fail recovery although Java is installed.
+- Trigger: open a server page right after launching mserve while a server with auto-restart crashes on boot.
+- How to confirm: not run. Raised by the code review of the BUG-013 fix.
+- Suggested test: with detection pending, a boot-crash recovery that needs Java waits for `waitForRuntimes()` instead of reading the empty list.
+- Status: open
+
+## BUG-049 [medium] [likely] The create-server wizard can run a loader or modpack installer with no Java during the startup scan
+- Where: src/pages/create-server/CreateServerContext.tsx:187 (`runtimes` from useJavaRuntimes), :425 (modpack Forge/NeoForge installer picks the newest runtime from the list), :508 (Forge installer path)
+- What happens: the wizard reads the Java list directly instead of waiting for detection. Submitting during the startup scan passes an empty list, so the Forge/NeoForge or modpack installer runs with no Java (or the wrong one) and fails.
+- Trigger: launch mserve and create a Forge or modpack server within the first seconds.
+- How to confirm: not run. Raised by the code review of the BUG-013 fix.
+- Suggested test: with detection pending, submitting a Forge server waits for `waitForRuntimes()` before invoking the installer.
+- Status: open
+
+## BUG-050 [low] [likely] An older Java scan can overwrite a newer rescan, and a failed startup scan is never retried
+- Where: src/data/java-runtimes.tsx:39 (rescan), :62 (waitForRuntimes)
+- What happens: `rescan` never cancels or ignores an older detection, so a slow startup scan that finishes after a newer rescan overwrites `runtimes` with stale results. If the startup scan fails, `waitForRuntimes` keeps returning `[]` until the user rescans by hand. Starts that wait on it also show no feedback while waiting (only `isBusy` is set).
+- Trigger: click Rescan in the Java settings while the startup scan is still running on a slow machine.
+- How to confirm: not run. Raised by the code review of the BUG-013 fix.
+- Suggested test: start detection A, then B; resolve B, then A; assert `runtimes` holds B's result.
+- Status: open
+
+## BUG-051 [low] [likely] Force Kill on a server that already exited skips its on-close backup
+- Where: src-tauri/src/app/commands/runtime.rs:1324 (force_kill_server_blocking sets `force_killed = true` at :1356 without checking the child)
+- What happens: if the JVM has already exited on its own but the supervisor hasn't polled yet, Force Kill still marks the runtime `force_killed`. The supervisor then skips the on-close backup of a world that saved cleanly.
+- Trigger: the server stops by itself (console `stop`), and Force Kill is clicked within the poll interval.
+- How to confirm: not run. Found while fixing BUG-008.
+- Suggested test: when `child.try_wait()` returns `Some`, force kill leaves `force_killed` false.
+- Status: open
+
+## BUG-052 [low] [likely] Clicking Stop repeatedly keeps restarting the force-kill grace period
+- Where: src-tauri/src/app/commands/runtime.rs:1093 (mark_stopping sets `stop_requested_at = Some(Instant::now())` at :1096 on every call)
+- What happens: each Stop click, restart or console `stop` resets the ~10s grace period, so a hung server is never force-killed while someone keeps clicking Stop.
+- Trigger: a server that hangs on shutdown, and Stop clicked every few seconds.
+- How to confirm: not run. Found while fixing BUG-008.
+- Suggested test: calling `mark_stopping` twice keeps the first `stop_requested_at`.
+- Status: open
+
+## BUG-053 [low] [likely] Imported Velocity servers are never offered an update
+- Where: src/lib/server-update-service.ts:52 (Velocity expects `<family>-<build>` such as `3.3.0-SNAPSHOT-451`); src-tauri/src/app/support/mserve_config.rs (default_provider_for_file stores `3.4.0` on import)
+- What happens: import stores `3.4.0` from `velocity-3.4.0-SNAPSHOT-500.jar`, but the version list uses `3.4.0-SNAPSHOT` as the family. The families never match, so the check always reports "Up to date."
+- Trigger: import a Velocity server and run the update check after a newer build is out.
+- How to confirm: not run. Found while fixing BUG-019.
+- Suggested test: an imported Velocity server with `provider_version: '3.4.0'` and a newer `3.4.0-SNAPSHOT` build available is not reported as up to date.
+- Status: open
+
+## BUG-054 [low] [likely] A server is reported "Up to date" when the latest build can't be looked up
+- Where: src/lib/server-update-service.ts:197–209 (same-family branch), :228 (`latest.build == null` returns false)
+- What happens: if the provider API returns no build number for the newest release, a server on that same Minecraft version is reported as up to date instead of "can't compare".
+- Trigger: the provider API returns a version with no builds (for example right after a new Minecraft release).
+- How to confirm: not run. Found while fixing BUG-019.
+- Suggested test: a same-family check where the latest build is null returns an "unknown" status, not `up-to-date`.
+- Status: open
+
+## BUG-055 [low] [likely] The jar update section shows "Checking" as the current version when a check can't compare
+- Where: src/components/server-jar-update-section.tsx:194 (`currentLabel ?? 'Checking'`)
+- What happens: when the update check returns an "unknown" or "can't compare" result without a `currentLabel`, the current-version field reads "Checking" forever.
+- Trigger: an imported server whose build is unknown (see BUG-019's fix), then open its update section.
+- How to confirm: not run. Found while fixing BUG-019.
+- Suggested test: render the section with an unknown-status entry and assert the current version shows the stored version or a dash, not "Checking".
+- Status: open
