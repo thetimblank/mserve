@@ -115,6 +115,27 @@ export const parseVelocityEditorState = (
 	return { root: parsedRoot, values: nextValues };
 };
 
+/** What parseVelocityEditorState shows for a featured key the file lacks. */
+const missingKeyPlaceholder = (property: ManagedConfigPropertyDefinition) => {
+	const fallback = defaultValueToString(property.defaultValue);
+	return property.editor === 'motd'
+		? getEditableMotdValue(fallback, property.motdFormat ?? 'minimessage')
+		: fallback;
+};
+
+/**
+ * A featured key the file lacks whose field is blank or still shows the
+ * placeholder was never set by the user. Leave it out rather than invent 0,
+ * false, a default or an invalid option, so Velocity uses its own default.
+ */
+const isUnsetMissingKey = (
+	property: ManagedConfigPropertyDefinition,
+	table: TomlRoot,
+	value: string | undefined,
+) =>
+	!Object.prototype.hasOwnProperty.call(table, property.key) &&
+	(value === undefined || value.trim() === '' || value === missingKeyPlaceholder(property));
+
 export const createVelocityTomlContent = ({
 	content,
 	root,
@@ -139,6 +160,9 @@ export const createVelocityTomlContent = ({
 	const nextServers: TomlRoot = editsServers ? {} : { ...existingServers };
 
 	for (const property of definition.featuredProperties) {
+		const table = property.key === 'try' ? existingServers : root;
+		if (property.key !== 'servers' && isUnsetMissingKey(property, table, values[property.key])) continue;
+
 		if (property.editor === 'motd') {
 			nextRoot[property.key] = getStoredMotdValue(
 				values[property.key] ?? '',
@@ -189,6 +213,9 @@ export const createVelocityTomlContent = ({
 		nextServers.try = existingServers.try;
 	}
 
-	nextRoot.servers = nextServers;
+	// No [servers] table in the file and nothing to put in one: don't add it.
+	if (root.servers !== undefined || Object.keys(nextServers).length > 0) {
+		nextRoot.servers = nextServers;
+	}
 	return patchTomlText(content, nextRoot) ?? `${TOML.stringify(nextRoot as TOML.JsonMap).trimEnd()}\n`;
 };
