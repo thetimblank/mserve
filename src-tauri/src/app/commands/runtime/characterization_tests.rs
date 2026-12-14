@@ -150,6 +150,55 @@ fn argfile_skips_version_folders_without_an_args_file() {
     );
 }
 
+// BUG-022: rerunning the installer by hand leaves the old version folder
+// behind, and mserve.json may still record the old version.
+#[test]
+fn argfile_picks_the_newest_installed_loader_version() {
+    let dir = tempfile::tempdir().unwrap();
+    write_args_file(dir.path(), FORGE, "1.20.1-47.2.0");
+    let newer = write_args_file(dir.path(), FORGE, "1.20.1-47.3.0");
+    let mut config = manual_config();
+    let mut forge = provider("forge");
+
+    for recorded in ["47.3.0", "47.2.0", ""] {
+        forge.provider_version = recorded.to_string();
+        config.provider = Some(forge.clone());
+        assert_eq!(
+            resolve_launch_argfile(dir.path(), &config),
+            Some(format!("@{}", newer.to_string_lossy())),
+            "recorded version {recorded:?}"
+        );
+    }
+
+    // Versions compare numerically: 47.10.0 is newer than 47.3.0.
+    let numeric = write_args_file(dir.path(), FORGE, "1.20.1-47.10.0");
+    assert_eq!(
+        resolve_launch_argfile(dir.path(), &config),
+        Some(format!("@{}", numeric.to_string_lossy()))
+    );
+}
+
+#[test]
+fn argfile_ranks_a_neoforge_release_above_its_beta() {
+    let dir = tempfile::tempdir().unwrap();
+    write_args_file(dir.path(), NEOFORGE, "20.4.80-beta");
+    let release = write_args_file(dir.path(), NEOFORGE, "20.4.80");
+    write_args_file(dir.path(), NEOFORGE, "20.4.9");
+    let mut config = manual_config();
+    config.provider = Some(provider("neoforge"));
+    assert_eq!(
+        resolve_launch_argfile(dir.path(), &config),
+        Some(format!("@{}", release.to_string_lossy()))
+    );
+
+    // A newer beta still beats an older release.
+    let beta = write_args_file(dir.path(), NEOFORGE, "20.4.81-beta");
+    assert_eq!(
+        resolve_launch_argfile(dir.path(), &config),
+        Some(format!("@{}", beta.to_string_lossy()))
+    );
+}
+
 #[test]
 fn argfile_replaces_dash_jar_in_the_launch() {
     let dir = tempfile::tempdir().unwrap();
