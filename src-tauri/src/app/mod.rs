@@ -713,6 +713,9 @@ struct CreateBackupResult {
 #[serde(rename_all = "camelCase")]
 struct RestoreBackupResult {
     deleted_backups_count: usize,
+    /// False when nothing the restore replaces held any data, so no safety
+    /// snapshot was taken.
+    snapshot_created: bool,
 }
 
 #[derive(Clone, Serialize)]

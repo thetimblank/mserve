@@ -118,14 +118,16 @@ pub(in crate::app) async fn restore_server_backup(
         let selected_backup =
             resolve_backup_inside_root(&server_directory, &payload.backup_directory)?;
 
-        // Safety net: snapshot the current state before overwriting it.
-        let (_, deleted_backups_count) =
+        // Safety net: snapshot the current state before overwriting it (skipped
+        // when nothing the restore replaces exists).
+        let (snapshot, deleted_backups_count) =
             snapshot_before_restore(&server_directory, &selected_backup)?;
 
         restore_backup_contents(&server_directory, &selected_backup)?;
 
         Ok(RestoreBackupResult {
             deleted_backups_count,
+            snapshot_created: snapshot.is_some(),
         })
     })
     .await
