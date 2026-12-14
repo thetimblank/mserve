@@ -164,7 +164,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: import a Paper server whose jar name contains a two-part MC version, then run the update check.
 - How to confirm: Confirmed 2026-12-12: `checkServerJarUpdate` for an imported `paper-26.2-48.jar` (`provider_version: '26.2'`, `minecraft_version: '26.2'`), with build 48 as the latest, returned `update-available` with "26.2 (build 26.2) -> 26.2 (build 48)": an update to the build the server already runs. Minecraft's year-based versions (`26.1`, `26.2`) are two-part, so every Paper import of a current version now hits this. The repo's own e2e cache holds `paper-26.2-48.jar`. Consider raising the severity.
 - Suggested test: the same, expecting a non-update. Only `^\d+$` counts as a build.
-- Status: open
+- Status: fixed in fix/bug-019. Only an all-digit `provider_version` counts as a build now, and a server on the latest version with no known build gets "build unknown" (no update offer, no "Up to date."). Tests in src/lib/server-update-service.test.ts: "does not read an imported MC version as a build number", "does not read an empty provider_version as build 0" (paper and bungeecord), "still offers a newer Minecraft version to an import with no known build".
 
 ## BUG-020 [low] [confirmed] `minecraft:stop` typed in the console is treated as an unrequested exit and triggers auto-restart
 - Where: src-tauri/src/app/commands/runtime.rs:985 (is_stop_command); the frontend `isStopCommand` mirror has the same gap
