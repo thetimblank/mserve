@@ -392,3 +392,107 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: not run. Found while fixing BUG-012.
 - Suggested test: with bukkit.yml setting `world-container: worlds` and `level-name=world`, `level_directory` returns `worlds/world`.
 - Status: open
+
+## BUG-048 [medium] [likely] Crash recovery and externally started servers still see an empty Java list during the startup scan
+- Where: src/pages/server/hooks/use-server-runtime.ts:101 (recoveryEnvRef holds `javaRuntimes` from the last render), :312 and :385 (boot-crash recovery and starts mserve didn't trigger read it)
+- What happens: BUG-013 made Start wait for the startup Java scan (`waitForRuntimes`), but these two paths still read the runtime list as it was when the page rendered. A boot crash or a supervisor-driven start in the first seconds after launch sees no Java and can offer a download or fail recovery although Java is installed.
+- Trigger: open a server page right after launching mserve while a server with auto-restart crashes on boot.
+- How to confirm: not run. Raised by the code review of the BUG-013 fix.
+- Suggested test: with detection pending, a boot-crash recovery that needs Java waits for `waitForRuntimes()` instead of reading the empty list.
+- Status: open
+
+## BUG-049 [medium] [likely] The create-server wizard can run a loader or modpack installer with no Java during the startup scan
+- Where: src/pages/create-server/CreateServerContext.tsx:187 (`runtimes` from useJavaRuntimes), :425 (modpack Forge/NeoForge installer picks the newest runtime from the list), :508 (Forge installer path)
+- What happens: the wizard reads the Java list directly instead of waiting for detection. Submitting during the startup scan passes an empty list, so the Forge/NeoForge or modpack installer runs with no Java (or the wrong one) and fails.
+- Trigger: launch mserve and create a Forge or modpack server within the first seconds.
+- How to confirm: not run. Raised by the code review of the BUG-013 fix.
+- Suggested test: with detection pending, submitting a Forge server waits for `waitForRuntimes()` before invoking the installer.
+- Status: open
+
+## BUG-050 [low] [likely] An older Java scan can overwrite a newer rescan, and a failed startup scan is never retried
+- Where: src/data/java-runtimes.tsx:39 (rescan), :62 (waitForRuntimes)
+- What happens: `rescan` never cancels or ignores an older detection, so a slow startup scan that finishes after a newer rescan overwrites `runtimes` with stale results. If the startup scan fails, `waitForRuntimes` keeps returning `[]` until the user rescans by hand. Starts that wait on it also show no feedback while waiting (only `isBusy` is set).
+- Trigger: click Rescan in the Java settings while the startup scan is still running on a slow machine.
+- How to confirm: not run. Raised by the code review of the BUG-013 fix.
+- Suggested test: start detection A, then B; resolve B, then A; assert `runtimes` holds B's result.
+- Status: open
+
+## BUG-051 [low] [likely] Force Kill on a server that already exited skips its on-close backup
+- Where: src-tauri/src/app/commands/runtime.rs:1324 (force_kill_server_blocking sets `force_killed = true` at :1356 without checking the child)
+- What happens: if the JVM has already exited on its own but the supervisor hasn't polled yet, Force Kill still marks the runtime `force_killed`. The supervisor then skips the on-close backup of a world that saved cleanly.
+- Trigger: the server stops by itself (console `stop`), and Force Kill is clicked within the poll interval.
+- How to confirm: not run. Found while fixing BUG-008.
+- Suggested test: when `child.try_wait()` returns `Some`, force kill leaves `force_killed` false.
+- Status: open
+
+## BUG-052 [low] [likely] Clicking Stop repeatedly keeps restarting the force-kill grace period
+- Where: src-tauri/src/app/commands/runtime.rs:1093 (mark_stopping sets `stop_requested_at = Some(Instant::now())` at :1096 on every call)
+- What happens: each Stop click, restart or console `stop` resets the ~10s grace period, so a hung server is never force-killed while someone keeps clicking Stop.
+- Trigger: a server that hangs on shutdown, and Stop clicked every few seconds.
+- How to confirm: not run. Found while fixing BUG-008.
+- Suggested test: calling `mark_stopping` twice keeps the first `stop_requested_at`.
+- Status: open
+
+## BUG-053 [low] [likely] Imported Velocity servers are never offered an update
+- Where: src/lib/server-update-service.ts:52 (Velocity expects `<family>-<build>` such as `3.3.0-SNAPSHOT-451`); src-tauri/src/app/support/mserve_config.rs (default_provider_for_file stores `3.4.0` on import)
+- What happens: import stores `3.4.0` from `velocity-3.4.0-SNAPSHOT-500.jar`, but the version list uses `3.4.0-SNAPSHOT` as the family. The families never match, so the check always reports "Up to date."
+- Trigger: import a Velocity server and run the update check after a newer build is out.
+- How to confirm: not run. Found while fixing BUG-019.
+- Suggested test: an imported Velocity server with `provider_version: '3.4.0'` and a newer `3.4.0-SNAPSHOT` build available is not reported as up to date.
+- Status: open
+
+## BUG-054 [low] [likely] A server is reported "Up to date" when the latest build can't be looked up
+- Where: src/lib/server-update-service.ts:197–209 (same-family branch), :228 (`latest.build == null` returns false)
+- What happens: if the provider API returns no build number for the newest release, a server on that same Minecraft version is reported as up to date instead of "can't compare".
+- Trigger: the provider API returns a version with no builds (for example right after a new Minecraft release).
+- How to confirm: not run. Found while fixing BUG-019.
+- Suggested test: a same-family check where the latest build is null returns an "unknown" status, not `up-to-date`.
+- Status: open
+
+## BUG-055 [low] [likely] The jar update section shows "Checking" as the current version when a check can't compare
+- Where: src/components/server-jar-update-section.tsx:194 (`currentLabel ?? 'Checking'`)
+- What happens: when the update check returns an "unknown" or "can't compare" result without a `currentLabel`, the current-version field reads "Checking" forever.
+- Trigger: an imported server whose build is unknown (see BUG-019's fix), then open its update section.
+- How to confirm: not run. Found while fixing BUG-019.
+- Suggested test: render the section with an unknown-status entry and assert the current version shows the stored version or a dash, not "Checking".
+- Status: open
+
+## BUG-056 [medium] [likely] A normal sync adopts the id from mserve.json, orphaning network membership
+- Where: src/data/servers.tsx:458 (the `changed` check compares `server.id !== config.id`), :488 (`mapSyncedConfigToServer(config)` overwrites the id); src/pages/server/server-settings-panel.tsx (~433, same merge after a settings save)
+- What happens: when the `id` in a server's mserve.json differs from mserve's own id for it, a routine sync replaces the stored id with the file's. Networks still reference the old id, so the server drops out of its network, the same outcome BUG-016 fixed for the repair path.
+- Trigger: copy a server folder (or restore an old mserve.json) so the file's id differs, then open the server page.
+- How to confirm: not run. Found while fixing BUG-016.
+- Suggested test: syncing a config whose id differs keeps the stored id and the network membership.
+- Status: open
+
+## BUG-057 [medium] [likely] Replacing a world trashes the old world before the swap, so a failed swap leaves no world
+- Where: src-tauri/src/app/commands/items.rs:138–149 (`trash::delete(&destination)` runs before `fs::rename(&staging, &destination)`)
+- What happens: the old world is moved to the trash first. If the rename then fails (file lock from an antivirus or indexer, cross-volume edge cases), the staging copy is removed and the server has no world, with only the raw OS error shown. If mserve is closed or crashes mid-upload, a hidden `.<name>.mserve-upload` folder is left in the server directory and never cleaned up.
+- Trigger: upload a replacement world while something holds a handle inside the staging folder, or quit mid-upload.
+- How to confirm: not run. Found while fixing BUG-017.
+- Suggested test: when the rename fails, the original world is still in place (rename the old world aside first and roll back on failure), and a stale `.mserve-upload` folder is removed on the next upload or scan.
+- Status: open
+
+## BUG-058 [low] [likely] All servers share one storage-limit toast, so one server's failure replaces another's
+- Where: src/components/server-runtime-monitor.tsx:311, src/pages/server/hooks/use-server-backup-actions.ts:83 and :246, src/pages/server/server-backups-tab.tsx:328 (all use the fixed id `backup-storage-limit`)
+- What happens: the toast id is not per server, so when two servers hit their storage limit, the second toast replaces the first and the first server's problem disappears from view.
+- Trigger: two servers over their storage limit whose automatic backups fail close together.
+- How to confirm: not run. Found while fixing the restore storage-limit message (#91).
+- Suggested test: storage-limit toasts for two different servers use different ids.
+- Status: open
+
+## BUG-059 [medium] [likely] A proxy's real port is never read from velocity.toml or config.yml
+- Where: src-tauri/src/app/support/mserve_config.rs:330 (detect_default_telemetry_port reads only `server-port` from server.properties, falling back to 25565)
+- What happens: proxies keep their bind address in `velocity.toml` (`bind`) or BungeeCord's `config.yml` (`host`). mserve never reads either, so a proxy's port is assumed to be 25565. BungeeCord's default of 25577 is treated as 25565, which breaks telemetry, port conflict checks and status probing for that proxy.
+- Trigger: import or create a BungeeCord or Velocity proxy listening on a port other than 25565.
+- How to confirm: not run. Found while fixing BUG-014.
+- Suggested test: a directory with `velocity.toml` `bind = "0.0.0.0:25577"` (and a BungeeCord `config.yml` with `host: 0.0.0.0:25577`) detects port 25577.
+- Status: open
+
+## BUG-060 [low] [likely] The telemetry test probe_is_false_for_a_closed_port is flaky
+- Where: src-tauri/src/app/support/telemetry.rs:684
+- What happens: the test binds an ephemeral port, drops the listener, then asserts nothing is listening. Another test running in parallel (the fake servers also bind port 0) can be handed the same port in between, so the probe succeeds and the test fails. This is the likely cause of an unexplained pre-push failure seen while fixing earlier bugs.
+- Trigger: `cargo test` with many tests running in parallel.
+- How to confirm: not run. Seen once as an intermittent pre-push failure.
+- Suggested test: probe a port that is reserved but not listening (for example a bound socket that never calls listen), or retry with a fresh port before failing.
+- Status: open
