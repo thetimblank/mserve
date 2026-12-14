@@ -67,7 +67,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: scope `["worlds"]` and the world folder deleted (or deactivated into `inactive/worlds`), then restore any backup.
 - How to confirm: Confirmed 2026-12-12: same scratch test with no `world/` on disk. The restore returned `Err("Nothing to back up: the selected backup contents are empty.")`.
 - Suggested test: restore succeeds (skipping the empty safety snapshot) when the current scope is empty.
-- Status: fixed in fix/bug-007 (tests: `restore_skips_the_snapshot_when_nothing_it_replaces_exists`, `restore_skips_the_snapshot_when_the_replaced_folders_are_empty`, `restore_still_snapshots_empty_files_it_replaces`)
+- Status: fixed in fix/bug-007 (tests: `restore_skips_the_snapshot_when_nothing_it_replaces_exists`, `restore_skips_the_snapshot_when_the_replaced_folders_are_empty`, `restore_still_snapshots_empty_files_it_replaces`). Follow-up: a restore refused by the storage limit now explains why, in fix/restore-limit-message.
 
 ## BUG-008 [medium] [confirmed] Stop or Force Kill during a sleep transition parks the server in Sleeping, and a force-kill still runs the on-close backup
 - Where: src-tauri/src/app/commands/runtime.rs:1022 (mark_stopping), :1054 (stop_server_blocking), force_kill_server_blocking (~1277); src-tauri/src/app/support/supervisor.rs:84 (terminal_state), :553
