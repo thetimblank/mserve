@@ -132,7 +132,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: the Java guide lets the user download a major that's already installed (src/pages/java-guide/Slide3.tsx). Do that after Temurin ships a new patch.
 - How to confirm: Confirmed 2026-12-12: scratch test of `replace_install_dir` with `temurin-21/jdk-21.0.5+11-jre/bin/java.exe` pinned and a staged `jdk-21.0.8+9-jre`. After the swap the pinned path no longer exists. Slide3 offers every major's download button without checking what is installed.
 - Suggested test: after a re-download, pinned paths under the managed root are rewritten (or the inner folder name is kept stable).
-- Status: open
+- Status: fixed in fix/bug-015. A re-download keeps the installed runtime's folder name (the staged `jdk-21.0.8+9-jre` is renamed to the existing `jdk-21.0.5+11-jre`), so pinned paths keep working. Covered by `redownload_keeps_pinned_java_path_working`, `redownload_keeps_pinned_path_despite_stray_files` and `first_download_keeps_the_vendor_folder_name` in src-tauri/src/app/commands/java_download.rs.
 
 ## BUG-016 [medium] [confirmed] Repairing mserve.json gives the server a new id, which orphans network membership and open routes
 - Where: src-tauri/src/app/commands/setup.rs:354 (`generate_server_id` when there is no valid existing config; RepairMserveJsonPayload in src-tauri/src/app/mod.rs:72 has no id); src/data/servers.tsx:457 (sync adopts `config.id`)
