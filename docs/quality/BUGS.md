@@ -328,3 +328,67 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: not run. Found while fixing BUG-003.
 - Suggested test: write through a temp file in the same directory and rename it over the original; assert that a failed write leaves the original byte-for-byte intact.
 - Status: open
+
+## BUG-040 [low] [likely] The free-port search treats a port as taken on any host, but the claim check compares per host
+- Where: src-tauri/src/app/commands/runtime.rs:413 (find_next_available_port), :431 (is_port_claimed)
+- What happens: `is_port_claimed` decides whether a reassignment is needed by comparing host and port, while `find_next_available_port` skips a port if any managed server on any host uses it. A port that is free on this server's host can be skipped, and near 65535 the search can report "No free port is available" when one is.
+- Trigger: two managed servers pinned to different `server-ip` values, one of them holding the port the other's search would pick.
+- How to confirm: not run. Raised by the code review of the BUG-031 fix.
+- Suggested test: with a server active on 10.0.0.2:25566, a search for host 10.0.0.3 starting at 25566 returns 25566.
+- Status: open
+
+## BUG-041 [medium] [likely] A reassigned port is only checked against other managed servers, never against the OS
+- Where: src-tauri/src/app/commands/runtime.rs:413 (find_next_available_port), start path port reassignment
+- What happens: when mserve moves a server to the next free port, "free" means "not used by another mserve server". A port held by an unmanaged process (another Minecraft server, a game, a dev server) can be handed out, and the JVM then fails with "Address already in use".
+- Trigger: something outside mserve listening on 25566, and two mserve servers both configured for 25565.
+- How to confirm: not run. Raised by the code review of the BUG-031 fix.
+- Suggested test: bind a TCP listener on the candidate port in the test, and assert the search skips it.
+- Status: open
+
+## BUG-042 [medium] [likely] The backend writes config files while the server runs; only the editor's lock prevents it
+- Where: src-tauri/src/app/commands/config_files.rs:121 (write_managed_server_config_file)
+- What happens: `write_managed_server_config_file` never checks the server's lifecycle state. The only protection against writing server.properties (or another managed file) under a running server is the frontend lock, which BUG-010 showed can be bypassed. A running server ignores or overwrites the change.
+- Trigger: any caller of the command while the server is `online`, `starting` or `stopping`.
+- How to confirm: not run. Found while fixing BUG-010.
+- Suggested test: calling the write command for a directory with a running runtime entry returns an error and leaves the file unchanged. Mind the files that are meant to be editable while running (BUG-009).
+- Status: open
+
+## BUG-043 [low] [likely] The config editor's Save can still write in the frame the server starts
+- Where: src/components/server-config-file-editor/use-managed-config-file.ts:43 (`isLocked`), :75 (`save` reads `isLocked` from the last render)
+- What happens: `save` closes over `isLocked` from the render it was created in. A Save click in the same frame the server starts, before the re-render locks the editor and dismisses the toast, still writes.
+- Trigger: click Save at the moment the server starts (for example started from the tray or another window).
+- How to confirm: not run. Found while fixing BUG-010. Very narrow window. BUG-042's backend guard would close it too.
+- Suggested test: read the lock from a ref, and assert a save issued after the lock flips but before re-render does not invoke the write command.
+- Status: open
+
+## BUG-044 [low] [likely] A firewall setup that fails partway leaves the rules it already added
+- Where: src-tauri/src/app/support/windows_firewall.rs:91 (forward_port_windows_firewall_elevated); src-tauri/src/app/commands/network.rs:121 (non-admin loop, `add_windows_firewall_rule(...)?`)
+- What happens: since BUG-025 a failed rule makes the command return an error, but the rules added before it stay in Windows Firewall. mserve does not record them, so unless the user retries (which deletes and re-adds rules by name), those ports stay open in the firewall with nothing in mserve showing it.
+- Trigger: a firewall setup where the third or fourth rule fails (policy restriction, or a security product blocking netsh).
+- How to confirm: not run. Found while fixing BUG-025.
+- Suggested test: with a stand-in that fails on the third add, the rules created so far are deleted before the error is returned.
+- Status: open
+
+## BUG-045 [low] [likely] Servers broken by a Java re-download before the BUG-015 fix are not repaired
+- Where: src-tauri/src/app/commands/java_download.rs:265 (replace_install_dir), :303 (keep_runtime_folder_name)
+- What happens: BUG-015 keeps pinned paths working for future re-downloads. A server whose pin already points at the old folder name (for example `temurin-21/jdk-21.0.5+11-jre/bin/java` when the folder is now `jdk-21.0.8+9-jre`) still fails to start, and nothing rewrites the pin.
+- Trigger: a server pinned to a Temurin runtime that was re-downloaded with an older mserve build.
+- How to confirm: not run. Found while fixing BUG-015.
+- Suggested test: a missing managed pin under `temurin-<major>/` that holds exactly one runtime resolves to that runtime (and the pin is rewritten), while an unmanaged missing pin still errors.
+- Status: open
+
+## BUG-046 [low] [likely] read_property doesn't parse server.properties the way Java does
+- Where: src-tauri/src/app/support/server_properties.rs:183 (read_property)
+- What happens: Java's `Properties` treats keys as case-sensitive, lets the last duplicate win, and supports line continuations. `read_property` matches keys case-insensitively, returns the first match, trims trailing whitespace and ignores continuations. A hand-edited file with two `level-name` or `server-port` lines, or a value with a trailing space, resolves differently in mserve than in the server. Since BUG-012, `level-name` decides where datapacks go.
+- Trigger: a server.properties with two `server-port` lines.
+- How to confirm: not run. Found while fixing BUG-012.
+- Suggested test: a file with `server-port=25565` then `server-port=25570` reads `25570`; `Server-Port=1` is not read as `server-port`.
+- Status: open
+
+## BUG-047 [low] [likely] Paper/Bukkit `world-container` is ignored, so datapacks and worlds are looked for in the wrong folder
+- Where: src-tauri/src/app/support/items.rs:25 (level_directory); world scan in src-tauri/src/app/support/scan.rs
+- What happens: Bukkit-based servers can keep worlds in a subfolder via `world-container` in bukkit.yml or the `--universe` / `-W` launch flag. mserve resolves `level-name` relative to the server root only, so datapacks are installed into a folder the server never loads, and worlds aren't listed.
+- Trigger: a Paper server with `world-container: worlds` in bukkit.yml.
+- How to confirm: not run. Found while fixing BUG-012.
+- Suggested test: with bukkit.yml setting `world-container: worlds` and `level-name=world`, `level_directory` returns `worlds/world`.
+- Status: open
