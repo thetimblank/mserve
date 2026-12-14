@@ -39,6 +39,7 @@ import { syncMserveJsonWithRepair } from '@/lib/mserve-sync';
 import { mapSyncedConfigToServer } from '@/lib/mserve-server-mapper';
 import { getServerProviderCapabilities } from '@/lib/server-provider-capabilities';
 import {
+	CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING,
 	type ManagedConfigFileStatus,
 	type ManagedServerConfigFileDefinition,
 	type ManagedServerConfigFileKind,
@@ -252,18 +253,15 @@ const DANGER_ZONE_SECTION: SectionConfig = {
 };
 
 // Sections that must be locked while the server is not offline. Config file sections
-// not listed here (ops.json, whitelist.json, ban lists, help.yml, commands.yml) are
-// intentionally editable while the server is running.
+// not in CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING (whitelist.json, help.yml, commands.yml)
+// are intentionally editable while the server is running.
 const LOCKED_SECTION_IDS: ReadonlySet<SectionId> = new Set<SectionId>([
 	'general',
 	'server-list',
 	'java',
 	'provider-telemetry',
 	'location',
-	'server-properties',
-	'bukkit-yml',
-	'spigot-yml',
-	'velocity-toml',
+	...CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING,
 	'danger-zone',
 ]);
 
