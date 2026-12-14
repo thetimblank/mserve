@@ -50,4 +50,8 @@ export const useUnsavedChangesToast = ({
 			),
 		});
 	}, [isDirty, isLocked, isSaving, onReset, onSave, saveLabel, toastId]);
+
+	// The toast can't be closed by hand, so take it down with the editor. A
+	// leftover one would keep a stale save that skips the running-server lock.
+	React.useEffect(() => () => void toast.dismiss(toastId), [toastId]);
 };
