@@ -408,23 +408,20 @@ type Processes = Arc<Mutex<HashMap<String, ServerRuntime>>>;
 const DEFAULT_MC_PORT: u16 = 25565;
 
 /// Returns the lowest port >= `start_port` that is not already in active use by
-/// another managed server (`exclude_key` is the caller's own entry).
+/// another managed server (`exclude_key` is the caller's own entry), or `None`
+/// when every port up to 65535 is taken.
 fn find_next_available_port(
     processes: &HashMap<String, ServerRuntime>,
     start_port: u16,
     exclude_key: &str,
-) -> u16 {
+) -> Option<u16> {
     let in_use: std::collections::HashSet<u16> = processes
         .iter()
         .filter(|(key, r)| key.as_str() != exclude_key && r.state.is_active())
         .map(|(_, r)| r.server_port)
         .collect();
 
-    let mut port = start_port;
-    while port < u16::MAX && in_use.contains(&port) {
-        port = port.saturating_add(1);
-    }
-    port
+    (start_port..=u16::MAX).find(|port| !in_use.contains(port))
 }
 
 /// True when an active managed runtime other than `exclude_key` already occupies
@@ -716,19 +713,28 @@ pub(in crate::app) fn start_server_internal(
             if matches!(existing.state, LifecycleState::Sleeping) {
                 sleeping_port = Some(existing.server_port);
             }
-            stop_sleep_listener(existing);
-            existing.stop_public_access();
         }
 
         // Sequential port assignment: if the resolved port is already claimed by
         // another active managed server, step up to the next free port. Decided
         // under the same lock that publishes the reservation (which carries the
         // port), so two siblings starting together can't both pick the same one.
+        // Runs before the old entry is torn down, so a "no free port" error leaves
+        // a sleeping server's wake listener and public access intact.
         let server_port = if is_port_claimed(&guard, &host, configured_port, &key) {
-            find_next_available_port(&guard, DEFAULT_MC_PORT, &key)
+            find_next_available_port(&guard, DEFAULT_MC_PORT, &key).ok_or_else(|| {
+                format!(
+                    "No free port is available for this server (port {configured_port} is in use)."
+                )
+            })?
         } else {
             configured_port
         };
+
+        if let Some(existing) = guard.get_mut(&key) {
+            stop_sleep_listener(existing);
+            existing.stop_public_access();
+        }
 
         let mut reservation = new_runtime(
             directory.clone(),
