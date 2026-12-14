@@ -1069,13 +1069,18 @@ pub(in crate::app) async fn get_auto_ram_plan(
 /// [`shutdown_commands_for`]), matching the frontend's `isStopCommand`. Used so a
 /// console-typed stop is recorded as a requested close (no crash, no
 /// auto-restart). Proxies take a trailing reason (`end <message>`); game servers
-/// only a bare `stop`. The leading slash is already stripped by the caller.
+/// only a bare `stop`, optionally namespaced (`minecraft:stop`). Leading slashes
+/// are ignored, like the caller strips them before writing to stdin.
 fn is_stop_command(command: &str, shutdown_commands: &[&str], is_proxy: bool) -> bool {
-    let command = command.trim();
+    let command = command.trim().trim_start_matches('/').trim();
     let word = if is_proxy {
         command.split_whitespace().next().unwrap_or_default()
     } else {
-        command
+        const NAMESPACE: &str = "minecraft:";
+        match command.get(..NAMESPACE.len()) {
+            Some(prefix) if prefix.eq_ignore_ascii_case(NAMESPACE) => &command[NAMESPACE.len()..],
+            _ => command,
+        }
     };
     shutdown_commands
         .iter()
@@ -1849,6 +1854,21 @@ mod tests {
         assert!(is_stop_command("end", VELOCITY, true));
         assert!(is_stop_command("stop", VELOCITY, true));
         assert!(!is_stop_command("glist", VELOCITY, true));
+    }
+
+    #[test]
+    fn game_servers_stop_on_a_namespaced_or_slashed_stop() {
+        // Regression (BUG-020): `minecraft:stop` read as an unrequested exit,
+        // so the server auto-restarted right after the user stopped it.
+        assert!(is_stop_command("minecraft:stop", GAME, false));
+        assert!(is_stop_command(" Minecraft:STOP ", GAME, false));
+        assert!(is_stop_command("/stop", GAME, false));
+        assert!(is_stop_command("//minecraft:stop", GAME, false));
+        assert!(!is_stop_command("minecraft:stop now", GAME, false));
+        assert!(!is_stop_command("bukkit:stop", GAME, false));
+        assert!(!is_stop_command("minecraft:", GAME, false));
+        // Proxies have no `minecraft:` namespace.
+        assert!(!is_stop_command("minecraft:end", BUNGEE, true));
     }
 
     fn config(ram_mode: Option<&str>) -> RuntimeServerConfig {

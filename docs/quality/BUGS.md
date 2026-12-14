@@ -172,7 +172,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: auto-restart enabled, type `minecraft:stop` in the terminal.
 - How to confirm: Confirmed 2026-12-12: `is_stop_command("minecraft:stop", &["stop"], false)` returns false, and the frontend `isStopCommand` compares the whole word the same way. A real Paper 26.2 server given `minecraft:stop` on its console shut down cleanly with exit code 0, which counts as an unrequested exit.
 - Suggested test: that assertion returns true (strip a `minecraft:` namespace).
-- Status: open
+- Status: fixed in fix/bug-020 (tests: `game_servers_stop_on_a_namespaced_or_slashed_stop` and `stop_commands_are_matched_with_namespace_or_slash` in src-tauri, `treats a namespaced minecraft:stop as a game-server shutdown (BUG-020)` in src/pages/server/server-utils.test.ts)
 
 ## BUG-021 [low] [likely] Start can reap an already-exited child and replace the runtime without a terminal event
 - Where: src-tauri/src/app/commands/runtime.rs:687 (already-running check via `child.try_wait()`), :736

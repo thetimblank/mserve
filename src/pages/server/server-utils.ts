@@ -147,11 +147,14 @@ const shutdownCommandsFor = (providerName: string): string[] => {
 
 /**
  * True when a console command shuts the server down. Proxies take a trailing
- * reason (`end <message>`); game servers only a bare `stop`.
+ * reason (`end <message>`); game servers only a bare `stop`, optionally
+ * namespaced (`minecraft:stop`). Mirrors the backend's `is_stop_command`.
  */
 export const isStopCommand = (command: string, provider?: Provider | ProviderName | null) => {
-	const normalized = command.replace(/^\//, '').trim().toLowerCase();
-	const word = isProxyProvider(provider) ? (normalized.split(/\s+/)[0] ?? '') : normalized;
+	const normalized = command.trim().replace(/^\/+/, '').trim().toLowerCase();
+	const word = isProxyProvider(provider)
+		? (normalized.split(/\s+/)[0] ?? '')
+		: normalized.replace(/^minecraft:/, '');
 	const providerName = (typeof provider === 'object' ? provider?.name : provider) ?? '';
 	return shutdownCommandsFor(providerName).includes(word);
 };
