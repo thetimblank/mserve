@@ -151,6 +151,8 @@ export type MserveRepairPayload = Pick<
 	| 'auto_backup_interval'
 	| 'java_installation'
 > & {
+	/** The id the app knows the server by; a rebuild keeps it (else the old file's, else a new one). */
+	id?: string;
 	create_directory_if_missing?: boolean;
 	auto_agree_eula?: boolean;
 	// Sleep-mode fields are optional here; the backend keeps the existing

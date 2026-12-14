@@ -348,10 +348,16 @@ pub(in crate::app) fn repair_server_mserve_json(
         |value| normalize_provider(value, &resolved_file),
     );
 
+    // The app's id for this server wins: a corrupt or id-less file would
+    // otherwise get a fresh one and orphan its network membership and routes.
+    let id = payload
+        .id
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| existing.as_ref().map(|config| config.id.clone()))
+        .unwrap_or_else(generate_server_id);
+
     let config = SyncedMserveConfig {
-        id: existing
-            .as_ref()
-            .map_or_else(generate_server_id, |config| config.id.clone()),
+        id,
         file: resolved_file,
         ram: payload.ram.max(0.25),
         ram_mode: normalize_ram_mode(
@@ -474,6 +480,71 @@ mod tests {
             fs::read_to_string(directory.join("server.properties")).unwrap(),
             "motd=Survival World\n"
         );
+    }
+
+    fn repair_payload(directory: &Path, id: Option<&str>) -> RepairMserveJsonPayload {
+        RepairMserveJsonPayload {
+            id: id.map(str::to_string),
+            directory: directory.to_string_lossy().to_string(),
+            file: "server.jar".to_string(),
+            ram: 2.0,
+            ram_mode: None,
+            storage_limit: 10,
+            auto_backup: Vec::new(),
+            auto_backup_interval: 60,
+            auto_restart: false,
+            sleep_enabled: None,
+            sleep_idle_minutes: None,
+            sleep_motd: None,
+            custom_flags: Vec::new(),
+            java_installation: None,
+            provider: None,
+            telemetry_host: None,
+            telemetry_port: None,
+        }
+    }
+
+    fn written_id(directory: &Path) -> String {
+        let raw = fs::read_to_string(directory.join("mserve.json")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        value["id"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn repair_keeps_the_supplied_id_when_mserve_json_is_corrupt() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(
+            root.path().join("mserve.json"),
+            r#"{ "id": "original-id", broken"#,
+        )
+        .unwrap();
+
+        let result =
+            repair_server_mserve_json(repair_payload(root.path(), Some("original-id"))).unwrap();
+        assert_eq!(result.config.unwrap().id, "original-id");
+        assert_eq!(written_id(root.path()), "original-id");
+    }
+
+    #[test]
+    fn repair_keeps_the_supplied_id_when_mserve_json_is_missing() {
+        let root = tempfile::tempdir().unwrap();
+
+        let result =
+            repair_server_mserve_json(repair_payload(root.path(), Some("original-id"))).unwrap();
+        assert_eq!(result.config.unwrap().id, "original-id");
+    }
+
+    #[test]
+    fn repair_without_a_supplied_id_keeps_the_readable_existing_id() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(
+            root.path().join("mserve.json"),
+            r#"{ "id": "on-disk-id", "file": "server.jar" }"#,
+        )
+        .unwrap();
+
+        let result = repair_server_mserve_json(repair_payload(root.path(), None)).unwrap();
+        assert_eq!(result.config.unwrap().id, "on-disk-id");
     }
 
     #[test]
