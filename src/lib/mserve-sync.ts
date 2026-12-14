@@ -87,7 +87,7 @@ export type MserveRepairPrefill = Pick<
 	| 'provider'
 	| 'telemetry_host'
 	| 'telemetry_port'
-> & { java_installation?: string | null };
+> & { id?: string; java_installation?: string | null };
 
 export type SyncedMserveJson = {
 	config: SyncedMserveConfig;
@@ -138,7 +138,8 @@ export const syncMserveJsonWithRepair = async (
 			telemetry_port: source.telemetry_port,
 		});
 		if (!payload) return null;
-		synced = await repairServerMserveJson(payload);
+		// Keep the server's id: a new one would orphan its network membership and routes.
+		synced = await repairServerMserveJson({ ...payload, id: source.id });
 		repaired = true;
 	}
 
