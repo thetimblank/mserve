@@ -87,7 +87,7 @@ export const useServerRuntime = ({
 	appendTerminalLine,
 }: Args) => {
 	const { user } = useUser();
-	const { runtimes: javaRuntimes } = useJavaRuntimes();
+	const { runtimes: javaRuntimes, waitForRuntimes } = useJavaRuntimes();
 	const { ensureJava } = useJavaDownload();
 	const runtimeRef = React.useRef<RuntimeState>(initialRuntimeState());
 	const serverDirectory = server?.directory;
@@ -166,14 +166,14 @@ export const useServerRuntime = ({
 			provider: server?.provider,
 			javaInstallation: server?.java_installation,
 			globalDefault: user.java_installation_default,
-			runtimes: javaRuntimes,
+			runtimes: await waitForRuntimes(),
 		});
 		if (resolution.status === 'resolved') {
 			return { executablePath: resolution.executablePath, majorVersion: resolution.majorVersion };
 		}
 		const runtime = await ensureJava(resolution.requirement.recommendedMajor);
 		return runtime ? { executablePath: runtime.executablePath, majorVersion: runtime.majorVersion } : null;
-	}, [ensureJava, javaRuntimes, server?.java_installation, server?.provider, user.java_installation_default]);
+	}, [ensureJava, server?.java_installation, server?.provider, user.java_installation_default, waitForRuntimes]);
 
 	const startWithJava = React.useCallback(
 		async (javaExecutable: string) => {

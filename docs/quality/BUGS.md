@@ -115,7 +115,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: launch the app and click Serve on a server card, dashboard tile or network start-all within the first few seconds.
 - How to confirm: Confirmed 2026-12-12: rendered `useServerJavaResolver` inside `JavaDownloadProvider` with `useJavaRuntimes` mocked to `{ runtimes: [], isLoading: true }`. Resolving a Paper 1.21.4 server opened the "Java 21 is required … mserve can download the Eclipse Temurin build" dialog.
 - Suggested test: the same, asserting the resolver waits for detection before resolving.
-- Status: open
+- Status: fixed in fix/bug-013. Start sites now await the Java detection in flight (`waitForRuntimes` in src/data/java-runtimes.tsx) before resolving, in `useServerJavaResolver` and the detail page's `acquireJava`. Covered by `useServerJavaResolver > waits for startup Java detection instead of offering a download` in src/data/java-download.test.tsx.
 
 ## BUG-014 [medium] [likely] A reassigned port is written to server.properties and mserve.json for proxies, which never read server.properties
 - Where: src-tauri/src/app/commands/runtime.rs:708 (port reassignment), :757 (persist via set_server_port + patch_mserve_json)
