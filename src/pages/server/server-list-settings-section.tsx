@@ -142,8 +142,6 @@ export function ServerListSettingsSection({ server, disabled, onPropertiesSaved 
 		saveLabel: 'Save message',
 	});
 
-	React.useEffect(() => () => void toast.dismiss(toastId), [toastId]);
-
 	const iconPicker = (
 		<ServerIconPicker
 			iconUrl={iconUrl}
