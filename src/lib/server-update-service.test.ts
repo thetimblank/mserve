@@ -72,9 +72,57 @@ describe('checkServerJarUpdate (paper)', () => {
 		expect(result.status).toBe('unsupported');
 	});
 
+	// BUG-019: import stores the jar's MC version as provider_version.
+	it('does not read an imported MC version as a build number', async () => {
+		fetchRowsMock.mockResolvedValue([paperRow('26.2')]);
+		resolveRowMock.mockResolvedValue({ provider: paperProvider('48', '26.2') } as never);
+
+		const result = await checkServerJarUpdate(paperProvider('26.2', '26.2'));
+		expect(result.status).toBe('unsupported');
+	});
+
+	it('does not read an empty provider_version as build 0', async () => {
+		fetchRowsMock.mockResolvedValue([paperRow('26.2')]);
+		resolveRowMock.mockResolvedValue({ provider: paperProvider('48', '26.2') } as never);
+
+		const result = await checkServerJarUpdate(paperProvider('', '26.2'));
+		expect(result.status).toBe('unsupported');
+	});
+
+	it('still offers a newer Minecraft version to an import with no known build', async () => {
+		fetchRowsMock.mockResolvedValue([paperRow('26.2'), paperRow('26.1')]);
+		resolveRowMock.mockResolvedValue({ provider: paperProvider('48', '26.2') } as never);
+
+		const result = await checkServerJarUpdate(paperProvider('26.1', '26.1'));
+		expect(result.status).toBe('update-available');
+	});
+
 	it('reports unsupported when the channel has no rows', async () => {
 		fetchRowsMock.mockResolvedValue([]);
 		const result = await checkServerJarUpdate(paperProvider('100', '1.20.1'));
+		expect(result.status).toBe('unsupported');
+	});
+});
+
+describe('checkServerJarUpdate (bungeecord)', () => {
+	const bungeeRow: JarVersionRow = {
+		id: 'bungeecord-latest',
+		tab: 'proxies',
+		providerId: 'bungeecord',
+		provider: 'BungeeCord',
+		providerDescription: 'BungeeCord',
+		version: 'latest',
+		minecraftVersion: 'latest',
+		stability: 'stable',
+	};
+	const bungee = (build: string) =>
+		createProvider('bungeecord', { provider_version: build, minecraft_version: 'proxy', stable: true });
+
+	it('does not read an empty provider_version as build 0', async () => {
+		fetchRowsMock.mockResolvedValue([bungeeRow]);
+		resolveRowMock.mockResolvedValue({ provider: bungee('1900') } as never);
+
+		const result = await checkServerJarUpdate(bungee(''));
 		expect(result.status).toBe('unsupported');
 	});
 });
