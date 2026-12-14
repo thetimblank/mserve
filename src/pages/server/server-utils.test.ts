@@ -10,6 +10,16 @@ describe('isStopCommand', () => {
 		expect(isStopCommand('end', 'paper')).toBe(false);
 	});
 
+	it('treats a namespaced minecraft:stop as a game-server shutdown (BUG-020)', () => {
+		expect(isStopCommand('minecraft:stop', 'paper')).toBe(true);
+		expect(isStopCommand(' /Minecraft:STOP ', 'paper')).toBe(true);
+		expect(isStopCommand('//minecraft:stop', 'paper')).toBe(true);
+		expect(isStopCommand('minecraft:stop now', 'paper')).toBe(false);
+		expect(isStopCommand('bukkit:stop', 'paper')).toBe(false);
+		expect(isStopCommand('minecraft:', 'paper')).toBe(false);
+		expect(isStopCommand('minecraft:end', 'bungeecord')).toBe(false);
+	});
+
 	it('recognizes BungeeCord end, with an optional reason', () => {
 		expect(isStopCommand('end', 'bungeecord')).toBe(true);
 		expect(isStopCommand('end Maintenance', 'bungeecord')).toBe(true);

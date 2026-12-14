@@ -755,11 +755,11 @@ fn owned_directories_include_reservations_but_not_sleeping_or_adopted() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn stop_commands_are_matched_without_namespace_or_slash_current_behaviour_possible_bug() {
-    // BUG-020: `minecraft:stop` (and a leftover `/stop`) are not recognized, so
-    // the exit reads as unrequested and can trigger auto-restart.
-    assert!(!is_stop_command("minecraft:stop", &["stop"], false));
-    assert!(!is_stop_command("/stop", &["stop"], false));
+fn stop_commands_are_matched_with_namespace_or_slash() {
+    // BUG-020 (fixed): `minecraft:stop` and a leftover `/stop` are recognized,
+    // so the exit reads as requested and does not trigger auto-restart.
+    assert!(is_stop_command("minecraft:stop", &["stop"], false));
+    assert!(is_stop_command("/stop", &["stop"], false));
     assert!(is_stop_command("\tStop\n", &["stop"], false));
     assert!(!is_stop_command("", &["stop"], false));
     assert!(!is_stop_command("", &["end"], true));
