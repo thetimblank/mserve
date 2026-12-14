@@ -10,6 +10,32 @@ describe('isStopCommand', () => {
 		expect(isStopCommand('end', 'paper')).toBe(false);
 	});
 
+	it('treats minecraft:stop as a shutdown on Bukkit-family servers (BUG-020)', () => {
+		for (const provider of ['paper', 'spigot', 'purpur', 'folia'] as const) {
+			expect(isStopCommand('minecraft:stop', provider)).toBe(true);
+		}
+		expect(isStopCommand(' /Minecraft:STOP ', 'paper')).toBe(true);
+		expect(isStopCommand('//minecraft:stop', 'paper')).toBe(true);
+		expect(isStopCommand('minecraft:stop now', 'paper')).toBe(false);
+		expect(isStopCommand('bukkit:stop', 'paper')).toBe(false);
+		expect(isStopCommand('minecraft:', 'paper')).toBe(false);
+	});
+
+	it('ignores minecraft:stop on vanilla, modded and proxy servers', () => {
+		for (const provider of ['vanilla', 'fabric', 'forge', 'neoforge'] as const) {
+			expect(isStopCommand('minecraft:stop', provider)).toBe(false);
+		}
+		expect(isStopCommand('minecraft:stop')).toBe(false);
+		expect(isStopCommand('minecraft:end', 'bungeecord')).toBe(false);
+	});
+
+	it('ignores case, padding and leading slashes', () => {
+		expect(isStopCommand('STOP', 'vanilla')).toBe(true);
+		expect(isStopCommand('/ stop', 'vanilla')).toBe(true);
+		expect(isStopCommand(' // Stop ', 'fabric')).toBe(true);
+		expect(isStopCommand('/ END Maintenance', 'bungeecord')).toBe(true);
+	});
+
 	it('recognizes BungeeCord end, with an optional reason', () => {
 		expect(isStopCommand('end', 'bungeecord')).toBe(true);
 		expect(isStopCommand('end Maintenance', 'bungeecord')).toBe(true);
