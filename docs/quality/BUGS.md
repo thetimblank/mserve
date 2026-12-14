@@ -263,7 +263,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: managed servers active on every port from the search start up to 65535. The start path searches from 25565, so this needs 40,000 active servers, or a future caller that searches from a high start port.
 - How to confirm: Confirmed 2026-12-12 by `next_available_port_returns_a_claimed_65535_current_behaviour_possible_bug` in src-tauri/src/app/commands/runtime/characterization_tests.rs.
 - Suggested test: flip that test. Exhausting the range returns an error (or None) instead of a claimed port.
-- Status: open
+- Status: fixed in fix/bug-031 (covered by `next_available_port_returns_none_when_every_port_up_to_65535_is_claimed` and `next_available_port_skips_active_ports_on_any_host`)
 
 ## BUG-032 [medium] [likely] velocity.toml editor writes 0/false or refuses to save when featured keys are missing
 - Where: src/components/server-config-file-editor/toml-config.ts:150 (featured-property loop), src/components/server-config-file-editor/utils.ts:83 (parsePropertyNumber turns `''` into `0`)
