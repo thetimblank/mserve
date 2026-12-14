@@ -1,4 +1,5 @@
 use super::super::{ItemActionPayload, ToggleItemPayload};
+use super::server_properties::{read_property, unescape_property_value};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -16,6 +17,36 @@ pub(in crate::app) fn is_simple_relative_name(name: &str) -> bool {
     )
 }
 
+/// The folder of the server's main world, where the server loads datapacks
+/// from: `level-name` in `server.properties`, or `world` when it is unset. `.`
+/// and `..` are resolved lexically, and a value that would leave the server
+/// folder (absolute, too many `..`) also falls back to `world`, so item paths
+/// always stay under `directory`.
+pub(in crate::app) fn level_directory(directory: &Path) -> PathBuf {
+    let level_name = read_property(directory, "level-name")
+        .and_then(|raw| relative_level_path(&unescape_property_value(&raw)));
+    directory.join(level_name.unwrap_or_else(|| PathBuf::from("world")))
+}
+
+/// `name` as a non-empty path below the server folder, or `None` when it is
+/// absolute or climbs out of it.
+fn relative_level_path(name: &str) -> Option<PathBuf> {
+    let mut resolved = PathBuf::new();
+    for component in Path::new(name).components() {
+        match component {
+            Component::Normal(part) => resolved.push(part),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !resolved.pop() {
+                    return None;
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    resolved.components().next().is_some().then_some(resolved)
+}
+
 pub(in crate::app) fn item_roots(
     directory: &Path,
     item_type: &str,
@@ -26,7 +57,7 @@ pub(in crate::app) fn item_roots(
         "mod" => Ok((directory.join("mods"), inactive_root.join("mods"))),
         "world" => Ok((directory.to_path_buf(), inactive_root.join("worlds"))),
         "datapack" => Ok((
-            directory.join("world").join("datapacks"),
+            level_directory(directory).join("datapacks"),
             inactive_root.join("datapacks"),
         )),
         _ => Err("Unsupported item type.".to_string()),
@@ -158,5 +189,85 @@ mod tests {
             fs::read(dir.path().join("inactive").join("plugins").join("Foo.jar")).unwrap(),
             b"old"
         );
+    }
+
+    fn write_level_name(dir: &Path, value: &str) {
+        fs::write(
+            dir.join("server.properties"),
+            format!("motd=x\nlevel-name={value}\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn datapack_roots_follow_level_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let datapacks = |dir: &Path| item_roots(dir, "datapack").unwrap().0;
+
+        // No server.properties yet: the server's default world folder.
+        assert_eq!(
+            datapacks(dir.path()),
+            dir.path().join("world").join("datapacks")
+        );
+
+        write_level_name(dir.path(), "survival");
+        assert_eq!(
+            datapacks(dir.path()),
+            dir.path().join("survival").join("datapacks")
+        );
+
+        // Java `.properties` escapes are decoded like the server does.
+        write_level_name(dir.path(), r"Caf\u00e9");
+        assert_eq!(
+            datapacks(dir.path()),
+            dir.path().join("Caf\u{e9}").join("datapacks")
+        );
+
+        // `.` and `..` that stay inside the server folder resolve like a path.
+        write_level_name(dir.path(), "./worlds/../survival");
+        assert_eq!(
+            datapacks(dir.path()),
+            dir.path().join("survival").join("datapacks")
+        );
+    }
+
+    #[test]
+    fn a_level_name_outside_the_server_folder_falls_back_to_world() {
+        let dir = tempfile::tempdir().unwrap();
+        for value in ["../elsewhere", "survival/../../elsewhere", "/abs/world"] {
+            write_level_name(dir.path(), value);
+            assert_eq!(
+                item_roots(dir.path(), "datapack").unwrap().0,
+                dir.path().join("world").join("datapacks"),
+                "level-name={value}"
+            );
+        }
+    }
+
+    #[test]
+    fn toggling_a_datapack_moves_it_out_of_the_level_name_world() {
+        let dir = tempfile::tempdir().unwrap();
+        write_level_name(dir.path(), "survival");
+        let active = dir.path().join("survival").join("datapacks");
+        fs::create_dir_all(&active).unwrap();
+        fs::write(active.join("pack.zip"), b"zip").unwrap();
+
+        toggle_item_activation(ToggleItemPayload {
+            directory: dir.path().to_string_lossy().to_string(),
+            item_type: "datapack".to_string(),
+            file: "pack.zip".to_string(),
+            activate: false,
+        })
+        .unwrap();
+
+        assert!(!active.join("pack.zip").exists());
+        assert!(
+            dir.path()
+                .join("inactive")
+                .join("datapacks")
+                .join("pack.zip")
+                .exists()
+        );
+        assert!(!dir.path().join("world").exists());
     }
 }
