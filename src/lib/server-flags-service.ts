@@ -1,12 +1,12 @@
 /**
  * Helpers for the per-server `custom_flags` list (the "Extra launch flags":
  * JVM options go before `-jar <file>`, server arguments after it), plus the
- * narrow persistence command the automatic `--nogui` strip-and-retry uses.
+ * narrow persistence command the automatic `--nogui` recovery uses.
  */
 import { invoke } from '@tauri-apps/api/core';
 
 /** Matches the flag in either the `--nogui` or bare `nogui` spelling. */
-const NOGUI_FLAG_PATTERN = /^--?nogui$/i;
+const NOGUI_FLAG_PATTERN = /^-{0,2}nogui$/i;
 
 const isNoguiFlag = (flag: string): boolean => NOGUI_FLAG_PATTERN.test(flag.trim());
 
@@ -14,6 +14,29 @@ export const hasNoguiFlag = (flags: readonly string[]): boolean => flags.some(is
 
 export const stripNoguiFlags = (flags: readonly string[]): string[] =>
 	flags.filter((flag) => !isNoguiFlag(flag));
+
+/** True when the flag is spelled with dashes (`--nogui`/`-nogui`) rather than bare `nogui`. */
+export const hasDashedNoguiFlag = (flags: readonly string[]): boolean =>
+	flags.some((flag) => isNoguiFlag(flag) && flag.trim().startsWith('-'));
+
+/**
+ * Rewrites the flag to the bare `nogui` spelling, kept once where the first one
+ * was. Some launchers (CraftBukkit's joptsimple `Main`) reject `--nogui` but
+ * accept `nogui`.
+ */
+export const toBareNoguiFlags = (flags: readonly string[]): string[] => {
+	let kept = false;
+	const result: string[] = [];
+	for (const flag of flags) {
+		if (!isNoguiFlag(flag)) {
+			result.push(flag);
+		} else if (!kept) {
+			result.push('nogui');
+			kept = true;
+		}
+	}
+	return result;
+};
 
 /** Persists just `custom_flags` in mserve.json without touching other settings. */
 export const setServerCustomFlags = (directory: string, customFlags: readonly string[]) =>
