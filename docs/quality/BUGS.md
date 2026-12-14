@@ -214,7 +214,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: any netsh add failure other than the last.
 - How to confirm: Confirmed 2026-12-12: `cmd /d /c "dir C:\no_such_dir >nul 2>&1 & echo ok >nul"` exits 0 even though the first command failed, so only the last command's exit code reaches `$proc.ExitCode`. Not run elevated with a real failing `netsh add`.
 - Suggested test: n/a (Windows-only shell). Chain the adds with `&&`, or check each rule afterwards.
-- Status: open
+- Status: fixed in fix/bug-025 (tests: windows_firewall::tests::elevated_chain_fails_when_an_earlier_add_fails, elevated_chain_fails_when_the_first_add_fails, elevated_chain_succeeds_when_every_add_succeeds_even_if_deletes_fail, elevated_script_fails_when_an_earlier_add_fails, elevated_script_succeeds_when_every_add_succeeds)
 
 ## BUG-026 [low] [confirmed] Backup path guard accepts the `.backups` root itself
 - Where: src-tauri/src/app/commands/backups.rs:14 (resolve_backup_inside_root, `starts_with` is true for equal paths)
