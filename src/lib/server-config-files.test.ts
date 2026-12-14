@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { getManagedServerConfigFileDefinitions, isConfigFileVisibleAtLevel } from './server-config-files';
+import {
+	CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING,
+	getManagedServerConfigFileDefinitions,
+	isConfigFileVisibleAtLevel,
+} from './server-config-files';
 
 const visibleKinds = (level: 'beginner' | 'standard' | 'advanced', providerKind: 'plugin' | 'proxy') =>
 	getManagedServerConfigFileDefinitions(providerKind, providerKind === 'proxy' ? 'velocity' : 'paper')
@@ -22,5 +26,18 @@ describe('isConfigFileVisibleAtLevel', () => {
 
 	it('adds the YAML editors at advanced', () => {
 		expect(visibleKinds('advanced', 'plugin')).toContain('bukkit-yml');
+	});
+});
+
+describe('CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING', () => {
+	it('locks the ops and ban lists, which a running server writes back over a saved edit (BUG-009)', () => {
+		expect(CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING).toEqual(
+			expect.arrayContaining(['ops-json', 'banned-ips-json', 'banned-players-json']),
+		);
+	});
+
+	it('keeps the whitelist editable, since saving it makes the running server reload it', () => {
+		expect(CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING).not.toContain('whitelist-json');
+		expect(CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING).toContain('server-properties');
 	});
 });

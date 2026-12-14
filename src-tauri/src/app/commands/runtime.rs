@@ -501,7 +501,7 @@ fn resolve_start_port(
 /// A runtime record for `config` with no process attached: the start path
 /// reserves the key with one of these and fills the child in once it spawned;
 /// adoption keeps it process-less.
-fn new_runtime(
+pub(in crate::app) fn new_runtime(
     directory: String,
     key: &str,
     config: &RuntimeServerConfig,
@@ -1505,6 +1505,53 @@ pub(in crate::app) async fn send_server_command(
 ) -> Result<(), String> {
     let processes = state.processes.clone();
     run_blocking(move || send_server_command_blocking(&directory, &command, &processes, &app)).await
+}
+
+/// The console command that makes a running server re-read whitelist.json.
+const WHITELIST_RELOAD_COMMAND: &str = "whitelist reload";
+
+/// Makes a running game server re-read whitelist.json after mserve saved it. A
+/// running server keeps the whitelist in memory: without the reload the edit
+/// does nothing, and the next `/whitelist add` writes the old list back over
+/// it. Nothing is sent while no JVM runs (offline, crashed, sleeping, or a
+/// start that hasn't spawned yet): the server reads the file when it boots.
+pub(in crate::app) fn reload_whitelist_blocking(
+    directory: &str,
+    processes: &Processes,
+) -> Result<(), String> {
+    let key = server_key(directory);
+    let guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
+    let Some(runtime) = guard.get(&key) else {
+        return Ok(());
+    };
+    let is_running = matches!(
+        runtime.state,
+        LifecycleState::Starting
+            | LifecycleState::Online
+            | LifecycleState::RunningExternal
+            | LifecycleState::Stopping
+    );
+    if !is_running || runtime.is_proxy || is_start_reservation(runtime) {
+        return Ok(());
+    }
+
+    if let Some(stdin) = runtime.stdin.clone() {
+        drop(guard);
+        return write_stdin_line(&stdin, WHITELIST_RELOAD_COMMAND);
+    }
+    let Some(rcon) = runtime.rcon.clone() else {
+        return Err("mserve has no console or RCON connection to this server".to_string());
+    };
+    let host = runtime.host.clone();
+    drop(guard);
+    let mut client =
+        RconClient::connect(&host, rcon.port, &rcon.password, Duration::from_millis(900))?;
+    let reply = client.command(WHITELIST_RELOAD_COMMAND)?;
+    // Vanilla answers "Unknown or incomplete command", Bukkit "Unknown command".
+    if reply.to_lowercase().contains("unknown") {
+        return Err(format!("the server answered: {}", reply.trim()));
+    }
+    Ok(())
 }
 
 fn get_online_players_blocking(
