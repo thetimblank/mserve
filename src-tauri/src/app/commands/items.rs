@@ -153,6 +153,11 @@ fn upload_server_item_blocking(payload: &UploadItemPayload) -> Result<(), String
         remove_path(&staging);
         return Err(err);
     }
+    let new_item = if is_world_zip {
+        wrapped_world_folder(&staging).unwrap_or_else(|| staging.clone())
+    } else {
+        staging.clone()
+    };
 
     let destination = target_root.join(target_name);
     if destination.exists()
@@ -163,14 +168,38 @@ fn upload_server_item_blocking(payload: &UploadItemPayload) -> Result<(), String
             "Could not replace the existing \"{target_name}\": {err}"
         ));
     }
-    if let Err(err) = fs::rename(&staging, &destination) {
+    if let Err(err) = fs::rename(&new_item, &destination) {
         remove_path(&staging);
         return Err(err.to_string());
     }
+    // Whatever the wrapper folder left behind (such as `__MACOSX`).
+    remove_path(&staging);
 
     // Any catalog provenance recorded for the old file no longer applies.
     forget_content_meta(&server_directory, item_type, target_name);
     Ok(())
+}
+
+/// Downloaded maps are usually zipped with the world inside one folder
+/// (`MyMap/level.dat`), sometimes next to a README. Returns that folder when it
+/// is the only folder at the root of the extracted zip (macOS `__MACOSX`
+/// metadata aside) and holds `level.dat`, so the upload installs the world
+/// itself instead of a folder around it. Loose files at the root are dropped.
+fn wrapped_world_folder(extracted: &Path) -> Option<PathBuf> {
+    if extracted.join("level.dat").exists() {
+        return None;
+    }
+    let mut folders = fs::read_dir(extracted)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name() != "__MACOSX")
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir());
+    let folder = folders.next()?;
+    if folders.next().is_some() {
+        return None;
+    }
+    folder.join("level.dat").is_file().then_some(folder)
 }
 
 fn has_zip_extension(name: &str) -> bool {
@@ -403,5 +432,109 @@ mod tests {
     #[test]
     fn rejects_an_empty_path() {
         assert!(disk_space_for_path("   ").is_err());
+    }
+
+    fn write_zip(path: &Path, entries: &[(&str, &str)]) {
+        use std::io::Write;
+        let mut writer = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        for (name, contents) in entries {
+            writer
+                .start_file(*name, SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(contents.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    /// Uploads `entries`, zipped as `zip_name`, as a world into a fresh server
+    /// directory and returns that directory.
+    fn upload_world_zip(zip_name: &str, entries: &[(&str, &str)]) -> tempfile::TempDir {
+        let server = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let archive = source.path().join(zip_name);
+        write_zip(&archive, entries);
+        upload_server_item_blocking(&UploadItemPayload {
+            directory: server.path().to_string_lossy().to_string(),
+            item_type: "world".to_string(),
+            source_path: archive.to_string_lossy().to_string(),
+        })
+        .unwrap();
+        server
+    }
+
+    fn read(path: &Path) -> String {
+        fs::read_to_string(path).unwrap()
+    }
+
+    fn entry_names(directory: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn world_zip_with_one_top_level_world_folder_is_flattened() {
+        // BUG-017: a downloaded map is usually zipped as `MyMap/level.dat`.
+        let server = upload_world_zip(
+            "world.zip",
+            &[
+                ("world/level.dat", "nbt"),
+                ("world/region/r.0.0.mca", "region"),
+            ],
+        );
+        let world = server.path().join("world");
+        assert_eq!(read(&world.join("level.dat")), "nbt");
+        assert_eq!(read(&world.join("region").join("r.0.0.mca")), "region");
+        assert!(!world.join("world").exists());
+        // No staging folder is left behind.
+        assert_eq!(entry_names(server.path()), vec!["world"]);
+        assert_eq!(list_worlds(server.path()).len(), 1);
+    }
+
+    #[test]
+    fn flattened_world_takes_the_zip_name_and_ignores_macos_metadata_and_loose_files() {
+        let server = upload_world_zip(
+            "Skyblock Map.zip",
+            &[
+                ("Skyblock/level.dat", "nbt"),
+                ("__MACOSX/Skyblock/._level.dat", "meta"),
+                ("README.txt", "credits"),
+            ],
+        );
+        let world = server.path().join("Skyblock Map");
+        assert_eq!(read(&world.join("level.dat")), "nbt");
+        assert_eq!(entry_names(&world), vec!["level.dat"]);
+        assert_eq!(entry_names(server.path()), vec!["Skyblock Map"]);
+    }
+
+    #[test]
+    fn world_zip_with_level_dat_at_its_root_is_extracted_as_is() {
+        let server = upload_world_zip(
+            "survival.zip",
+            &[("level.dat", "nbt"), ("region/r.0.0.mca", "region")],
+        );
+        let world = server.path().join("survival");
+        assert_eq!(read(&world.join("level.dat")), "nbt");
+        assert_eq!(entry_names(&world), vec!["level.dat", "region"]);
+    }
+
+    #[test]
+    fn world_zip_whose_single_folder_has_no_level_dat_is_not_flattened() {
+        let server = upload_world_zip("maps.zip", &[("notes/readme.txt", "hi")]);
+        let world = server.path().join("maps");
+        assert_eq!(read(&world.join("notes").join("readme.txt")), "hi");
+    }
+
+    #[test]
+    fn world_zip_with_several_folders_is_not_flattened() {
+        let server = upload_world_zip(
+            "pack.zip",
+            &[("world/level.dat", "a"), ("lobby/level.dat", "b")],
+        );
+        let world = server.path().join("pack");
+        assert_eq!(entry_names(&world), vec!["lobby", "world"]);
     }
 }
