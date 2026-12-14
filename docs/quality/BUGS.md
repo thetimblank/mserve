@@ -189,7 +189,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: two Forge version directories under libraries/.
 - How to confirm: Confirmed 2026-12-12: with `1.20.1-47.2.0` and `1.20.1-47.3.0` both holding `win_args.txt` and mserve.json at 47.3.0, `resolve_launch_argfile` returned `@libraries\net\minecraftforge\forge\1.20.1-47.2.0\win_args.txt` (Windows/NTFS).
 - Suggested test: with two versions present, the newest (or the one matching mserve.json's provider_version) is chosen.
-- Status: open
+- Status: fixed in fix/bug-022 (tests: argfile_picks_the_newest_installed_loader_version, argfile_ranks_a_neoforge_release_above_its_beta)
 
 ## BUG-023 [low] [likely] The Forge/NeoForge installer runs with no timeout or cancellation
 - Where: src-tauri/src/app/commands/loader_install.rs:68 (run_loader_installer, `.output()`)
