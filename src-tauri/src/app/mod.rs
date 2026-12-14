@@ -643,6 +643,9 @@ struct ScannedWorld {
 struct ScannedDatapack {
     name: Option<String>,
     file: String,
+    /// Where the datapack is on disk. The active folder follows `level-name`,
+    /// so the frontend can't build this path itself.
+    path: String,
     url: Option<String>,
     size: Option<u64>,
     activated: bool,

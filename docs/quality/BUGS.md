@@ -107,7 +107,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: any server whose level-name isn't `world`. Upload or install a datapack.
 - How to confirm: Confirmed 2026-12-12: `upload_server_item_blocking` for a datapack with `level-name=survival` wrote to `world/datapacks/pack.zip`, and `survival/datapacks/` was never created.
 - Suggested test: item_roots / list_datapacks with `level-name=survival` resolve to `survival/datapacks`.
-- Status: open
+- Status: fixed in fix/bug-012 (tests: items.rs `datapack_roots_follow_level_name`, `a_level_name_outside_the_server_folder_falls_back_to_world`, `toggling_a_datapack_moves_it_out_of_the_level_name_world`; scan.rs `datapacks_are_listed_from_the_level_name_world`; server_properties.rs `unescape_reverses_escape`; server-item-list.test.tsx "opens a datapack at the path the scan reported, which follows level-name")
 
 ## BUG-013 [medium] [confirmed] Starting a server right after launch offers a Java download even though Java is installed
 - Where: src/data/java-download.tsx:233 (useServerJavaResolver, uses `runtimes` but never `isLoading`); src/data/java-runtimes.tsx (starts with `runtimes: []`, `isLoading: true`)
