@@ -272,3 +272,59 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: not run. Follows from the code: `currentValue` defaults to `''` and the number/boolean/enum branches never check for a blank value.
 - Suggested test: in a toml-config test, save a velocity.toml lacking `show-max-players` and a boolean featured key with no edits, and assert neither is written as `0`/`false` and the save doesn't throw.
 - Status: open
+
+## BUG-033 [medium] [likely] Clearing a featured server.properties field that had a value saves it blank with no error
+- Where: src/components/server-config-file-editor/properties-config.ts:137 (blank-value branch of createServerPropertiesContent)
+- What happens: since the BUG-001 fix, a blank featured field is "not set". If the key exists in the file, the blank is kept and written as `key=` without validation, even when the file held a real value. Clearing `server-port=25570` saves `server-port=` with no error, and a cleared `max-players` or `view-distance` saves blank too. The validation only ever runs on non-blank input.
+- Trigger: open a server.properties that has `server-port=25570`, clear the field, click Save.
+- How to confirm: not run. Found while fixing BUG-002. Follows from the code: the `currentValue === ''` branch skips the number/enum checks whenever `sourceValues.has(key)`.
+- Suggested test: save a file with `server-port=25570` after clearing the field and assert it throws the port validation error (or keeps `25570`). Skip validation only when the file's own value was also blank.
+- Status: open
+
+## BUG-034 [high] [likely] A missing online-mode / white-list key shows as off, and toggling it can write online-mode=false
+- Where: src/components/server-config-file-editor/property-field.tsx:53 (boolean checkbox `checked={value === 'true'}`); boolean defaults in src/lib/server-config-files.ts
+- What happens: a featured boolean whose key is missing from server.properties renders an unchecked checkbox. The server treats a missing `online-mode` as `true`. A user who ticks it on and off again (or saves after touching it) writes `online-mode=false`, which turns off player authentication. The same applies to `white-list` and other booleans whose server default is `true`.
+- Trigger: a fresh server.properties without `online-mode` (for example the motd-only file `initialize_server` writes). The Online mode checkbox shows off.
+- How to confirm: not run. Found while fixing BUG-002. Follows from the code: the checkbox compares against `'true'` and ignores the definition's `defaultValue`.
+- Suggested test: render a boolean property with value `''` and a `defaultValue` of `true`; assert the checkbox shows checked, and that saving without a real change never writes `online-mode=false`.
+- Status: open
+
+## BUG-035 [low] [likely] Sleeping-server MOTD formatting carries from line 1 into line 2
+- Where: src/lib/motd-format.ts:299 (getStoredLiteralMotdValue adds no `§r`); src-tauri/src/app/support/mc_protocol.rs:161 (build_status_response_json sends `sleep_motd` as one legacy string)
+- What happens: the same carry-over as BUG-018, for the MOTD shown while a server sleeps. `sleep_motd` from mserve.json is joined with `\n` and nothing resets line 1's color or decoration, so it carries into line 2 in the client's server list while the preview shows line 2 unstyled.
+- Trigger: set a two-line sleeping MOTD whose first line ends in a color, let the server go to sleep, view it in the client's server list.
+- How to confirm: not run. Found while fixing BUG-018.
+- Suggested test: `getStoredLiteralMotdValue('§aHello\nWorld')` emits `§r` before `\n` (mirroring the BUG-018 tests).
+- Status: open
+
+## BUG-036 [low] [likely] MiniMessage (Velocity) MOTD preview resets tags at each line, but the game keeps them open
+- Where: src/lib/motd-format.ts:510 (parseMiniMessagePreviewLine parses each line from the default style)
+- What happens: tags left open at the end of line 1 still apply to line 2 in game. `<red>Hello\nWorld` should show "World" in red, but the preview shows it in the default color.
+- Trigger: a Velocity server with a MiniMessage MOTD whose first line opens a tag it doesn't close.
+- How to confirm: not run. Found while fixing BUG-018. Not checked against a real client.
+- Suggested test: preview `<red>Hello\nWorld` and assert line 2 is red; or, if the game does reset at newlines, document that and close this as not a bug.
+- Status: open
+
+## BUG-037 [low] [likely] A garbage collector set in an @argfile or JAVA_TOOL_OPTIONS still gets auto RAM's G1 flags
+- Where: src-tauri/src/app/commands/runtime.rs:196 (selects_non_g1_collector only inspects the custom JVM flags as typed), :209 (resolve_server_start_args)
+- What happens: the BUG-004 fix drops the G1 flags only when a custom flag itself picks another collector. A collector chosen inside a user-supplied argfile (`@user_jvm_args.txt` containing `-XX:+UseZGC`) or in the `JAVA_TOOL_OPTIONS` environment variable is not seen, so the JVM again gets two collectors and refuses to start.
+- Trigger: auto RAM on Java 12+, custom flags `@user_jvm_args.txt` where that file contains `-XX:+UseZGC`.
+- How to confirm: not run. Raised by the code review of the BUG-004 fix. mserve never adds such an argfile itself (resolve_launch_argfile only adds Forge's win_args/unix_args), so it needs the user to pass one.
+- Suggested test: with a temp argfile containing `-XX:+UseZGC` passed as a custom flag, the start args contain no `-XX:+UseG1GC`.
+- Status: open
+
+## BUG-038 [medium] [likely] A server.properties saved as ISO-8859-1 starts without RCON and with the default port read
+- Where: src-tauri/src/app/support/server_properties.rs:183 (read_property), :252 (apply_properties, which since BUG-003 refuses non-UTF-8 files)
+- What happens: Minecraft accepts a server.properties in ISO-8859-1, but mserve reads only UTF-8. Since the BUG-003 fix the file is no longer wiped, but every start now skips RCON setup (a `system` console line says so), so live stats and console commands stay off until the user re-saves the file as UTF-8. `read_property` also treats the unreadable file as "no value", so `server-port` falls back to 25565 and `server-ip` is ignored by telemetry, the sleep listener and the auto port detection.
+- Trigger: a server.properties containing a non-ASCII character saved as ISO-8859-1 (for example a MOTD with `é` written by an older tool), then Start.
+- How to confirm: not run. Found while fixing BUG-003.
+- Suggested test: a Latin-1 file with `server-port=25570` reads back `25570`, and ensure_rcon_enabled writes the RCON keys while keeping every other byte and the file's encoding. One shared reader for read_property and apply_properties that falls back to ISO-8859-1 and writes back in the same encoding.
+- Status: open
+
+## BUG-039 [low] [likely] server.properties is rewritten in place, so a crash or full disk mid-write can leave it partial or empty
+- Where: src-tauri/src/app/support/server_properties.rs:269 (apply_properties `fs::write`)
+- What happens: `fs::write` truncates the file and then writes the new contents. If the app is killed, the machine loses power or the disk fills during that write, server.properties is left empty or cut off, with the same effect BUG-003 had (the server regenerates defaults on next start).
+- Trigger: interrupt the write, or a disk with no free space when mserve updates the RCON keys on start.
+- How to confirm: not run. Found while fixing BUG-003.
+- Suggested test: write through a temp file in the same directory and rename it over the original; assert that a failed write leaves the original byte-for-byte intact.
+- Status: open
