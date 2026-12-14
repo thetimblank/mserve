@@ -76,17 +76,44 @@ pub(in crate::app) fn snapshot_then_retain(
 /// The safety snapshot taken before `selected_backup` is restored. It copies
 /// the current scope plus everything `restore_backup_contents` will replace,
 /// so the restore never deletes anything the snapshot didn't capture. The
-/// backup being restored is protected from retention.
+/// backup being restored is protected from retention. When none of that exists
+/// on disk, or only empty folders do, there is nothing to protect, so no
+/// snapshot is taken (`None`).
 pub(in crate::app) fn snapshot_before_restore(
     server_directory: &Path,
     selected_backup: &Path,
-) -> Result<(ScannedBackup, usize), String> {
+) -> Result<(Option<ScannedBackup>, usize), String> {
     let config = resolve_backup_config(server_directory)?;
     let sources = pre_restore_source_paths(server_directory, &config.scope, selected_backup);
+    if holds_only_empty_folders(&sources) {
+        return Ok((None, 0));
+    }
     let extra_protected = [selected_backup.to_path_buf()];
-    ensure_sources_fit(server_directory, &config, &sources, &extra_protected)?;
+    // Anything else is copied even at 0 bytes (empty files, or folders the
+    // size walk couldn't read), so nothing is deleted uncaptured.
+    ensure_sources_fit(
+        server_directory,
+        &config,
+        sources_size_bytes(&sources),
+        &extra_protected,
+    )?;
     let backup = create_snapshot_from_sources(server_directory, &sources, None, "pre_restore")?;
-    retain_after_snapshot(server_directory, backup, &extra_protected)
+    let (backup, deleted) = retain_after_snapshot(server_directory, backup, &extra_protected)?;
+    Ok((Some(backup), deleted))
+}
+
+/// True when the sources are nothing but readable, empty folder trees (also
+/// when there are no sources). A file of any size, a link or an unreadable
+/// entry makes it false.
+fn holds_only_empty_folders(sources: &[(String, Vec<PathBuf>)]) -> bool {
+    sources
+        .iter()
+        .flat_map(|(_, paths)| paths.iter())
+        .all(|path| {
+            WalkDir::new(path)
+                .into_iter()
+                .all(|entry| entry.is_ok_and(|entry| entry.file_type().is_dir()))
+        })
 }
 
 /// Applies retention with the just-created `backup` protected, rolling it back
@@ -341,20 +368,21 @@ pub(in crate::app) fn ensure_backup_fits(
     protected: &[PathBuf],
 ) -> Result<(), String> {
     let config = resolve_backup_config(directory)?;
-    let sources = backup_source_paths(directory, &config.scope);
-    ensure_sources_fit(directory, &config, &sources, protected)
-}
-
-fn ensure_sources_fit(
-    directory: &Path,
-    config: &BackupConfig,
-    sources: &[(String, Vec<PathBuf>)],
-    protected: &[PathBuf],
-) -> Result<(), String> {
-    let size = sources_size_bytes(sources);
+    let size = sources_size_bytes(&backup_source_paths(directory, &config.scope));
     if size == 0 {
         return Err("Nothing to back up: the selected backup contents are empty.".to_string());
     }
+    ensure_sources_fit(directory, &config, size, protected)
+}
+
+/// Refuses a new backup of `size` bytes that can't fit the storage limit even
+/// after retention deletes every backup it's allowed to.
+fn ensure_sources_fit(
+    directory: &Path,
+    config: &BackupConfig,
+    size: u64,
+    protected: &[PathBuf],
+) -> Result<(), String> {
     if size > config.storage_limit_bytes {
         return Err(format!(
             "{STORAGE_LIMIT_ERROR_PREFIX}: the server contents are larger than the configured storage limit."
@@ -1200,7 +1228,7 @@ mod tests {
     fn restore_with_safety_snapshot(server: &Path, backup: &Path) -> PathBuf {
         let (snapshot, _) = snapshot_before_restore(server, backup).unwrap();
         restore_backup_contents(server, backup).unwrap();
-        PathBuf::from(snapshot.directory)
+        PathBuf::from(snapshot.expect("a safety snapshot").directory)
     }
 
     #[test]
@@ -1280,6 +1308,85 @@ mod tests {
             "current region"
         );
         assert!(snapshot.join("world").join("level.dat").exists());
+    }
+
+    fn backup_dir_names(server: &Path) -> Vec<String> {
+        let mut names = fs::read_dir(server.join(".backups"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect::<Vec<String>>();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn restore_skips_the_snapshot_when_nothing_it_replaces_exists() {
+        // BUG-007: the world folder is gone, so there is nothing to protect. The
+        // restore used to be refused with "Nothing to back up".
+        let dir = tempfile::tempdir().unwrap();
+        write_mserve_json(
+            dir.path(),
+            serde_json::json!({ "backup_scope": ["worlds"] }),
+        );
+        let backup = dir.path().join(".backups").join("older");
+        write_file(&backup.join("world").join("level.dat"), "backup");
+
+        let (snapshot, deleted) = snapshot_before_restore(dir.path(), &backup).unwrap();
+        assert!(snapshot.is_none());
+        assert_eq!(deleted, 0);
+        restore_backup_contents(dir.path(), &backup).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(dir.path().join("world").join("level.dat")).unwrap(),
+            "backup"
+        );
+        // No (empty) safety snapshot was written next to the restored backup.
+        assert_eq!(backup_dir_names(dir.path()), vec!["older"]);
+    }
+
+    #[test]
+    fn restore_skips_the_snapshot_when_the_replaced_folders_are_empty() {
+        // An emptied world folder holds nothing to protect, so no empty
+        // snapshot takes a retention slot from a real backup.
+        let dir = tempfile::tempdir().unwrap();
+        write_mserve_json(
+            dir.path(),
+            serde_json::json!({ "backup_scope": ["worlds"], "backup_max_count": 1 }),
+        );
+        fs::create_dir_all(dir.path().join("world").join("region")).unwrap();
+        let backup = dir.path().join(".backups").join("older");
+        write_file(&backup.join("world").join("level.dat"), "backup");
+
+        let (snapshot, deleted) = snapshot_before_restore(dir.path(), &backup).unwrap();
+        assert!(snapshot.is_none());
+        assert_eq!(deleted, 0);
+        restore_backup_contents(dir.path(), &backup).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(dir.path().join("world").join("level.dat")).unwrap(),
+            "backup"
+        );
+        assert_eq!(backup_dir_names(dir.path()), vec!["older"]);
+    }
+
+    #[test]
+    fn restore_still_snapshots_empty_files_it_replaces() {
+        // A file that exists but weighs 0 bytes is still captured, never
+        // deleted without a copy.
+        let dir = tempfile::tempdir().unwrap();
+        write_mserve_json(
+            dir.path(),
+            serde_json::json!({ "backup_scope": ["worlds"] }),
+        );
+        write_file(&dir.path().join("world").join("notes.txt"), "");
+        let backup = dir.path().join(".backups").join("older");
+        write_file(&backup.join("world").join("level.dat"), "backup");
+
+        let snapshot = restore_with_safety_snapshot(dir.path(), &backup);
+
+        assert!(!dir.path().join("world").join("notes.txt").exists());
+        assert!(snapshot.join("world").join("notes.txt").is_file());
     }
 
     #[test]

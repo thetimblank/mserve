@@ -224,7 +224,7 @@ export const useServerBackupActions = ({
 			let loadingToastId: string | number | undefined;
 			try {
 				const backupName = getBackupNameFromPath(backupDirectory);
-				loadingToastId = toast.loading('Creating backup of current state and restoring...');
+				loadingToastId = toast.loading('Restoring backup...');
 				const result = await invoke<RestoreServerBackupResult>('restore_server_backup', {
 					payload: {
 						directory: server.directory,
@@ -233,7 +233,10 @@ export const useServerBackupActions = ({
 				});
 				notifyDeletedBackups(Math.max(0, Number(result.deletedBackupsCount) || 0));
 				await syncServerContents();
-				toast.success(`Backup created and ${backupName} has been restored`, { id: loadingToastId });
+				const restoredMessage = result.snapshotCreated
+					? `Backup created and ${backupName} has been restored`
+					: `${backupName} has been restored`;
+				toast.success(restoredMessage, { id: loadingToastId });
 			} catch (err) {
 				const message = getErrorMessage(err, 'Failed to restore backup.');
 				if (isBackupStorageLimitError(message)) {
