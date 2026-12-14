@@ -140,7 +140,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: delete or corrupt mserve.json for a server that belongs to a network, restart the app, and complete the repair dialog.
 - How to confirm: Confirmed 2026-12-12: `repair_server_mserve_json` on a directory whose mserve.json was corrupt (`{ "id": "original-id", broken`) returned a fresh id (`srv-1797…`). `mapSyncedConfigToServer` copies `config.id` onto the store entry, so the server's id changes.
 - Suggested test: `repair_server_mserve_json` with a supplied id keeps it. The frontend passes `server.id` in the repair payload.
-- Status: open
+- Status: fixed in fix/bug-016. The repair payload carries the server's id and the backend keeps it (then the readable old id, then a new one). Covered by `repair_keeps_the_supplied_id_when_mserve_json_is_corrupt`, `repair_keeps_the_supplied_id_when_mserve_json_is_missing` and `repair_without_a_supplied_id_keeps_the_readable_existing_id` in src-tauri/src/app/commands/setup.rs, and "keeps the server id when mserve.json is rebuilt through the repair dialog" in src/data/servers-disk-sync.test.tsx.
 
 ## BUG-017 [medium] [confirmed] Uploading a world zip with a top-level folder nests it one level too deep
 - Where: src-tauri/src/app/commands/items.rs:128 (upload_server_item_blocking) → src-tauri/src/app/support/backups.rs:841 (extract_zip_to_directory)

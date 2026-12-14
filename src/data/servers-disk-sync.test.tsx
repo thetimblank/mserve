@@ -2,6 +2,7 @@ import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { mockInvoke } from '@/test/tauri-mock';
+import { registerMserveRepairHandler } from '@/lib/mserve-repair-controller';
 import { createProvider } from '@/lib/server-provider';
 import { ServersProvider, useServers, type Server } from './servers';
 
@@ -58,5 +59,46 @@ describe('ServersProvider disk sync', () => {
 		await waitFor(() => {
 			expect(result.current.servers.map((server) => server.ram)).toEqual([8, 8]);
 		});
+	});
+
+	it('keeps the server id when mserve.json is rebuilt through the repair dialog', async () => {
+		window.localStorage.setItem(STORAGE_KEY, JSON.stringify([storedServer('a', 2)]));
+		mockInvoke('sync_server_mserve_json', () => ({
+			status: 'needs_setup',
+			message: '',
+			updated: false,
+			config: diskConfig('fallback-id', 2),
+		}));
+		// Like the backend: the supplied id wins, otherwise a corrupt file gets a fresh one.
+		const repairIds: (string | undefined)[] = [];
+		mockInvoke('repair_server_mserve_json', (args) => {
+			const payload = args?.payload as { id?: string; ram: number };
+			repairIds.push(payload.id);
+			return {
+				status: 'synced',
+				message: '',
+				updated: true,
+				config: diskConfig(payload.id ?? 'srv-fresh', payload.ram),
+			};
+		});
+		// The user confirms the dialog with 6 GB.
+		const unregister = registerMserveRepairHandler(({ options, resolve }) =>
+			resolve({ ...options, ram: 6 }),
+		);
+
+		try {
+			const wrapper = ({ children }: { children: React.ReactNode }) => (
+				<ServersProvider>{children}</ServersProvider>
+			);
+			const { result } = renderHook(() => useServers(), { wrapper });
+
+			await waitFor(() => {
+				expect(result.current.servers.map((server) => server.ram)).toEqual([6]);
+			});
+			expect(repairIds).toEqual(['a']);
+			expect(result.current.servers.map((server) => server.id)).toEqual(['a']);
+		} finally {
+			unregister();
+		}
 	});
 });

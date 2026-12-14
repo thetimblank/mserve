@@ -70,6 +70,11 @@ struct InitServerResult {
 
 #[derive(Debug, Deserialize)]
 struct RepairMserveJsonPayload {
+    /// The id the app already knows the server by. A rebuild keeps it so network
+    /// membership, routes and update checks still resolve. `None` falls back to
+    /// the existing file's id, then a fresh one.
+    #[serde(default)]
+    id: Option<String>,
     directory: String,
     file: String,
     ram: f64,
