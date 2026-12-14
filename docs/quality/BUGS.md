@@ -456,3 +456,43 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: not run. Found while fixing BUG-019.
 - Suggested test: render the section with an unknown-status entry and assert the current version shows the stored version or a dash, not "Checking".
 - Status: open
+
+## BUG-056 [medium] [likely] A normal sync adopts the id from mserve.json, orphaning network membership
+- Where: src/data/servers.tsx:458 (the `changed` check compares `server.id !== config.id`), :488 (`mapSyncedConfigToServer(config)` overwrites the id); src/pages/server/server-settings-panel.tsx (~433, same merge after a settings save)
+- What happens: when the `id` in a server's mserve.json differs from mserve's own id for it, a routine sync replaces the stored id with the file's. Networks still reference the old id, so the server drops out of its network, the same outcome BUG-016 fixed for the repair path.
+- Trigger: copy a server folder (or restore an old mserve.json) so the file's id differs, then open the server page.
+- How to confirm: not run. Found while fixing BUG-016.
+- Suggested test: syncing a config whose id differs keeps the stored id and the network membership.
+- Status: open
+
+## BUG-057 [medium] [likely] Replacing a world trashes the old world before the swap, so a failed swap leaves no world
+- Where: src-tauri/src/app/commands/items.rs:138–149 (`trash::delete(&destination)` runs before `fs::rename(&staging, &destination)`)
+- What happens: the old world is moved to the trash first. If the rename then fails (file lock from an antivirus or indexer, cross-volume edge cases), the staging copy is removed and the server has no world, with only the raw OS error shown. If mserve is closed or crashes mid-upload, a hidden `.<name>.mserve-upload` folder is left in the server directory and never cleaned up.
+- Trigger: upload a replacement world while something holds a handle inside the staging folder, or quit mid-upload.
+- How to confirm: not run. Found while fixing BUG-017.
+- Suggested test: when the rename fails, the original world is still in place (rename the old world aside first and roll back on failure), and a stale `.mserve-upload` folder is removed on the next upload or scan.
+- Status: open
+
+## BUG-058 [low] [likely] All servers share one storage-limit toast, so one server's failure replaces another's
+- Where: src/components/server-runtime-monitor.tsx:311, src/pages/server/hooks/use-server-backup-actions.ts:83 and :246, src/pages/server/server-backups-tab.tsx:328 (all use the fixed id `backup-storage-limit`)
+- What happens: the toast id is not per server, so when two servers hit their storage limit, the second toast replaces the first and the first server's problem disappears from view.
+- Trigger: two servers over their storage limit whose automatic backups fail close together.
+- How to confirm: not run. Found while fixing the restore storage-limit message (#91).
+- Suggested test: storage-limit toasts for two different servers use different ids.
+- Status: open
+
+## BUG-059 [medium] [likely] A proxy's real port is never read from velocity.toml or config.yml
+- Where: src-tauri/src/app/support/mserve_config.rs:330 (detect_default_telemetry_port reads only `server-port` from server.properties, falling back to 25565)
+- What happens: proxies keep their bind address in `velocity.toml` (`bind`) or BungeeCord's `config.yml` (`host`). mserve never reads either, so a proxy's port is assumed to be 25565. BungeeCord's default of 25577 is treated as 25565, which breaks telemetry, port conflict checks and status probing for that proxy.
+- Trigger: import or create a BungeeCord or Velocity proxy listening on a port other than 25565.
+- How to confirm: not run. Found while fixing BUG-014.
+- Suggested test: a directory with `velocity.toml` `bind = "0.0.0.0:25577"` (and a BungeeCord `config.yml` with `host: 0.0.0.0:25577`) detects port 25577.
+- Status: open
+
+## BUG-060 [low] [likely] The telemetry test probe_is_false_for_a_closed_port is flaky
+- Where: src-tauri/src/app/support/telemetry.rs:684
+- What happens: the test binds an ephemeral port, drops the listener, then asserts nothing is listening. Another test running in parallel (the fake servers also bind port 0) can be handed the same port in between, so the probe succeeds and the test fails. This is the likely cause of an unexplained pre-push failure seen while fixing earlier bugs.
+- Trigger: `cargo test` with many tests running in parallel.
+- How to confirm: not run. Seen once as an intermittent pre-push failure.
+- Suggested test: probe a port that is reserved but not listening (for example a bound socket that never calls listen), or retry with a fresh port before failing.
+- Status: open
