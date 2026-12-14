@@ -231,7 +231,7 @@ export const useJavaDownload = (): EnsureJavaContextValue => {
  */
 export const useServerJavaResolver = () => {
 	const { user } = useUser();
-	const { runtimes } = useJavaRuntimes();
+	const { waitForRuntimes } = useJavaRuntimes();
 	const { ensureJava } = useJavaDownload();
 
 	return React.useCallback(
@@ -240,7 +240,7 @@ export const useServerJavaResolver = () => {
 				provider: server.provider,
 				javaInstallation: server.java_installation,
 				globalDefault: user.java_installation_default,
-				runtimes,
+				runtimes: await waitForRuntimes(),
 			});
 
 			// Automatic resolution falls back to the newest runtime even when it's too
@@ -261,6 +261,6 @@ export const useServerJavaResolver = () => {
 			const runtime = await ensureJava(resolution.requirement.recommendedMajor);
 			return runtime?.executablePath ?? null;
 		},
-		[ensureJava, runtimes, user.java_installation_default],
+		[ensureJava, user.java_installation_default, waitForRuntimes],
 	);
 };
