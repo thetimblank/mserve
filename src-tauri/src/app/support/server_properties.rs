@@ -382,6 +382,48 @@ pub(in crate::app) fn escape_property_value(value: &str) -> String {
     out
 }
 
+/// Decodes a raw `.properties` value the way Java's `Properties.load` does:
+/// `\uXXXX` becomes that UTF-16 unit, `\t`, `\n`, `\r` and `\f` become their
+/// control characters, and any other escaped character stands for itself. The
+/// inverse of `escape_property_value`.
+pub(in crate::app) fn unescape_property_value(raw: &str) -> String {
+    let mut units: Vec<u16> = Vec::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        let decoded = match ch {
+            '\\' => match chars.next() {
+                Some('u') => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    let well_formed =
+                        hex.len() == 4 && hex.chars().all(|digit| digit.is_ascii_hexdigit());
+                    match u16::from_str_radix(&hex, 16) {
+                        Ok(unit) if well_formed => {
+                            units.push(unit);
+                            continue;
+                        }
+                        // Java rejects a malformed escape; keep the text as is.
+                        _ => {
+                            units.extend("\\u".encode_utf16());
+                            units.extend(hex.encode_utf16());
+                            continue;
+                        }
+                    }
+                }
+                Some('t') => '\t',
+                Some('n') => '\n',
+                Some('r') => '\r',
+                Some('f') => '\u{c}',
+                Some(other) => other,
+                None => break,
+            },
+            other => other,
+        };
+        let mut buf = [0u16; 2];
+        units.extend_from_slice(decoded.encode_utf16(&mut buf));
+    }
+    String::from_utf16_lossy(&units)
+}
+
 /// Writes `motd=<motd>` when `server.properties` has no MOTD yet (no file, no
 /// key, or an empty value). Creates the file if needed; the server fills in the
 /// rest of its defaults on first launch. Returns whether anything was written.
@@ -426,6 +468,27 @@ mod tests {
             escape_property_value("\u{1F642}"),
             format!("{}{}", unicode_escape("D83D"), unicode_escape("DE42"))
         );
+    }
+
+    #[test]
+    fn unescape_reverses_escape() {
+        for value in [
+            "survival",
+            r"a\b",
+            "  hi",
+            "\u{a7}aCaf\u{e9}",
+            "\u{1F642}",
+            "tab\there",
+        ] {
+            assert_eq!(
+                unescape_property_value(&escape_property_value(value)),
+                value
+            );
+        }
+        assert_eq!(unescape_property_value(r"a\:b\=c"), "a:b=c");
+        // A malformed `\u` escape is kept as text.
+        assert_eq!(unescape_property_value(r"x\u12"), r"x\u12");
+        assert_eq!(unescape_property_value(r"x\u+0e9"), r"x\u+0e9");
     }
 
     /// `\u` followed by `hex`, spelled out so the expectation stays readable.
