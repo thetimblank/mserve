@@ -345,7 +345,7 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 		navigate(`/servers/${encodeURIComponent(targetId)}`);
 	}, [createdServerId, navigate, resetDraft]);
 
-	const createServer = React.useCallback(async () => {
+	const runCreateServer = React.useCallback(async () => {
 		setError(null);
 
 		if (createServerNeedsEula(form.provider) && !form.auto_agree_eula) {
@@ -680,6 +680,23 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 		serversRootPath,
 		user.java_installation_default,
 	]);
+
+	// `isSubmitting` only disables the button after a re-render, and the run sets
+	// it after awaiting the folder check, so a double-click would start two runs
+	// into the same folder. The ref blocks the second one synchronously, and
+	// setting `isSubmitting` up front locks the wizard during the checks too.
+	const createInFlightRef = React.useRef(false);
+	const createServer = React.useCallback(async () => {
+		if (createInFlightRef.current) return;
+		createInFlightRef.current = true;
+		setIsSubmitting(true);
+		try {
+			await runCreateServer();
+		} finally {
+			createInFlightRef.current = false;
+			setIsSubmitting(false);
+		}
+	}, [runCreateServer]);
 
 	React.useEffect(() => {
 		if (slide !== DONE_SLIDE_INDEX || !createdServerId) return;
