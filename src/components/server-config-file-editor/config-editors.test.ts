@@ -1,6 +1,6 @@
 import * as TOML from '@iarna/toml';
 import { describe, expect, it } from 'vitest';
-import { getManagedServerConfigFileDefinitions } from '@/lib/server-config-files';
+import { getManagedServerConfigFileDefinitions, type ManagedServerConfigFileDefinition } from '@/lib/server-config-files';
 import { inferJsonColumns, jsonColumnDefaultValue, validateJsonRecords } from './json-config';
 import { parsePropertiesMap } from './properties-config';
 import { validatePlainTextContent } from './text-validation';
@@ -87,5 +87,75 @@ try = ["lobby"]
 		expect(TOML.parse(next).servers).toEqual({ lobby: '127.0.0.1:30066', try: ['lobby'] });
 		expect(next).toContain('# Velocity config');
 		expect(next).toContain('# Backends');
+	});
+
+	const featuredKeySet = new Set(definition.featuredProperties.map((property) => property.key));
+	const save = (
+		source: string,
+		edits: Record<string, string> = {},
+		saveDefinition: ManagedServerConfigFileDefinition = definition,
+	) => {
+		const keys = new Set(saveDefinition.featuredProperties.map((property) => property.key));
+		const state = parseVelocityEditorState(source, saveDefinition);
+		return createVelocityTomlContent({
+			content: source,
+			root: state.root,
+			values: { ...state.values, ...edits },
+			advancedKeys: Object.keys(state.root).filter((key) => key !== 'servers' && !keys.has(key)),
+			featuredKeySet: keys,
+			definition: saveDefinition,
+		});
+	};
+
+	it('saves a file missing featured keys without writing 0 or false for them (BUG-032)', () => {
+		expect(featuredKeySet.has('show-max-players')).toBe(true);
+		const next = TOML.parse(save(content));
+
+		expect(next).not.toHaveProperty('show-max-players');
+		expect(next).not.toHaveProperty('log-player-connections');
+		expect(next).not.toHaveProperty('log-command-executions');
+		expect(next.bind).toBe('0.0.0.0:25565');
+		expect(next['online-mode']).toBe(true);
+	});
+
+	it('adds nothing to a minimal file saved with no edits (BUG-032)', () => {
+		const minimal = 'bind = "0.0.0.0:25565"\n';
+		expect(save(minimal)).toBe(minimal);
+	});
+
+	it('still writes a missing featured key the user set explicitly (BUG-032)', () => {
+		const next = TOML.parse(
+			save(content, { 'show-max-players': '50', 'log-player-connections': 'true' }),
+		);
+
+		expect(next['show-max-players']).toBe(50);
+		expect(next['log-player-connections']).toBe(true);
+		expect(next).not.toHaveProperty('log-command-executions');
+	});
+
+	it('does not refuse to save when a featured enum key is missing (BUG-032)', () => {
+		const withEnum: ManagedServerConfigFileDefinition = {
+			...definition,
+			featuredProperties: [
+				...definition.featuredProperties,
+				{
+					key: 'player-info-forwarding-mode',
+					label: 'Forwarding mode',
+					description: 'How player info reaches the backends.',
+					type: 'enum',
+					options: [
+						{ value: 'none', label: 'None' },
+						{ value: 'modern', label: 'Modern' },
+					],
+				},
+			],
+		};
+
+		const next = TOML.parse(save(content, {}, withEnum));
+		expect(next).not.toHaveProperty('player-info-forwarding-mode');
+		expect(TOML.parse(save(content, { 'player-info-forwarding-mode': 'modern' }, withEnum))).toHaveProperty(
+			'player-info-forwarding-mode',
+			'modern',
+		);
 	});
 });
