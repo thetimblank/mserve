@@ -10,6 +10,25 @@ import { DEFAULT_AUTO_BACKUP_INTERVAL_MINUTES, DEFAULT_STORAGE_LIMIT_GB } from '
 
 const isBackupStorageLimitError = (message: string) => message.startsWith(BACKUP_STORAGE_LIMIT_ERROR_PREFIX);
 
+/**
+ * Shown when a restore is refused because its safety snapshot (the backup of
+ * the current server taken first) can't fit the storage limit. The only
+ * storage limit errors `restore_server_backup` returns come from that snapshot.
+ */
+const RESTORE_STORAGE_LIMIT_TITLE = 'Restore stopped. Nothing was changed.';
+
+/**
+ * Why the restore was refused and what helps. Retention already deletes
+ * unlocked backups to make room, so only a higher limit helps, plus unlocking
+ * or deleting locked backups when the backend says they fill the budget.
+ */
+const buildRestoreStorageLimitDescription = (message: string) => {
+	const fix = message.includes('locked backups occupy')
+		? 'Raise the limit in Backups > Settings > Storage limit, or unlock or delete locked backups.'
+		: 'Raise the limit in Backups > Settings > Storage limit.';
+	return `Before restoring, mserve backs up the current server, and that backup does not fit the storage limit. ${fix}`;
+};
+
 /** Everything the backup settings sheet can change in one save. */
 export type BackupSettingsUpdate = {
 	auto_backup: AutoBackupMode[];
@@ -243,7 +262,13 @@ export const useServerBackupActions = ({
 					if (loadingToastId !== undefined) {
 						toast.dismiss(loadingToastId);
 					}
-					toast.error(message, { duration: Infinity, id: 'backup-storage-limit' });
+					toast.error(RESTORE_STORAGE_LIMIT_TITLE, {
+						description: buildRestoreStorageLimitDescription(message),
+						duration: Infinity,
+						// Its own id: sonner merges same-id toasts, so the backup
+						// storage limit toasts would keep this description.
+						id: 'restore-storage-limit',
+					});
 					return;
 				}
 				if (loadingToastId !== undefined) {
