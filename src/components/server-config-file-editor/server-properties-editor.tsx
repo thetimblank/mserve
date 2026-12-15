@@ -5,7 +5,12 @@ import { useExperience } from '@/data/user';
 import { AdvancedPropertiesSection } from './advanced-properties-section';
 import { FeaturedPropertyFields } from './featured-property-fields';
 import { AdvancedModeDisclaimer, EditorError, EditorHeader, NetworkingDisclaimer } from './layout';
-import { createServerPropertiesContent, parseServerPropertiesEditorState } from './properties-config';
+import {
+	createServerPropertiesContent,
+	isMserveManagedPropertyKey,
+	MSERVE_MANAGED_PROPERTY_NOTE,
+	parseServerPropertiesEditorState,
+} from './properties-config';
 import type { PropertyValues, ServerConfigFileEditorProps } from './types';
 import { useManagedConfigFile } from './use-managed-config-file';
 import { sameStringRecord } from './utils';
@@ -66,10 +71,12 @@ const ServerPropertiesFileEditor: React.FC<ServerConfigFileEditorProps> = (props
 					fileName={definition.fileName}
 					keys={advancedPropertyKeys}
 					values={values}
-					description='All non-featured server.properties entries stay editable here at the Advanced experience level.'
+					description='All non-featured server.properties entries stay editable here at the Advanced experience level, except the RCON settings mserve manages.'
 					disabled={isLocked}
 					getKind={(_, value) => (value.includes('\n') || value.length > 120 ? 'multiline' : 'string')}
 					onChange={updateValue}
+					isReadOnlyKey={isMserveManagedPropertyKey}
+					readOnlyNote={MSERVE_MANAGED_PROPERTY_NOTE}
 				/>
 			)}
 			<EditorError message={error} />
