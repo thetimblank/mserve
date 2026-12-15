@@ -79,6 +79,8 @@ src/app/
     │                      remove the new mapping; emits server-upnp-state
     ├── runtime_io.rs      stream child stdout/stderr → server-output events, stdin writes
     ├── ports.rs           the address a server listens on, port conflicts, OS bind check
+    ├── proxy_config.rs    the address and port a proxy listens on, from velocity.toml or
+    │                      BungeeCord's config.yml
     ├── process.rs         OS process plumbing (job object / process groups, port→PID kill)
     ├── backups.rs         backup copy/restore + retention enforcement
     ├── auto_backup.rs     automatic backups the supervisor triggers (on start/close,
