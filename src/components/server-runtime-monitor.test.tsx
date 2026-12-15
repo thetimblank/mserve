@@ -1,8 +1,9 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, renderHook, waitFor } from '@testing-library/react';
-import { emitTauriEvent, listenMock, mockInvoke } from '@/test/tauri-mock';
+import { act, renderHook, screen, waitFor } from '@testing-library/react';
+import { emitTauriEvent, invokeMock, listenMock, mockInvoke } from '@/test/tauri-mock';
 import { createProvider } from '@/lib/server-provider';
+import { stopServer } from '@/lib/server-controls';
 import { ServersProvider, useServers, type Server } from '@/data/servers';
 import { UserProvider } from '@/data/user';
 import { JavaRuntimesProvider } from '@/data/java-runtimes';
@@ -154,3 +155,68 @@ describe('ServerRuntimeMonitor automatic backups', () => {
 	});
 });
 
+
+describe('ServerRuntimeMonitor boot crash during the startup Java scan', () => {
+	const runtime = (majorVersion: number) => ({
+		executablePath: `C:/jdk${majorVersion}/bin/java.exe`,
+		majorVersion,
+		version: `${majorVersion}`,
+		source: 'path',
+	});
+
+	const crashDuringScan = async () => {
+		const provider = createProvider('paper', { file: 'server.jar', minecraft_version: '1.21' });
+		window.localStorage.setItem(STORAGE_KEY, JSON.stringify([{ ...storedServer('a'), provider }]));
+		let finishScan!: () => void;
+		mockInvoke(
+			'detect_java_runtimes',
+			() =>
+				new Promise((resolve) => {
+					finishScan = () => resolve({ runtimes: [runtime(21), runtime(25)], errors: [], scannedCandidates: 2 });
+				}),
+		);
+		mockInvoke('get_server_runtime', () => ({ state: 'offline', stderrTail: [], sample: null }));
+
+		const { result } = renderHook(() => useServers(), { wrapper });
+		await waitFor(() => expect(result.current.isReady).toBe(true));
+		await waitFor(() => expect(listenMock).toHaveBeenCalledWith('server-runtime-state', expect.any(Function)));
+		await act(async () => {
+			const state = { directory: 'C:/servers/a', pid: null, startedAt: null, stderrTail: [], serverPort: null };
+			emitTauriEvent('server-runtime-state', { ...state, state: 'starting', exitCode: null });
+			emitTauriEvent('server-output', {
+				directory: 'C:/servers/a',
+				stream: 'stderr',
+				line: 'java.lang.UnsupportedClassVersionError: class file version 69.0',
+			});
+			emitTauriEvent('server-runtime-state', { ...state, state: 'crashed', exitCode: 1 });
+		});
+		return { result, finishScan: () => act(async () => finishScan()) };
+	};
+
+	const startCalls = () => invokeMock.mock.calls.filter(([command]) => command === 'start_server');
+
+	it('waits for the scan and retries on an installed Java', async () => {
+		const { result, finishScan } = await crashDuringScan();
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(result.current.servers[0].status).toBe('starting');
+
+		await finishScan();
+
+		await waitFor(() => expect(startCalls()).toHaveLength(1));
+		expect(startCalls()[0][1]).toEqual({ directory: 'C:/servers/a', javaExecutable: 'C:/jdk25/bin/java.exe' });
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
+	it('drops the retry when the user stops the server meanwhile', async () => {
+		const { result, finishScan } = await crashDuringScan();
+		await act(async () => {
+			const { servers, setServerStatus, updateServerStats } = result.current;
+			expect(await stopServer({ server: servers[0], setServerStatus, updateServerStats })).toBe(true);
+		});
+		await finishScan();
+
+		expect(startCalls()).toEqual([]);
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(result.current.servers[0].status).toBe('offline');
+	});
+});

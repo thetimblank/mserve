@@ -3,15 +3,19 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { Server } from '@/data/servers';
 import { invokeMock, emitTauriEvent, mockInvoke } from '@/test/tauri-mock';
 import { createProvider } from '@/lib/server-provider';
+import type { JavaRuntimeInfo } from '@/lib/java-runtime-service';
 
 // The runtime hook leans on three context providers + the toast lib. Mock them
 // so the hook can be driven in isolation by emitted backend events.
 vi.mock('@/data/user', () => ({ useUser: () => ({ user: { java_installation_default: '' } }) }));
-vi.mock('@/data/java-runtimes', () => {
-	const runtimes = [{ executablePath: 'C:/jdk21/bin/java.exe', majorVersion: 21, version: '21.0.1', source: 'path' }];
-	return { useJavaRuntimes: () => ({ runtimes, waitForRuntimes: async () => runtimes }) };
+const java = vi.hoisted(() => {
+	const runtime = (majorVersion: number) =>
+		({ executablePath: `C:/jdk${majorVersion}/bin/java.exe`, majorVersion }) as JavaRuntimeInfo;
+	const scanned = { runtimes: [runtime(21)], waitForRuntimes: async () => [runtime(21)] };
+	return { runtime, scanned, context: scanned, ensureJava: vi.fn() };
 });
-vi.mock('@/data/java-download', () => ({ useJavaDownload: () => ({ ensureJava: vi.fn() }) }));
+vi.mock('@/data/java-runtimes', () => ({ useJavaRuntimes: () => java.context }));
+vi.mock('@/data/java-download', () => ({ useJavaDownload: () => ({ ensureJava: java.ensureJava }) }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
 
 import { useServerRuntime } from './use-server-runtime';
@@ -69,6 +73,7 @@ const renderRuntime = (server: Server) => {
 
 afterEach(() => {
 	vi.clearAllMocks();
+	java.context = java.scanned;
 });
 
 describe('useServerRuntime — event-driven lifecycle', () => {
@@ -369,5 +374,88 @@ describe('useServerRuntime — event-driven lifecycle', () => {
 		});
 
 		expect(result.current.ui.errorMessage).toBe('Port 25565 is already in use.');
+	});
+});
+
+describe('useServerRuntime — boot crash during the startup Java scan', () => {
+	const emitState = (state: string) =>
+		emitTauriEvent('server-runtime-state', {
+			directory: DIR,
+			state,
+			pid: null,
+			startedAt: null,
+			exitCode: state === 'crashed' ? 1 : null,
+			stderrTail: [],
+		});
+
+	/** A start the page didn't make dies on a wrong Java before the scan is done. */
+	const crashDuringScan = async () => {
+		let finishScan!: (runtimes: JavaRuntimeInfo[]) => void;
+		const scan = new Promise<JavaRuntimeInfo[]>((resolve) => (finishScan = resolve));
+		java.context = { runtimes: [], waitForRuntimes: () => scan };
+		mockInvoke('start_server', () => undefined);
+
+		const view = renderRuntime(makeServer());
+		await waitFor(() => expect(invokeMock).toHaveBeenCalled());
+		await act(async () => {
+			emitState('starting');
+			emitTauriEvent('server-output', {
+				directory: DIR,
+				stream: 'stderr',
+				line: 'java.lang.UnsupportedClassVersionError: class file version 69.0',
+			});
+			emitState('crashed');
+		});
+		return {
+			...view,
+			finishScan: () => act(async () => finishScan([java.runtime(21), java.runtime(25)])),
+		};
+	};
+
+	const startCalls = () => invokeMock.mock.calls.filter(([command]) => command === 'start_server');
+
+	it('waits for the scan and retries on an installed Java', async () => {
+		const { spies, finishScan } = await crashDuringScan();
+		expect(java.ensureJava).not.toHaveBeenCalled();
+		expect(spies.setServerStatus).not.toHaveBeenCalledWith('srv-1', 'crashed');
+
+		await finishScan();
+
+		expect(startCalls()).toEqual([
+			['start_server', { directory: DIR, javaExecutable: 'C:/jdk25/bin/java.exe' }],
+		]);
+		expect(java.ensureJava).not.toHaveBeenCalled();
+	});
+
+	it.each(['handleStop', 'handleForceKill'] as const)('%s while waiting drops the retry', async (action) => {
+		const { result, spies, finishScan } = await crashDuringScan();
+		await act(async () => {
+			await result.current[action]();
+		});
+		await finishScan();
+
+		expect(startCalls()).toEqual([]);
+		expect(java.ensureJava).not.toHaveBeenCalled();
+		expect(spies.setServerStatus).toHaveBeenLastCalledWith('srv-1', 'offline');
+	});
+
+	it('does not restart a server whose page was left, and leaves it crashed', async () => {
+		const { unmount, spies, finishScan } = await crashDuringScan();
+		unmount();
+		await finishScan();
+
+		expect(startCalls()).toEqual([]);
+		expect(java.ensureJava).not.toHaveBeenCalled();
+		expect(spies.setServerStatus).toHaveBeenLastCalledWith('srv-1', 'crashed');
+	});
+
+	it('does not start the server twice when another start comes first', async () => {
+		const { spies, finishScan } = await crashDuringScan();
+		await act(async () => emitState('starting'));
+		await finishScan();
+
+		expect(startCalls()).toEqual([]);
+		expect(java.ensureJava).not.toHaveBeenCalled();
+		expect(spies.setServerStatus).toHaveBeenLastCalledWith('srv-1', 'starting');
 	});
 });
