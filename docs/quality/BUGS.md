@@ -279,7 +279,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: open a server.properties that has `server-port=25570`, clear the field, click Save.
 - How to confirm: Confirmed 2026-12-15: scratch Vitest test. Loading `server-port=25570` and `max-players=20`, clearing both and building the file gave `server-port=` and `max-players=` with no error.
 - Suggested test: save a file with `server-port=25570` after clearing the field and assert it throws the port validation error (or keeps `25570`). Skip validation only when the file's own value was also blank.
-- Status: open
+- Status: fixed in fix/bug-033-062 (tests: "refuses to save a cleared number or enum that had a value (BUG-033)", "still saves cleared text fields as blank (BUG-033)" in src/components/server-config-file-editor/properties-config.test.ts, "names the cleared field and writes nothing" in src/components/server-config-file-editor/server-properties-editor.test.tsx)
 
 ## BUG-034 [high] [confirmed] A missing online-mode / white-list key shows as off, and toggling it can write online-mode=false
 - Where: src/components/server-config-file-editor/property-field.tsx:53 (boolean checkbox `checked={value === 'true'}`); boolean defaults in src/lib/server-config-files.ts
@@ -512,7 +512,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: clear a featured number field in the velocity.toml editor and save.
 - How to confirm: Confirmed 2026-12-15: scratch Vitest test. Clearing `show-max-players = 500` and building the file gave `show-max-players = 0` with no error.
 - Suggested test: clearing a present number key either keeps the old value or refuses the save with a message; it is never written as `0`.
-- Status: open
+- Status: fixed in fix/bug-033-062 (tests: "refuses to save a cleared number that had a value (BUG-062)", "keeps a featured value that was already blank in the file (BUG-062)" in src/components/server-config-file-editor/config-editors.test.ts)
 
 ## BUG-063 [low] [confirmed] Fabric modpack server jars are downloaded without a checksum
 - Where: src-tauri/src/app/commands/modpack.rs:190 (install_fabric_loader passes `None` to download_to_file)
@@ -585,3 +585,43 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: Confirmed 2026-12-15: the save half. With RCON provisioned on disk, saving text loaded earlier (`motd` only) dropped `rcon.port` and `rcon.password`, and text holding older values wrote those back. `keep_managed_properties` only protects `enable-rcon` and `broadcast-rcon-to-ops`. The impact is small: the editor is locked while the server runs, and the next start provisions missing values again. It only matters if the save gets past the lock (BUG-042, BUG-043).
 - Suggested test: a whole-file save keeps the on-disk rcon.port / rcon.password when the edited text still has the values it loaded.
 - Status: fixed in fix/bug-042-043-071 (tests: config_files.rs `a_save_keeps_the_rcon_port_and_password_set_since_the_editor_loaded`, `a_save_writes_an_rcon_port_or_password_the_user_edited`; use-managed-config-file.test.tsx "sends the text the editor loaded, so the backend can tell an edit from an old value (BUG-071)")
+
+## BUG-072 [medium] [likely] A manual backup can be deleted while it is being written, or overlap a restore or start
+- Where: src-tauri/src/app/commands/backups.rs:67 (create_server_backup takes neither the server's backup slot nor a restore claim)
+- What happens: automatic backups, restores and deletes hold a claim that keeps them apart (BUG-065), but a manual backup holds none. Nothing in the backend stops a delete, a restore, an automatic backup or a server start while a manual backup is copying, so the backup can end up partial or be trashed half-written.
+- Trigger: start a manual backup of a large world, then delete it, restore another backup or start the server before it finishes.
+- How to confirm: not run. Found by reading while fixing BUG-065. Check which of these the UI already blocks while it is busy.
+- Suggested test: with a manual backup in progress, delete_server_backup returns the "backup slot taken" error and leaves the folder in place.
+- Status: open
+
+## BUG-073 [medium] [likely] Saving backup settings during a restore can delete the backup being restored
+- Where: src-tauri/src/app/commands/backups.rs:91 (apply_server_backup_retention takes no claim and protects no backup); called after a settings save in src/pages/server/hooks/use-server-backup-actions.ts:179
+- What happens: saving backup settings applies retention right away. If a restore is running, the backup it reads from is not protected, so a lower limit can delete it halfway through and leave a partial world.
+- Trigger: start a restore of an old backup, then save a lower backup count or age limit before it finishes.
+- How to confirm: not run. Found by reading while fixing BUG-065.
+- Suggested test: apply_server_backup_retention during an active restore claim deletes nothing and returns an error.
+- Status: open
+
+## BUG-074 [low] [likely] A server whose port is held by another program can briefly show as online
+- Where: src-tauri/src/app/support/supervisor.rs:327 (next_state turns `starting` into `online` as soon as anything accepts on the port)
+- What happens: if another program already listens on the server's own port, mserve takes that program's answer as the server being up. The JVM then fails to bind and exits, so the server goes from online to crashed, and auto-restart can treat a boot that never worked as a crash worth retrying.
+- Trigger: a program that accepts connections on the server's configured port but doesn't answer the status check, then Start.
+- How to confirm: not run. Found by reading while fixing BUG-041.
+- Suggested test: with a foreign listener on the server's port, a start never reports `online`.
+- Status: open
+
+## BUG-075 [low] [likely] A UTF-8 BOM hides the first server.properties key from the server, but not from mserve
+- Where: src-tauri/src/app/support/server_properties.rs:168 (the BOM is stripped before the first line is parsed)
+- What happens: Java doesn't skip a UTF-8 byte order mark, so it reads the first key with the mark attached and the server doesn't see that setting. mserve strips the mark, so it shows and uses a value the server ignores.
+- Trigger: a server.properties saved as "UTF-8 with BOM" (for example by an older Notepad) whose first line is `server-port=25570`.
+- How to confirm: partly checked while fixing BUG-046: a real `java.util.Properties` returned null for the first key of such a file. The test `a_utf8_bom_is_kept_and_the_first_key_still_matches` encodes mserve's current behaviour.
+- Suggested test: after mserve sets a key that is on the first line of a file with a BOM, Java's parsing rules find that key.
+- Status: open
+
+## BUG-076 [low] [likely] The server.properties editor drops trailing spaces from values on save
+- Where: src/components/server-config-file-editor/properties-config.ts:66 (parsePropertiesMap trims each value)
+- What happens: Java keeps trailing spaces in a value, but the editor trims them on load, so it doesn't show them and a save can remove them from settings the user didn't touch.
+- Trigger: a value with a deliberate trailing space (for example in `motd`), then save any other edit.
+- How to confirm: not run. Found by reading while fixing BUG-046. Check whether an untouched line is rewritten at all. Reading `server-port=25570 ` as 25570 is intended and should stay.
+- Suggested test: saving an unrelated edit leaves a line with a trailing space byte-for-byte unchanged.
+- Status: open

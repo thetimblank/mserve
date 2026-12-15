@@ -141,6 +141,24 @@ try = ["lobby"]
 		expect(TOML.parse(save(minimal, { 'online-mode': 'false' }))['online-mode']).toBe(false);
 	});
 
+	it('refuses to save a cleared number that had a value (BUG-062)', () => {
+		const withNumbers = `show-max-players = 500\nconfig-limit = 7\n${content}`;
+
+		expect(() => save(withNumbers, { 'show-max-players': '' })).toThrow(
+			'Show max players must be a whole number.',
+		);
+		// A non-featured number, from the Advanced properties section.
+		expect(() => save(withNumbers, { 'config-limit': '' })).toThrow('Config Limit must be a valid number.');
+		expect(save(withNumbers, { 'show-max-players': '0' })).toContain('show-max-players = 0');
+	});
+
+	it('keeps a featured value that was already blank in the file (BUG-062)', () => {
+		const blank = 'show-max-players = ""\nonline-mode = ""\nbind = "0.0.0.0:25565"\n';
+
+		expect(save(blank)).toBe(blank);
+		expect(save(blank, { bind: '0.0.0.0:25577' })).toBe(blank.replace('25565', '25577'));
+	});
+
 	it('does not refuse to save when a featured enum key is missing (BUG-032)', () => {
 		const withEnum: ManagedServerConfigFileDefinition = {
 			...definition,
