@@ -435,7 +435,7 @@ export default function ServerSettingsPanel({
 
 		setIsBusy(true);
 		try {
-			const synced = await syncMserveJsonWithRepair(server.directory, () => server);
+			const synced = await syncMserveJsonWithRepair(server.directory, () => server, server.id);
 			if (!synced) {
 				toast.error('Sync cancelled. mserve.json rebuild was not completed.');
 				return;
