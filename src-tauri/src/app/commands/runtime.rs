@@ -1071,22 +1071,37 @@ pub(in crate::app) async fn get_auto_ram_plan(
     .await
 }
 
-/// True when a console command is a graceful shutdown for this server (see
-/// [`shutdown_commands_for`]), matching the frontend's `isStopCommand`. Used so a
+/// When a console command is a graceful shutdown for this server (see
+/// [`shutdown_commands_for`]), the line to send in its place; `None` for any
+/// other command. Matches the frontend's `isStopCommand`, and is used so a
 /// console-typed stop is recorded as a requested close (no crash, no
 /// auto-restart). Proxies take a trailing reason (`end <message>`); game servers
-/// only a bare `stop` (or `minecraft:stop` where the provider runs it). Matching
-/// ignores case and works on the [`normalize_console_command`] form.
-fn is_stop_command(command: &str, shutdown_commands: &[&str], is_proxy: bool) -> bool {
+/// only a bare `stop` (or `minecraft:stop` where the provider runs it).
+/// Matching ignores case and works on the [`normalize_console_command`] form;
+/// the returned line uses the provider's own spelling plus any proxy reason, so
+/// `STOP` reaches a case-sensitive vanilla console as `stop` and the server
+/// really stops instead of being force-killed later.
+fn canonical_stop_command(
+    command: &str,
+    shutdown_commands: &[&str],
+    is_proxy: bool,
+) -> Option<String> {
     let command = normalize_console_command(command);
     let word = if is_proxy {
         command.split_whitespace().next().unwrap_or_default()
     } else {
         command
     };
-    shutdown_commands
+    let canonical = shutdown_commands
         .iter()
-        .any(|candidate| candidate.eq_ignore_ascii_case(word))
+        .find(|candidate| candidate.eq_ignore_ascii_case(word))?;
+    Some(format!("{canonical}{}", &command[word.len()..]))
+}
+
+/// Test shorthand: whether [`canonical_stop_command`] reads it as a stop.
+#[cfg(test)]
+fn is_stop_command(command: &str, shutdown_commands: &[&str], is_proxy: bool) -> bool {
+    canonical_stop_command(command, shutdown_commands, is_proxy).is_some()
 }
 
 /// The console line as written to the server's stdin: surrounding whitespace
@@ -1477,8 +1492,11 @@ fn send_server_command_blocking(
 
     // A console shutdown command is a requested shutdown: mark it so the
     // supervisor treats the ensuing exit as intentional (no `crashed`, no
-    // auto-restart).
-    let is_stop = is_stop_command(&normalized, runtime.shutdown_commands, runtime.is_proxy);
+    // auto-restart). It is sent in the provider's spelling (`STOP` as `stop`).
+    let stop_line =
+        canonical_stop_command(&normalized, runtime.shutdown_commands, runtime.is_proxy);
+    let is_stop = stop_line.is_some();
+    let line = stop_line.unwrap_or(normalized);
 
     if let Some(stdin) = runtime.stdin.clone() {
         let event = is_stop.then(|| {
@@ -1489,7 +1507,7 @@ fn send_server_command_blocking(
         if let Some(event) = event {
             let _ = app.emit("server-runtime-state", event);
         }
-        return write_stdin_line(&stdin, &normalized);
+        return write_stdin_line(&stdin, &line);
     }
 
     let Some(rcon) = runtime.rcon.clone() else {
@@ -1505,7 +1523,7 @@ fn send_server_command_blocking(
     if is_stop {
         mark_stopping_if_current(processes, &key, generation, app);
     }
-    client.command(&normalized)?;
+    client.command(&line)?;
     Ok(())
 }
 
@@ -1940,6 +1958,34 @@ mod tests {
         assert!(is_stop_command("/ stop", GAME, false));
         assert!(is_stop_command(" // Stop ", GAME, false));
         assert!(is_stop_command("/ END Maintenance", BUNGEE, true));
+    }
+
+    #[test]
+    fn stop_commands_are_sent_in_the_providers_spelling() {
+        // A case-sensitive vanilla console rejects `STOP`; sending it as typed
+        // left the server running until it was force-killed.
+        assert_eq!(
+            canonical_stop_command("STOP", GAME, false).as_deref(),
+            Some("stop")
+        );
+        assert_eq!(
+            canonical_stop_command("/ Stop", GAME, false).as_deref(),
+            Some("stop")
+        );
+        assert_eq!(
+            canonical_stop_command("MINECRAFT:Stop", BUKKIT, false).as_deref(),
+            Some("minecraft:stop")
+        );
+        assert_eq!(
+            canonical_stop_command("END Back Soon", BUNGEE, true).as_deref(),
+            Some("end Back Soon")
+        );
+        assert_eq!(
+            canonical_stop_command("Shutdown", VELOCITY, true).as_deref(),
+            Some("shutdown")
+        );
+        assert_eq!(canonical_stop_command("say STOP", GAME, false), None);
+        assert_eq!(canonical_stop_command("minecraft:stop", GAME, false), None);
     }
 
     #[test]
