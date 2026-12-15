@@ -1,7 +1,7 @@
 use super::super::support::{
     apply_properties, check_managed_property, decode_properties, encode_properties_like_file,
     file_read_error, file_write_error, is_rcon_managed, keep_managed_properties,
-    not_utf8_text_error,
+    keep_rcon_credentials, not_utf8_text_error, server_key,
 };
 use super::super::{Deserialize, RuntimeState, Serialize, ServerRuntime};
 use super::{reload_whitelist_blocking, run_blocking};
@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::State;
 use tauri::ipc::Response;
 
@@ -44,6 +44,9 @@ pub(crate) struct ManagedConfigFileWritePayload {
     directory: String,
     file_name: String,
     content: String,
+    /// The text the caller read before editing it, to tell an edit from a value
+    /// that only changed on disk since.
+    loaded_content: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -128,12 +131,42 @@ pub(in crate::app) fn read_managed_server_config_file(
     })
 }
 
+/// Refuses a config file save unless the server is stopped, in the same states
+/// the settings page locks its editors in (a sleeping server can wake at any
+/// moment). A start claims the server under the runtime lock, so holding the
+/// returned guard until the file is written keeps a start from slipping in.
+fn lock_stopped_server<'a>(
+    directory: &str,
+    file_name: &str,
+    processes: &'a Processes,
+) -> Result<MutexGuard<'a, HashMap<String, ServerRuntime>>, String> {
+    let guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
+    if guard
+        .get(&server_key(directory))
+        .is_some_and(|runtime| runtime.state.is_active())
+    {
+        return Err(format!("Stop the server before changing {file_name}."));
+    }
+    Ok(guard)
+}
+
 fn write_managed_server_config_file_blocking(
     payload: ManagedConfigFileWritePayload,
     processes: &Processes,
 ) -> Result<ManagedConfigFileContent, String> {
     let (file_path, file_name) =
         resolve_managed_config_file_path(&payload.directory, &payload.file_name)?;
+    // A running server reloads a saved whitelist (below). It ignores changes to
+    // the other files, or writes its own version back over them.
+    let _stopped = if file_name == WHITELIST_FILE_NAME {
+        None
+    } else {
+        Some(lock_stopped_server(
+            &payload.directory,
+            file_name,
+            processes,
+        )?)
+    };
     // While mserve manages RCON it resets those keys on every start, so an edit
     // to them keeps the file's value and says so, rather than report a save the
     // next start would undo. This also covers an editor that loaded the file
@@ -146,6 +179,7 @@ fn write_managed_server_config_file_blocking(
             Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
             Err(err) => return Err(file_read_error(file_name, &err)),
         };
+        content = keep_rcon_credentials(&current, payload.loaded_content.as_deref(), content);
         (content, kept_warning) = keep_managed_properties(&current, content);
     }
     // Save server.properties in the encoding it already has, so a Latin-1 file
@@ -395,8 +429,8 @@ pub(in crate::app) async fn read_server_icon_source(path: String) -> Result<Resp
 mod tests {
     use super::super::new_runtime;
     use super::*;
+    use crate::app::support::StdinHandle;
     use crate::app::support::testkit::{FakeMinecraftServer, FakeServerConfig};
-    use crate::app::support::{StdinHandle, server_key};
     use crate::app::{LifecycleState, RconConfig, RuntimeServerConfig};
 
     #[test]
@@ -565,6 +599,7 @@ mod tests {
                 directory: dir.path().to_string_lossy().to_string(),
                 file_name: "server.properties".to_string(),
                 content: read.content.replace("motd=x", "motd=y"),
+                loaded_content: None,
             },
             &Processes::default(),
         )
@@ -600,6 +635,7 @@ mod tests {
                 directory: directory.to_string_lossy().to_string(),
                 file_name: file_name.to_string(),
                 content: "[]".to_string(),
+                loaded_content: None,
             },
             processes,
         )
@@ -734,24 +770,66 @@ mod tests {
             None,
         );
         save_empty_list(dir.path(), "whitelist.json", &sleeping).unwrap();
-        // Only the whitelist has a reload command.
+        // Only the whitelist has a reload command, so ops.json is refused.
         let online = tracked(
             dir.path(),
             LifecycleState::Online,
             Some(fake_rcon(&server)),
             None,
         );
-        save_empty_list(dir.path(), "ops.json", &online).unwrap();
+        save_empty_list(dir.path(), "ops.json", &online).unwrap_err();
 
         assert!(server.rcon_commands.lock().unwrap().is_empty());
     }
 
+    #[test]
+    fn a_running_server_refuses_every_config_file_but_the_whitelist() {
+        let dir = tempfile::tempdir().unwrap();
+        let locked_files = MANAGED_CONFIG_FILE_NAMES
+            .into_iter()
+            .filter(|file_name| *file_name != WHITELIST_FILE_NAME);
+        for file_name in locked_files {
+            let path = dir.path().join(file_name);
+            // The states the settings page locks the editors in.
+            for state in [
+                LifecycleState::Starting,
+                LifecycleState::Online,
+                LifecycleState::Stopping,
+                LifecycleState::RunningExternal,
+                LifecycleState::Sleeping,
+            ] {
+                std::fs::write(&path, "before").unwrap();
+                let processes = tracked(dir.path(), state, None, None);
+
+                let Err(err) = save_empty_list(dir.path(), file_name, &processes) else {
+                    panic!("{file_name} was saved while {state:?}");
+                };
+
+                assert_eq!(err, format!("Stop the server before changing {file_name}."));
+                assert_eq!(read_saved(dir.path(), file_name), "before");
+            }
+            for state in [LifecycleState::Offline, LifecycleState::Crashed] {
+                let processes = tracked(dir.path(), state, None, None);
+                save_empty_list(dir.path(), file_name, &processes).unwrap();
+            }
+        }
+    }
+
     fn save_server_properties(directory: &Path, content: &str) -> ManagedConfigFileContent {
+        save_loaded_server_properties(directory, None, content)
+    }
+
+    fn save_loaded_server_properties(
+        directory: &Path,
+        loaded: Option<&str>,
+        content: &str,
+    ) -> ManagedConfigFileContent {
         write_managed_server_config_file_blocking(
             ManagedConfigFileWritePayload {
                 directory: directory.to_string_lossy().to_string(),
                 file_name: "server.properties".to_string(),
                 content: content.to_string(),
+                loaded_content: loaded.map(str::to_string),
             },
             &Processes::default(),
         )
@@ -808,6 +886,45 @@ mod tests {
             "enable-rcon=true\nbroadcast-rcon-to-ops=false\nmotd=z\n",
         );
         assert_eq!(saved.warning, None);
+    }
+
+    #[test]
+    fn a_save_keeps_the_rcon_port_and_password_set_since_the_editor_loaded() {
+        let dir = tempfile::tempdir().unwrap();
+        let provisioned = "enable-rcon=true\nrcon.port=25580\nrcon.password=new\nmotd=x\n";
+
+        for (loaded, edited) in [
+            // Loaded before the first start: no port or password yet.
+            ("motd=x\n", "enable-rcon=true\nmotd=y\n"),
+            // Loaded with values a later start replaced.
+            (
+                "enable-rcon=true\nrcon.port=25575\nrcon.password=old\nmotd=x\n",
+                "enable-rcon=true\nrcon.port=25575\nrcon.password=old\nmotd=y\n",
+            ),
+        ] {
+            std::fs::write(dir.path().join("server.properties"), provisioned).unwrap();
+
+            let saved = save_loaded_server_properties(dir.path(), Some(loaded), edited);
+
+            let on_disk = read_saved(dir.path(), "server.properties");
+            assert_eq!(saved.content, on_disk);
+            for line in ["rcon.port=25580", "rcon.password=new", "motd=y"] {
+                assert!(on_disk.lines().any(|found| found == line), "{on_disk}");
+            }
+            assert!(!on_disk.contains("old"), "{on_disk}");
+        }
+    }
+
+    #[test]
+    fn a_save_writes_an_rcon_port_or_password_the_user_edited() {
+        let dir = tempfile::tempdir().unwrap();
+        let loaded = "enable-rcon=true\nrcon.port=25575\nrcon.password=old\n";
+        std::fs::write(dir.path().join("server.properties"), loaded).unwrap();
+
+        let edited = "enable-rcon=true\nrcon.port=25599\nrcon.password=mine\n";
+        save_loaded_server_properties(dir.path(), Some(loaded), edited);
+
+        assert_eq!(read_saved(dir.path(), "server.properties"), edited);
     }
 
     #[test]

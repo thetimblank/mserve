@@ -263,9 +263,8 @@ const DANGER_ZONE_SECTION: SectionConfig = {
 	render: (props) => <DangerZoneSection {...props} />,
 };
 
-// Sections that must be locked while the server is not offline. Config file sections
-// not in CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING (whitelist.json, help.yml, commands.yml)
-// are intentionally editable while the server is running.
+// Sections that must be locked while the server is not offline. whitelist.json is
+// intentionally editable while the server is running.
 const LOCKED_SECTION_IDS: ReadonlySet<SectionId> = new Set<SectionId>([
 	'general',
 	'server-list',

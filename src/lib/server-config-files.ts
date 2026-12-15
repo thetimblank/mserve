@@ -68,6 +68,7 @@ export type ManagedConfigFileReadPayload = {
 
 export type ManagedConfigFileWritePayload = ManagedConfigFileReadPayload & {
 	content: string;
+	loadedContent: string | null;
 };
 
 export type ManagedConfigFileReadResult = {
@@ -376,7 +377,8 @@ export const getManagedServerConfigFileKeywords = (definition: ManagedServerConf
 	);
 
 /**
- * Config files whose editor is locked while the server runs. Most are only read
+ * Config files whose editor is locked while the server runs: all but
+ * whitelist.json, matching what the backend refuses to save. Most are only read
  * at boot. The ops and ban lists are held in memory and written back on the next
  * `/op` or `/ban`, which would erase a saved edit, and unlike whitelist.json
  * (which mserve reloads after a save) the server has no command to reload them.
@@ -387,6 +389,8 @@ export const CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING: readonly ManagedServerConfi
 	'banned-ips-json',
 	'banned-players-json',
 	'bukkit-yml',
+	'help-yml',
+	'commands-yml',
 	'spigot-yml',
 	'velocity-toml',
 ];
