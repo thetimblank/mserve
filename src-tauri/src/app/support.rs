@@ -15,6 +15,7 @@ mod mserve_config;
 // (`read_secret`, `start_tunnel`, …) stay under `support::playit::`.
 mod players;
 pub(in crate::app) mod playit;
+mod ports;
 mod process;
 mod rcon;
 mod runtime_io;
@@ -45,6 +46,7 @@ pub(super) use items::*;
 pub(super) use linux_firewall::*;
 pub(super) use mserve_config::*;
 pub(super) use players::{OnlinePlayers, query_online_players};
+pub(super) use ports::{ALL_INTERFACES, can_bind_port, listen_ips_overlap, resolve_listen_ip};
 pub(super) use process::*;
 pub(super) use rcon::*;
 pub(super) use runtime_io::*;
