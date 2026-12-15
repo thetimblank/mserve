@@ -207,6 +207,77 @@ pub(in crate::app) fn read_rcon_config(directory: &Path) -> Option<RconConfig> {
     Some(RconConfig { port, password })
 }
 
+/// The keys `ensure_rcon_enabled` sets on every start, with the value it
+/// writes. mserve's console and live stats run over RCON, so any other value
+/// would be undone silently on the next start: the save commands don't write it.
+pub(in crate::app) const MSERVE_MANAGED_PROPERTIES: [(&str, &str); 2] =
+    [("enable-rcon", "true"), ("broadcast-rcon-to-ops", "false")];
+
+const MANAGED_RCON_REASON: &str =
+    "mserve manages RCON for its console and live stats, and sets it every time the server starts.";
+
+/// Refuses setting a key mserve manages to a value it would undo on the next start.
+pub(in crate::app) fn check_managed_property(key: &str, value: &str) -> Result<(), String> {
+    match MSERVE_MANAGED_PROPERTIES
+        .iter()
+        .find(|(managed, _)| managed.eq_ignore_ascii_case(key.trim()))
+    {
+        Some((managed, forced)) if !value.trim().eq_ignore_ascii_case(forced) => Err(format!(
+            "{managed} can't be set to \"{}\" here. {MANAGED_RCON_REASON}",
+            value.trim()
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The value (trimmed, possibly empty) of the last `key` entry in
+/// `server.properties` text: the one Minecraft uses when a key repeats.
+fn last_property_value(text: &str, key: &str) -> Option<String> {
+    physical_lines(text.as_bytes())
+        .filter_map(|line| line.entry)
+        .filter(|(found_key, _)| found_key.eq_ignore_ascii_case(key.as_bytes()))
+        .last()
+        .map(|(_, value)| String::from_utf8_lossy(value).into_owned())
+}
+
+/// Prepares a whole-file `server.properties` save: a key mserve manages that
+/// `next` would change to anything but the value mserve sets keeps its value
+/// from `current` (or mserve's, when the file has none). Returns the text to
+/// save and, when a key was kept, a warning saying so. A file mserve hasn't
+/// provisioned yet saves as it is when those keys are left alone.
+pub(in crate::app) fn keep_managed_properties(
+    current: &str,
+    next: String,
+) -> (String, Option<String>) {
+    let mut kept: Vec<(&str, String)> = Vec::new();
+    for (key, forced) in MSERVE_MANAGED_PROPERTIES {
+        let current_value = last_property_value(current, key);
+        let next_value = last_property_value(&next, key);
+        if next_value == current_value
+            || next_value.is_some_and(|value| value.eq_ignore_ascii_case(forced))
+        {
+            continue;
+        }
+        let value = current_value
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| forced.to_string());
+        kept.push((key, value));
+    }
+    if kept.is_empty() {
+        return (next, None);
+    }
+
+    let text = String::from_utf8_lossy(&apply_updates(next.as_bytes(), &kept)).into_owned();
+    let kept_list = kept
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join(" and ");
+    let warning =
+        format!("server.properties was saved, but mserve kept {kept_list}. {MANAGED_RCON_REASON}");
+    (text, Some(warning))
+}
+
 /// Ensures RCON is enabled with a port + password, reusing any existing valid
 /// values and only writing when something is missing/incorrect. Returns the
 /// effective config. The file is created if it does not exist yet (the server
@@ -449,6 +520,21 @@ pub(in crate::app) fn ensure_default_motd(directory: &Path, motd: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ensure_rcon_enabled_writes_every_managed_property_value() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            properties_path(dir.path()),
+            "enable-rcon=false\nbroadcast-rcon-to-ops=true\n",
+        )
+        .unwrap();
+        ensure_rcon_enabled(dir.path()).unwrap();
+        for (key, forced) in MSERVE_MANAGED_PROPERTIES {
+            assert_eq!(read_property(dir.path(), key).as_deref(), Some(forced));
+            assert!(check_managed_property(key, forced).is_ok());
+        }
+    }
 
     #[test]
     fn escape_keeps_plain_ascii() {

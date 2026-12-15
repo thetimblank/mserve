@@ -7,6 +7,20 @@ import type {
 import type { PropertyValues } from './types';
 import { parsePropertyNumber } from './utils';
 
+/**
+ * server.properties keys mserve sets on every start, because its console and
+ * live stats run over RCON (`ensure_rcon_enabled` in the backend). An edit to
+ * them would be undone silently, so the editor shows them read-only and never
+ * writes a change to them.
+ */
+const MSERVE_MANAGED_PROPERTY_KEYS: ReadonlySet<string> = new Set(['enable-rcon', 'broadcast-rcon-to-ops']);
+
+/** Matched without case, like the backend (`apply_properties`) does. */
+export const isMserveManagedPropertyKey = (key: string) => MSERVE_MANAGED_PROPERTY_KEYS.has(key.toLowerCase());
+
+export const MSERVE_MANAGED_PROPERTY_NOTE =
+	'mserve manages RCON for its console and live stats, and sets this on every start, so it is read-only here.';
+
 const isPropertiesSpace = (char: string | undefined) => char === ' ' || char === '\t' || char === '\f';
 
 /**
@@ -116,6 +130,7 @@ export const createServerPropertiesContent = (
 	const nextValues = new Map(sourceValues);
 
 	for (const [key, value] of Object.entries(values)) {
+		if (isMserveManagedPropertyKey(key)) continue;
 		nextValues.set(key, value);
 	}
 

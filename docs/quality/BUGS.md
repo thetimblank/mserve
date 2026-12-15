@@ -239,7 +239,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: set `enable-rcon=false` in the editor, save, then start.
 - How to confirm: Confirmed 2026-12-12: a server.properties saved with `enable-rcon=false` and `broadcast-rcon-to-ops=true` came back as `enable-rcon=true` and `broadcast-rcon-to-ops=false` after `ensure_rcon_enabled` (the start path). The Advanced section lists every non-featured key, the RCON keys included, as editable.
 - Suggested test: the editor renders managed RCON keys read-only, or the save rejects them with an explanation.
-- Status: open
+- Status: fixed in fix/bug-028 (tests: `the_editor_keeps_the_rcon_keys_mserve_forces_on_start_and_says_so`, `the_editor_saves_a_file_mserve_has_not_provisioned_yet`, `apply_refuses_rcon_values_mserve_would_revert_on_start` in src-tauri/src/app/commands/config_files.rs; `ensure_rcon_enabled_writes_every_managed_property_value` in src-tauri/src/app/support/server_properties.rs; "shows the RCON keys mserve forces on start as read-only, with an explanation" in src/components/server-config-file-editor/server-properties-editor.test.tsx; "keeps the RCON keys mserve manages as the file has them, ignoring edits (BUG-028)" in properties-config.test.ts)
 
 ## BUG-029 [low] [not a bug] Java download progress misses early progress events
 - Where: src/data/java-download.tsx:107 (startDownload invokes before the `java-download-progress` listener is attached; listener effect at :126)
