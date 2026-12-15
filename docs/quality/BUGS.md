@@ -487,7 +487,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: import or create a BungeeCord or Velocity proxy listening on a port other than 25565.
 - How to confirm: Confirmed 2026-12-15: `detect_default_telemetry_port` returned 25565 for a directory with `bind = "0.0.0.0:25577"` in velocity.toml, and for one with `host: 0.0.0.0:25577` in config.yml.
 - Suggested test: a directory with `velocity.toml` `bind = "0.0.0.0:25577"` (and a BungeeCord `config.yml` with `host: 0.0.0.0:25577`) detects port 25577.
-- Status: open
+- Status: fixed in fix/bug-059 (tests: `velocity_bind_is_read`, `bungeecord_listener_host_is_read`, `a_missing_config_file_has_no_bind` in src-tauri/src/app/support/proxy_config.rs; `a_proxy_port_comes_from_its_own_config_file`, `a_proxy_without_a_bind_uses_its_own_default_port` in src-tauri/src/app/support/mserve_config.rs; `a_proxy_listens_on_the_address_in_its_own_config_file` in src-tauri/src/app/support/ports.rs; `a_proxys_default_target_follows_its_own_bind` in src-tauri/src/app/support/telemetry.rs)
 
 ## BUG-060 [low] [confirmed] The telemetry test probe_is_false_for_a_closed_port is flaky
 - Where: src-tauri/src/app/support/telemetry.rs:684

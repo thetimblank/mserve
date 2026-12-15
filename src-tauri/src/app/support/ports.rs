@@ -1,5 +1,6 @@
 //! The address a server listens on, and whether the OS lets a server take a port.
 
+use super::proxy_config::ProxyKind;
 use super::sleep_listener::resolve_bind_host;
 use socket2::{Domain, Socket, Type};
 use std::io;
@@ -9,21 +10,24 @@ use std::path::Path;
 /// What a server without a `server-ip` listens on.
 pub(in crate::app) const ALL_INTERFACES: IpAddr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
 
-/// The address the server in `directory` accepts players on: its `server-ip`,
-/// or every interface. Not the telemetry host, which is only where mserve
-/// connects to (loopback for a server that listens everywhere).
+/// The address the server in `directory` accepts players on: its `server-ip` (for
+/// a proxy, the address in its own config file), or every interface. Not the
+/// telemetry host, which is only where mserve connects to (loopback for a server
+/// that listens everywhere).
 ///
-/// A proxy binds from its own config file, which mserve doesn't read. A
-/// telemetry host other than loopback is the one hint that it is pinned.
+/// For a proxy whose config file gives no answer, a telemetry host other than
+/// loopback is the one hint that it is pinned.
 pub(in crate::app) fn resolve_listen_ip(
     directory: &Path,
-    is_proxy: bool,
+    provider_name: &str,
     telemetry_host: &str,
 ) -> IpAddr {
-    let ip = if is_proxy {
-        resolve_ip(telemetry_host).filter(|ip| !ip.is_loopback())
-    } else {
-        resolve_ip(&resolve_bind_host(directory))
+    let ip = match ProxyKind::from_provider_name(provider_name) {
+        Some(proxy) => proxy
+            .read_bind(directory)
+            .and_then(|bind| resolve_ip(&bind.host))
+            .or_else(|| resolve_ip(telemetry_host).filter(|ip| !ip.is_loopback())),
+        None => resolve_ip(&resolve_bind_host(directory)),
     };
     ip.unwrap_or(ALL_INTERFACES)
 }
@@ -120,26 +124,47 @@ mod tests {
         for unpinned in ["", "server-ip=\n", "server-ip=0.0.0.0\n", "server-ip=::\n"] {
             let directory = directory_with(unpinned);
             for telemetry_host in ["127.0.0.1", "10.0.0.5"] {
-                let listen_ip = resolve_listen_ip(directory.path(), false, telemetry_host);
+                let listen_ip = resolve_listen_ip(directory.path(), "paper", telemetry_host);
                 assert!(listen_ip.is_unspecified(), "{unpinned:?}: {listen_ip}");
             }
         }
 
         let pinned = directory_with("server-ip=192.168.1.10\n");
-        let listen_ip = resolve_listen_ip(pinned.path(), false, "10.0.0.5");
+        let listen_ip = resolve_listen_ip(pinned.path(), "paper", "10.0.0.5");
         assert_eq!(listen_ip, ip("192.168.1.10"));
 
         let named = directory_with("server-ip=localhost\n");
-        assert!(resolve_listen_ip(named.path(), false, "127.0.0.1").is_loopback());
+        assert!(resolve_listen_ip(named.path(), "paper", "127.0.0.1").is_loopback());
     }
 
     #[test]
     fn a_proxy_listens_everywhere_unless_its_telemetry_host_says_otherwise() {
         // Proxies never read server.properties.
         let directory = directory_with("server-ip=192.168.1.10\n");
-        assert!(resolve_listen_ip(directory.path(), true, "127.0.0.1").is_unspecified());
-        let listen_ip = resolve_listen_ip(directory.path(), true, "10.0.0.5");
+        assert!(resolve_listen_ip(directory.path(), "velocity", "127.0.0.1").is_unspecified());
+        let listen_ip = resolve_listen_ip(directory.path(), "velocity", "10.0.0.5");
         assert_eq!(listen_ip, ip("10.0.0.5"));
+    }
+
+    #[test]
+    fn a_proxy_listens_on_the_address_in_its_own_config_file() {
+        // BUG-059
+        let directory = tempfile::tempdir().unwrap();
+        let velocity = directory.path().join("velocity.toml");
+        std::fs::write(&velocity, "bind = \"192.168.1.10:25565\"\n").unwrap();
+        for telemetry_host in ["127.0.0.1", "10.0.0.5"] {
+            let listen_ip = resolve_listen_ip(directory.path(), "velocity", telemetry_host);
+            assert_eq!(listen_ip, ip("192.168.1.10"));
+        }
+
+        // The file also wins when it says "every interface".
+        std::fs::write(&velocity, "bind = \"[::]:25565\"\n").unwrap();
+        assert!(resolve_listen_ip(directory.path(), "velocity", "10.0.0.5").is_unspecified());
+
+        let config = "listeners:\n- host: 127.0.0.1:25577\n";
+        std::fs::write(directory.path().join("config.yml"), config).unwrap();
+        let listen_ip = resolve_listen_ip(directory.path(), "bungeecord", "127.0.0.1");
+        assert_eq!(listen_ip, ip("127.0.0.1"));
     }
 
     #[test]
