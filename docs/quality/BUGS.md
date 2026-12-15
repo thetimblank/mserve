@@ -471,7 +471,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: upload a replacement world while something holds a handle inside the staging folder, or quit mid-upload.
 - How to confirm: not run. Found while fixing BUG-017.
 - Suggested test: when the rename fails, the original world is still in place (rename the old world aside first and roll back on failure), and a stale `.mserve-upload` folder is removed on the next upload or scan.
-- Status: open
+- Status: fixed in fix/bug-017 (PR #90): uploads now move the old items aside and roll back on failure (`a_failed_install_puts_every_replaced_item_back`)
 
 ## BUG-058 [low] [likely] All servers share one storage-limit toast, so one server's failure replaces another's
 - Where: src/components/server-runtime-monitor.tsx:311, src/pages/server/hooks/use-server-backup-actions.ts:83 and :246, src/pages/server/server-backups-tab.tsx:328 (all use the fixed id `backup-storage-limit`)
@@ -495,4 +495,36 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: `cargo test` with many tests running in parallel.
 - How to confirm: not run. Seen once as an intermittent pre-push failure.
 - Suggested test: probe a port that is reserved but not listening (for example a bound socket that never calls listen), or retry with a fresh port before failing.
+- Status: open
+
+## BUG-061 [medium] [likely] Some Velocity defaults shown in the velocity.toml editor are wrong
+- Where: src/lib/server-config-files.ts:177 (VELOCITY_FEATURED_PROPERTIES: `bind` default `0.0.0.0:25577` at :214, `log-player-connections` default `false` at :196, the motd default)
+- What happens: `bind` defaults to `0.0.0.0:25577`, which is BungeeCord's port, while Velocity's own default is `0.0.0.0:25565`. `log-player-connections` is shown as off, though Velocity defaults it to on, and the motd default lacks Velocity's colour (`<#09add3>`). Before BUG-032's fix, saving any edit to a velocity.toml without `bind` silently moved the proxy to port 25577. Since that fix, a missing key keeps Velocity's real default, but the editor still shows the wrong value for it.
+- Trigger: open a velocity.toml that lacks `bind` or `log-player-connections` in the editor.
+- How to confirm: not run. Found while fixing BUG-032; the Velocity defaults were recalled, not checked against Velocity's source.
+- Suggested test: the Velocity featured definitions' defaults match Velocity's generated velocity.toml.
+- Status: open
+
+## BUG-062 [low] [likely] Clearing a number field in velocity.toml saves 0
+- Where: src/components/server-config-file-editor/toml-config.ts (number branch of the featured-property save), src/components/server-config-file-editor/utils.ts (parsePropertyNumber turns `''` into `0`)
+- What happens: the Velocity version of BUG-033. Clearing a number field whose key is in the file (for example `show-max-players = 500`) saves `show-max-players = 0` with no error.
+- Trigger: clear a featured number field in the velocity.toml editor and save.
+- How to confirm: not run. Found while fixing BUG-032.
+- Suggested test: clearing a present number key either keeps the old value or refuses the save with a message; it is never written as `0`.
+- Status: open
+
+## BUG-063 [low] [likely] Fabric modpack server jars are downloaded without a checksum
+- Where: src-tauri/src/app/commands/modpack.rs:190 (install_fabric_loader passes `None` to download_to_file)
+- What happens: the Fabric server launcher jar for a modpack is downloaded unverified. src-tauri/CLAUDE.md asks for the provider's published hash whenever there is one.
+- Trigger: install any Fabric modpack.
+- How to confirm: not run. Found while fixing BUG-024. First check whether Fabric's meta API publishes a hash for the generated server jar; if it doesn't, close this as won't-fix.
+- Suggested test: if a hash is published, the Fabric server jar download passes it as a `Checksum`.
+- Status: open
+
+## BUG-064 [low] [likely] nogui boot recovery silently does nothing when no Java executable resolves
+- Where: src/lib/server-start-recovery.ts:145–174 (the nogui step marks itself attempted and clears its error flag before checking `executablePath`)
+- What happens: if no Java executable resolves, the nogui step is used up and its error flag cleared, but no retry happens and nothing is reported. The server stays crashed with no explanation of the nogui problem.
+- Trigger: a nogui "unrecognized option" boot failure on a server whose Java path no longer resolves.
+- How to confirm: not run. Found while fixing BUG-027.
+- Suggested test: a nogui failure with no resolvable Java reports a message (or leaves the step available) instead of returning silently.
 - Status: open
