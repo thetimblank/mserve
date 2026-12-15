@@ -211,7 +211,7 @@ pub(in crate::app) fn read_footprint(
     let mod_count = count("mods");
     let max_players = directory
         .and_then(|dir| read_property(dir, "max-players"))
-        .and_then(|value| value.trim().parse::<u32>().ok());
+        .and_then(|value| value.parse::<u32>().ok());
 
     ServerFootprint {
         kind: server_kind(provider_name, mod_count, modpack_hint),
