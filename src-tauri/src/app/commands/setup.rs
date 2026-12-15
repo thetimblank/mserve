@@ -141,6 +141,7 @@ pub(in crate::app) fn initialize_server(
         tunnel_id: None,
         tunnel_address: None,
         upnp_enabled: false,
+        rcon_enabled: true,
     };
 
     write_synced_mserve_json(&directory, &config)?;
@@ -430,6 +431,7 @@ pub(in crate::app) fn repair_server_mserve_json(
             .as_ref()
             .and_then(|config| config.tunnel_address.clone()),
         upnp_enabled: existing.as_ref().is_some_and(|config| config.upnp_enabled),
+        rcon_enabled: existing.as_ref().is_none_or(|config| config.rcon_enabled),
     };
 
     write_synced_mserve_json(&directory_path, &config)?;

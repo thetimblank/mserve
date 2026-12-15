@@ -9,6 +9,7 @@ import {
 } from '@/lib/server-config-files';
 import {
 	createServerPropertiesContent,
+	isMserveManagedPropertyKey,
 	parsePropertiesMap,
 	parseServerPropertiesEditorState,
 	serializePropertiesMap,
@@ -359,6 +360,37 @@ describe('createServerPropertiesContent (characterization)', () => {
 			createServerPropertiesContent(sourceValues, { ...values, ...patch }, serverProperties());
 		expect(linesOf(save({ 'white-list': 'true' }))).toContain('difficulty=7');
 		expect(linesOf(save({ difficulty: 'normal' }))).toContain('difficulty=normal');
+	});
+	it('keeps the RCON keys mserve manages as the file has them, ignoring edits (BUG-028)', () => {
+		const withRcon = `${FULL_FILE}\nenable-rcon=true\nbroadcast-rcon-to-ops=false`;
+		const { sourceValues, values } = parseServerPropertiesEditorState(
+			withRcon,
+			serverProperties().featuredProperties,
+		);
+		const lines = linesOf(
+			createServerPropertiesContent(
+				sourceValues,
+				{ ...values, 'enable-rcon': 'false', 'broadcast-rcon-to-ops': 'true', 'level-name': 'other' },
+				serverProperties(),
+			),
+		);
+		expect(lines).toContain('enable-rcon=true');
+		expect(lines).toContain('broadcast-rcon-to-ops=false');
+		expect(lines).toContain('level-name=other');
+		expect(isMserveManagedPropertyKey('Enable-RCON')).toBe(true);
+		expect(isMserveManagedPropertyKey('rcon.port')).toBe(false);
+
+		// With RCON turned off for the server, they save like any other key.
+		const unmanaged = linesOf(
+			createServerPropertiesContent(
+				sourceValues,
+				{ ...values, 'enable-rcon': 'false', 'broadcast-rcon-to-ops': 'true' },
+				serverProperties(),
+				false,
+			),
+		);
+		expect(unmanaged).toContain('enable-rcon=false');
+		expect(unmanaged).toContain('broadcast-rcon-to-ops=true');
 	});
 });
 
