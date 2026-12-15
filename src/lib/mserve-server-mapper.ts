@@ -102,9 +102,12 @@ export const buildCreatedServer = (form: ServerSetupFormData, result: InitServer
 	created_at: new Date().toISOString(),
 });
 
-/** The server fields mserve.json owns, from an already-sanitized synced config. */
+/**
+ * The server fields mserve.json owns, from an already-sanitized synced config.
+ * Not the id: a copied or restored file can hold another one, and adopting it
+ * would orphan the server's network membership and routes.
+ */
 export const mapSyncedConfigToServer = (config: SyncedMserveConfig) => ({
-	id: config.id,
 	file: config.file,
 	ram: config.ram,
 	ram_mode: normalizeRamMode(config.ram_mode),
@@ -130,4 +133,5 @@ export const mapSyncedConfigToServer = (config: SyncedMserveConfig) => ({
 export const buildImportedServer = (result: InitServerIdentity, config: SyncedMserveConfig): Server => ({
 	...buildServerShell(result.directory),
 	...mapSyncedConfigToServer(config),
+	id: config.id,
 });

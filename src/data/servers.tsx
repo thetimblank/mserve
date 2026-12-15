@@ -438,13 +438,17 @@ export const ServersProvider: React.FC<{ children: React.ReactNode }> = ({ child
 		let active = true;
 
 		const syncServerFromDisk = async (server: Server) => {
-			const synced = await syncMserveJsonWithRepair(server.directory, (fallback) => ({
-				...server,
-				file: server.file || fallback.file,
-				provider: server.provider ?? createProvider(fallback.provider),
-				telemetry_host: server.telemetry_host ?? fallback.telemetry_host,
-				telemetry_port: server.telemetry_port ?? fallback.telemetry_port,
-			}));
+			const synced = await syncMserveJsonWithRepair(
+				server.directory,
+				(fallback) => ({
+					...server,
+					file: server.file || fallback.file,
+					provider: server.provider ?? createProvider(fallback.provider),
+					telemetry_host: server.telemetry_host ?? fallback.telemetry_host,
+					telemetry_port: server.telemetry_port ?? fallback.telemetry_port,
+				}),
+				server.id,
+			);
 			if (!synced) {
 				toast.error(`Skipped rebuild for ${server.name} because setup was cancelled.`);
 				return;
@@ -456,7 +460,6 @@ export const ServersProvider: React.FC<{ children: React.ReactNode }> = ({ child
 				file: config.file,
 			});
 			const changed =
-				server.id !== config.id ||
 				server.file !== config.file ||
 				server.ram !== config.ram ||
 				server.ram_mode !== normalizeRamMode(config.ram_mode) ||

@@ -61,6 +61,54 @@ describe('ServersProvider disk sync', () => {
 		});
 	});
 
+	it('keeps the stored ids when mserve.json files hold other ones, while applying their settings', async () => {
+		// A copied folder: both files hold the same id, and neither matches the store.
+		window.localStorage.setItem(STORAGE_KEY, JSON.stringify([storedServer('a', 2), storedServer('b', 2)]));
+		const sentIds: unknown[] = [];
+		mockInvoke('sync_server_mserve_json', (args) => {
+			sentIds.push(args?.id);
+			return { status: 'synced', message: '', updated: false, config: diskConfig('file-id', 8) };
+		});
+
+		const wrapper = ({ children }: { children: React.ReactNode }) => <ServersProvider>{children}</ServersProvider>;
+		const { result } = renderHook(() => useServers(), { wrapper });
+
+		await waitFor(() => {
+			expect(result.current.servers.map((server) => server.ram)).toEqual([8, 8]);
+		});
+		expect(result.current.servers.map((server) => server.id)).toEqual(['a', 'b']);
+		// The backend puts these into the files, which telemetry is recorded under.
+		expect(sentIds).toEqual(['a', 'b']);
+	});
+
+	it('changes nothing when only the id in mserve.json differs', async () => {
+		window.localStorage.setItem(STORAGE_KEY, JSON.stringify([storedServer('a', 2), storedServer('b', 2)]));
+		// Only `b` gets new settings, which marks when the sync of `a` is over.
+		mockInvoke('sync_server_mserve_json', (args) => ({
+			status: 'synced',
+			message: '',
+			updated: false,
+			config: diskConfig('file-id', String(args?.directory).endsWith('/b') ? 8 : 2),
+		}));
+
+		const seen = new Set<Server>();
+		const wrapper = ({ children }: { children: React.ReactNode }) => <ServersProvider>{children}</ServersProvider>;
+		const { result } = renderHook(
+			() => {
+				const { servers } = useServers();
+				if (servers[0]) seen.add(servers[0]);
+				return servers;
+			},
+			{ wrapper },
+		);
+
+		await waitFor(() => {
+			expect(result.current[1]?.ram).toBe(8);
+		});
+		expect(seen.size).toBe(1);
+		expect(result.current[0].id).toBe('a');
+	});
+
 	it('keeps the server id when mserve.json is rebuilt through the repair dialog', async () => {
 		window.localStorage.setItem(STORAGE_KEY, JSON.stringify([storedServer('a', 2)]));
 		mockInvoke('sync_server_mserve_json', () => ({

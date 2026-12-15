@@ -66,8 +66,8 @@ export type RepairMserveJsonPayload = MserveRepairPayload;
 
 export type PromptMserveRepairOptions = RepairMserveJsonPayload;
 
-const syncServerMserveJson = (directory: string) =>
-	invoke<SyncMserveJsonResult>('sync_server_mserve_json', { directory });
+const syncServerMserveJson = (directory: string, id?: string) =>
+	invoke<SyncMserveJsonResult>('sync_server_mserve_json', { directory, id });
 
 const repairServerMserveJson = (payload: RepairMserveJsonPayload) =>
 	invoke<SyncMserveJsonResult>('repair_server_mserve_json', { payload });
@@ -104,12 +104,14 @@ export type SyncedMserveJson = {
  * Syncs a server's mserve.json and, when it needs setup, asks the user to
  * rebuild it through the repair dialog, prefilled by `prefill` (given the
  * backend's fallback config). Resolves `null` when the user cancels the repair.
+ * Pass `knownId` for a server mserve already has: the file then takes that id.
  */
 export const syncMserveJsonWithRepair = async (
 	directory: string,
 	prefill: (fallback: SyncedMserveConfig) => MserveRepairPrefill,
+	knownId?: string,
 ): Promise<SyncedMserveJson | null> => {
-	let synced = await syncServerMserveJson(directory);
+	let synced = await syncServerMserveJson(directory, knownId);
 	let repaired = false;
 
 	if (synced.status === 'needs_setup') {
