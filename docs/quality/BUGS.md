@@ -471,7 +471,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: upload a replacement world while something holds a handle inside the staging folder, or quit mid-upload.
 - How to confirm: not run. Found while fixing BUG-017.
 - Suggested test: when the rename fails, the original world is still in place (rename the old world aside first and roll back on failure), and a stale `.mserve-upload` folder is removed on the next upload or scan.
-- Status: open
+- Status: fixed in fix/bug-017 (PR #90): uploads now move the old items aside and roll back on failure (`a_failed_install_puts_every_replaced_item_back`)
 
 ## BUG-058 [low] [likely] All servers share one storage-limit toast, so one server's failure replaces another's
 - Where: src/components/server-runtime-monitor.tsx:311, src/pages/server/hooks/use-server-backup-actions.ts:83 and :246, src/pages/server/server-backups-tab.tsx:328 (all use the fixed id `backup-storage-limit`)
@@ -495,4 +495,92 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: `cargo test` with many tests running in parallel.
 - How to confirm: not run. Seen once as an intermittent pre-push failure.
 - Suggested test: probe a port that is reserved but not listening (for example a bound socket that never calls listen), or retry with a fresh port before failing.
+- Status: open
+
+## BUG-061 [medium] [likely] Some Velocity defaults shown in the velocity.toml editor are wrong
+- Where: src/lib/server-config-files.ts:177 (VELOCITY_FEATURED_PROPERTIES: `bind` default `0.0.0.0:25577` at :214, `log-player-connections` default `false` at :196, the motd default)
+- What happens: `bind` defaults to `0.0.0.0:25577`, which is BungeeCord's port, while Velocity's own default is `0.0.0.0:25565`. `log-player-connections` is shown as off, though Velocity defaults it to on, and the motd default lacks Velocity's colour (`<#09add3>`). Before BUG-032's fix, saving any edit to a velocity.toml without `bind` silently moved the proxy to port 25577. Since that fix, a missing key keeps Velocity's real default, but the editor still shows the wrong value for it.
+- Trigger: open a velocity.toml that lacks `bind` or `log-player-connections` in the editor.
+- How to confirm: not run. Found while fixing BUG-032; the Velocity defaults were recalled, not checked against Velocity's source.
+- Suggested test: the Velocity featured definitions' defaults match Velocity's generated velocity.toml.
+- Status: open
+
+## BUG-062 [low] [likely] Clearing a number field in velocity.toml saves 0
+- Where: src/components/server-config-file-editor/toml-config.ts (number branch of the featured-property save), src/components/server-config-file-editor/utils.ts (parsePropertyNumber turns `''` into `0`)
+- What happens: the Velocity version of BUG-033. Clearing a number field whose key is in the file (for example `show-max-players = 500`) saves `show-max-players = 0` with no error.
+- Trigger: clear a featured number field in the velocity.toml editor and save.
+- How to confirm: not run. Found while fixing BUG-032.
+- Suggested test: clearing a present number key either keeps the old value or refuses the save with a message; it is never written as `0`.
+- Status: open
+
+## BUG-063 [low] [likely] Fabric modpack server jars are downloaded without a checksum
+- Where: src-tauri/src/app/commands/modpack.rs:190 (install_fabric_loader passes `None` to download_to_file)
+- What happens: the Fabric server launcher jar for a modpack is downloaded unverified. src-tauri/CLAUDE.md asks for the provider's published hash whenever there is one.
+- Trigger: install any Fabric modpack.
+- How to confirm: not run. Found while fixing BUG-024. First check whether Fabric's meta API publishes a hash for the generated server jar; if it doesn't, close this as won't-fix.
+- Suggested test: if a hash is published, the Fabric server jar download passes it as a `Checksum`.
+- Status: open
+
+## BUG-064 [low] [likely] nogui boot recovery silently does nothing when no Java executable resolves
+- Where: src/lib/server-start-recovery.ts:145–174 (the nogui step marks itself attempted and clears its error flag before checking `executablePath`)
+- What happens: if no Java executable resolves, the nogui step is used up and its error flag cleared, but no retry happens and nothing is reported. The server stays crashed with no explanation of the nogui problem.
+- Trigger: a nogui "unrecognized option" boot failure on a server whose Java path no longer resolves.
+- How to confirm: not run. Found while fixing BUG-027.
+- Suggested test: a nogui failure with no resolvable Java reports a message (or leaves the step available) instead of returning silently.
+- Status: open
+
+## BUG-065 [medium] [likely] A backup can be deleted while it is being restored from or written to
+- Where: src-tauri/src/app/commands/backups.rs:137 (delete_server_backup takes no restore claim and doesn't check for a running automatic backup)
+- What happens: deleting a backup in the middle of a restore from it, or while an automatic backup is still writing it, trashes the folder under the running operation. The restore can then fail halfway or bring back a partial world.
+- Trigger: start a restore (or let an automatic backup start), then delete that backup from the list before it finishes.
+- How to confirm: not run. Found while fixing BUG-026.
+- Suggested test: delete_server_backup on a backup with an active restore claim (or an in-progress automatic backup) returns an error and leaves the folder in place.
+- Status: open
+
+## BUG-066 [low] [likely] A symlink or junction inside .backups passes the backup path guard and acts on its target
+- Where: src-tauri/src/app/commands/backups.rs:16 (resolve_backup_inside_root canonicalizes before checking)
+- What happens: a link inside `.backups` that points at another backup canonicalizes to that backup, so it passes the guard. Delete or lock then acts on the target, which may be a locked backup, instead of the link.
+- Trigger: a symlink or junction created by hand inside `.backups`.
+- How to confirm: not run. Found while fixing BUG-026.
+- Suggested test: delete or lock on a link inside `.backups` either refuses or acts on the link only, never on its target.
+- Status: open
+
+## BUG-067 [low] [likely] Deleting or locking a backup skips the proxy check that create and restore have
+- Where: src-tauri/src/app/commands/backups.rs:137 (delete_server_backup) and :156 (set_server_backup_locked); create and restore call `ensure_not_proxy` at :46 and :116
+- What happens: proxies have no backups in the UI, but these two commands accept a proxy's directory over IPC, unlike create and restore.
+- Trigger: an IPC call to either command with a proxy server's directory.
+- How to confirm: not run. Found while fixing BUG-026.
+- Suggested test: both commands return the proxy error for a proxy directory.
+- Status: open
+
+## BUG-068 [low] [likely] A failed loader install can hide the real error behind stderr warnings
+- Where: src-tauri/src/app/commands/loader_install.rs:88 (the error shows the last 5 lines of stdout followed by all of stderr)
+- What happens: when the Forge or NeoForge installer fails, the message joins stdout's tail and stderr. Many stderr warnings can push the real error, which the installer prints last on stdout, out of view.
+- Trigger: an installer run that prints many warnings to stderr and then fails.
+- How to confirm: not run. Found while fixing BUG-023.
+- Suggested test: with noisy stderr and a final stdout error line, the reported message includes that stdout line.
+- Status: open
+
+## BUG-069 [low] [likely] Saving server settings can drop a runtime entry whose exited child isn't reaped yet
+- Where: src-tauri/src/app/commands/settings.rs:140 (liveness check `try_wait() == Ok(None)`, the same pattern BUG-021 fixed in the start path)
+- What happens: a child that exited but wasn't reaped by its supervisor looks gone, so update_server_settings can remove its entry. The supervisor then skips its terminal handling (event, on-close backup, `release_child_from_app_lifetime` on Linux). Mostly masked, because the state stays Online/Stopping until the supervisor reaps.
+- Trigger: save settings in the moment between a server's exit and its supervisor's next poll.
+- How to confirm: not run. Found while fixing BUG-021.
+- Suggested test: with an exited but unreaped child, saving settings leaves the entry in place.
+- Status: open
+
+## BUG-070 [medium] [likely] mserve reads the first value of a repeated server.properties key, but Minecraft uses the last
+- Where: src-tauri/src/app/support/server_properties.rs:183 (read_property returns the first non-empty value); used by ensure_rcon_enabled, read_rcon_config and the rcon.port / rcon.password reads
+- What happens: with `enable-rcon=true` followed later by `enable-rcon=false`, mserve sees RCON as on and skips its write, but the server reads `false` and starts with RCON off, so the console and live stats don't work. The same applies to the RCON port and password.
+- Trigger: a server.properties with a key repeated (hand-edited, or merged by a tool).
+- How to confirm: not run. Found while fixing BUG-028.
+- Suggested test: read_property on a file with a repeated key returns the last value.
+- Status: open
+
+## BUG-071 [low] [likely] An editor opened before a start can write back the old RCON port and password
+- Where: src-tauri/src/app/commands/config_files.rs (whole-file save of server.properties); src-tauri/src/app/support/server_properties.rs (ensure_rcon_enabled sets rcon.port / rcon.password on start)
+- What happens: if the server.properties editor loaded the file before a start provisioned RCON, saving it afterwards writes the old (or missing) port and password back. mserve's stored RCON settings then no longer match the file until the next start.
+- Trigger: open the server.properties editor, start the server, then save the editor.
+- How to confirm: not run. Found while fixing BUG-028.
+- Suggested test: a whole-file save keeps the on-disk rcon.port / rcon.password when the edited text still has the values it loaded.
 - Status: open
