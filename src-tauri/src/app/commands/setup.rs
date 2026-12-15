@@ -255,6 +255,7 @@ pub(in crate::app) fn import_server(directory: String) -> Result<InitServerResul
 #[tauri::command]
 pub(in crate::app) fn sync_server_mserve_json(
     directory: String,
+    id: Option<String>,
 ) -> Result<SyncMserveJsonResult, String> {
     let directory_str = directory.trim();
     if directory_str.is_empty() {
@@ -299,7 +300,12 @@ pub(in crate::app) fn sync_server_mserve_json(
         });
     }
 
-    let normalized = sanitize_mserve_value_config(&directory_path, &object);
+    let mut normalized = sanitize_mserve_value_config(&directory_path, &object);
+    // The app's id for a known server wins, as in a repair: telemetry is
+    // recorded under the file's id and read back by the app's.
+    if let Some(id) = id.filter(|value| !value.trim().is_empty()) {
+        normalized.id = id;
+    }
     let normalized_json = synced_mserve_json_string(&normalized, &object)?;
 
     let existing_trimmed = raw.trim();
@@ -547,6 +553,34 @@ mod tests {
 
         let result = repair_server_mserve_json(repair_payload(root.path(), None)).unwrap();
         assert_eq!(result.config.unwrap().id, "on-disk-id");
+    }
+
+    #[test]
+    fn sync_writes_the_supplied_id_over_a_different_one_only_once() {
+        let root = tempfile::tempdir().unwrap();
+        repair_server_mserve_json(repair_payload(root.path(), Some("copied-id"))).unwrap();
+        let directory = root.path().to_string_lossy().to_string();
+        let sync = || {
+            let result =
+                sync_server_mserve_json(directory.clone(), Some("stored-id".to_string())).unwrap();
+            (result.config.unwrap().id, result.updated)
+        };
+
+        assert_eq!(sync(), ("stored-id".to_string(), true));
+        assert_eq!(written_id(root.path()), "stored-id");
+        assert_eq!(sync(), ("stored-id".to_string(), false));
+    }
+
+    #[test]
+    fn sync_without_a_supplied_id_keeps_the_one_on_disk() {
+        let root = tempfile::tempdir().unwrap();
+        repair_server_mserve_json(repair_payload(root.path(), Some("on-disk-id"))).unwrap();
+
+        let directory = root.path().to_string_lossy().to_string();
+        let result = sync_server_mserve_json(directory, None).unwrap();
+        assert_eq!(result.config.unwrap().id, "on-disk-id");
+        assert!(!result.updated);
+        assert_eq!(written_id(root.path()), "on-disk-id");
     }
 
     #[test]
