@@ -3,15 +3,23 @@
 //! so these servers are installed in place and then adopted by
 //! `initialize_server`, like a modpack.
 
-use super::super::support::{Checksum, download_to_file, http_client, no_window_command};
+use super::super::support::{
+    BoundedOutput, Checksum, download_to_file, http_client, no_window_command, output_with_timeout,
+};
 use super::providers::{forge_installer, resolve_vanilla};
 use super::run_blocking;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+/// Upper bound on one Forge/NeoForge installer run. It downloads the vanilla
+/// jar and every library itself (each connection already times out after a
+/// few seconds), so this is generous for slow connections; it only exists so a
+/// hung JVM or processor step can't block the wizard forever.
+const LOADER_INSTALLER_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 // ---------------------------------------------------------------------------
 // Shared with the modpack installer
@@ -65,18 +73,46 @@ pub(in crate::app) fn run_loader_installer(
         |_, _| {},
     )?;
 
-    let output = no_window_command(java)
-        .arg("-jar")
-        .arg(&installer_path)
-        .arg("--installServer")
-        .arg(directory)
-        .current_dir(directory)
-        .output()
-        .map_err(|err| format!("Failed to run the {display_name} installer: {err}"))?;
+    let result = run_installer_process(
+        no_window_command(java)
+            .arg("-jar")
+            .arg(&installer_path)
+            .arg("--installServer")
+            .arg(directory)
+            .current_dir(directory),
+        display_name,
+        LOADER_INSTALLER_TIMEOUT,
+    );
 
     // Best-effort cleanup of installer artifacts regardless of outcome.
     let _ = fs::remove_file(&installer_path);
     let _ = fs::remove_file(directory.join("mserve-loader-installer.jar.log"));
+    result?;
+
+    Ok(LoaderInstall {
+        provider_name: provider_name.to_string(),
+        loader_version: loader_version.to_string(),
+        file: resolve_post_install_launch_file(directory),
+    })
+}
+
+/// Runs the installer process, killing it once `timeout` passes, and turns a
+/// failure into a short message with the last few lines it printed.
+fn run_installer_process(
+    command: &mut Command,
+    display_name: &str,
+    timeout: Duration,
+) -> Result<(), String> {
+    let output = match output_with_timeout(command, timeout)
+        .map_err(|err| format!("Failed to run the {display_name} installer: {err}"))?
+    {
+        BoundedOutput::Finished(output) => output,
+        BoundedOutput::TimedOut => {
+            return Err(format!(
+                "The {display_name} installer took too long and was stopped. Try again, or pick a different {display_name} version if it keeps happening."
+            ));
+        }
+    };
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -93,12 +129,7 @@ pub(in crate::app) fn run_loader_installer(
             .join(" | ");
         return Err(format!("The {display_name} installer failed: {tail}"));
     }
-
-    Ok(LoaderInstall {
-        provider_name: provider_name.to_string(),
-        loader_version: loader_version.to_string(),
-        file: resolve_post_install_launch_file(directory),
-    })
+    Ok(())
 }
 
 /// After a Forge/NeoForge install: modern versions launch through an argfile
@@ -265,6 +296,66 @@ fn install_loader_server_blocking(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
+
+    /// A harmless child that runs for ~30s and prints a little, on every OS.
+    fn long_running_command() -> Command {
+        if cfg!(windows) {
+            let mut command = no_window_command("ping");
+            command.args(["-n", "30", "127.0.0.1"]);
+            command
+        } else {
+            let mut command = no_window_command("sh");
+            command.args(["-c", "echo installing; sleep 30"]);
+            command
+        }
+    }
+
+    #[test]
+    fn hung_installer_is_stopped_after_the_timeout() {
+        let started = Instant::now();
+        let result = run_installer_process(
+            &mut long_running_command(),
+            "Forge",
+            Duration::from_millis(500),
+        );
+        let error = result.unwrap_err();
+        assert!(error.contains("took too long"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(15));
+    }
+
+    #[test]
+    fn hung_installer_timeout_still_cleans_up_the_fresh_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("server");
+        let result = install_into_fresh_directory(&directory, || {
+            fs::write(directory.join("half-installed.jar"), b"x").unwrap();
+            run_installer_process(
+                long_running_command().current_dir(&directory),
+                "NeoForge",
+                Duration::from_millis(500),
+            )
+        });
+        assert!(result.unwrap_err().contains("took too long"));
+        assert!(!directory.exists());
+    }
+
+    #[test]
+    fn failed_installer_reports_its_last_output_lines() {
+        let mut command = if cfg!(windows) {
+            let mut command = no_window_command("cmd");
+            command.args(["/C", "echo library download failed & exit 3"]);
+            command
+        } else {
+            let mut command = no_window_command("sh");
+            command.args(["-c", "echo library download failed; exit 3"]);
+            command
+        };
+        let error =
+            run_installer_process(&mut command, "Forge", Duration::from_secs(60)).unwrap_err();
+        assert!(error.starts_with("The Forge installer failed:"), "{error}");
+        assert!(error.contains("library download failed"), "{error}");
+    }
 
     #[test]
     fn fresh_directory_install_cleans_up_on_failure() {
