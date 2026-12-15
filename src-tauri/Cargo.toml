@@ -58,10 +58,13 @@ sha2 = "0.10"
 md-5 = "0.10"
 base64 = "0.22"
 igd-next = "0.18"
+# Binds a candidate port with the socket options the JVM uses (see support/ports.rs).
+socket2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Networking_WinSock",
     "Win32_System_JobObjects",
 ] }
 
