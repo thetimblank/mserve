@@ -625,3 +625,99 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: not run. Found by reading while fixing BUG-046. Check whether an untouched line is rewritten at all. Reading `server-port=25570 ` as 25570 is intended and should stay.
 - Suggested test: saving an unrelated edit leaves a line with a trailing space byte-for-byte unchanged.
 - Status: open
+
+## BUG-077 [low] [likely] A stray space after `server-port` makes mserve and Minecraft use different ports
+- Where: src-tauri/src/app/support/server_properties.rs (read_property ignores spaces around a value; ensure_rcon_enabled already rewrites padded RCON keys on start)
+- What happens: mserve reads `server-port=25570 ` as 25570 on purpose, but Minecraft doesn't trim it and falls back to 25565. mserve then checks a port the server isn't on, so the server probably stays in `starting`.
+- Trigger: a server.properties with a space after the port, then Start.
+- How to confirm: not run as a whole. Found while fixing BUG-046.
+- Suggested test: starting with `server-port=25570 ` rewrites the line as `server-port=25570` and leaves every other line unchanged.
+- Status: open. Decided: mserve removes the space on start.
+
+## BUG-078 [low] [likely] Clearing an op's level in the ops.json editor saves 0
+- Where: src/components/server-config-file-editor/json-config.ts (parseJsonCellValue)
+- What happens: the JSON version of BUG-062. `Number('')` is 0, so a cleared number cell is saved as 0 with no error.
+- Trigger: clear the level of an entry in the ops.json editor and save.
+- How to confirm: not run. Found by reading while fixing BUG-062.
+- Suggested test: saving a cleared number cell that had a value is refused with a message naming it.
+- Status: open
+
+## BUG-079 [low] [likely] A blocked config save is easy to miss
+- Where: src/components/server-config-file-editor/ (validation errors show only at the bottom of the editor)
+- What happens: when a save is refused because a field is invalid, the message appears below the form. On a long form with the field further up, nothing visible happens after clicking Save.
+- Trigger: clear `server-port` near the top of a long server.properties form and click Save.
+- How to confirm: not run. Found by reading while fixing BUG-033. BUG-043's fix adds a toast for failed saves, so check what is left.
+- Suggested test: a save refused by validation shows a message that doesn't depend on the scroll position.
+- Status: open
+
+## BUG-080 [low] [likely] Velocity's `bind` can be cleared and saved as an empty address
+- Where: src/components/server-config-file-editor/toml-config.ts; VELOCITY_FEATURED_PROPERTIES in src/lib/server-config-files.ts
+- What happens: `bind` is a text field without validation, so clearing it saves `bind = ""`. Velocity probably refuses to start with that.
+- Trigger: clear the Bind field in the velocity.toml editor and save.
+- How to confirm: not run. Found by reading while fixing BUG-062. Check what Velocity does with an empty `bind`.
+- Suggested test: saving a cleared `bind` that had a value is refused with a message naming it.
+- Status: open
+
+## BUG-081 [low] [likely] Importing a copied server folder says "has been imported" but adds nothing
+- Where: src/data/servers.tsx (addServer ignores a server whose id is already listed); src/components/import-server.tsx (checks only for a duplicate directory)
+- What happens: a copied folder carries the original's id in its mserve.json. While the original is still listed, the import is dropped but reported as a success.
+- Trigger: copy a server's folder, then import the copy.
+- How to confirm: not run. Found by reading while fixing BUG-056.
+- Suggested test: importing a folder whose id is already in use adds it under a new id.
+- Status: open
+
+## BUG-082 [medium] [likely] Saving a new BungeeCord proxy's settings can reset its port to 25565
+- Where: src/lib/mserve-server-mapper.ts (buildCreatedServer hardcodes 25565)
+- What happens: the backend saves a new BungeeCord or Waterfall proxy with its real default, 25577, but the frontend's copy says 25565 until the next sync. Saving the proxy's settings before then writes 25565 back.
+- Trigger: create a BungeeCord proxy, then save its settings before its first start or an app restart.
+- How to confirm: not run. Found by reading while fixing BUG-059.
+- Suggested test: a newly created server takes its port from the backend's result.
+- Status: open
+
+## BUG-083 [medium] [likely] Changing a network's base port doesn't update the port mserve checks for its proxy
+- Where: src/lib/network-schema.ts (getProxyBind) and the network plan that writes velocity.toml
+- What happens: a new base port rewrites Velocity's `bind`, but nothing seems to update the proxy's saved telemetry port. mserve then checks the old port, so status and conflict checks are wrong for that proxy.
+- Trigger: change the base port of a network with a Velocity proxy, apply it and start the proxy.
+- How to confirm: not run. Found by reading while fixing BUG-059.
+- Suggested test: applying a network with a changed base port updates the proxy's telemetry port, and the members' ports if they have the same gap.
+- Status: open
+
+## BUG-084 [low] [likely] A proxy on an older Velocity version may be saved with the wrong default port
+- Where: src-tauri/src/app/support/proxy_config.rs (default port per proxy type)
+- What happens: before velocity.toml exists, mserve assumes 25565. Older Velocity versions may generate `bind = "0.0.0.0:25577"`, so the saved port would be wrong after the first start.
+- Trigger: create a proxy with an older Velocity version and start it.
+- How to confirm: not run, and the older default is from memory. Check which Velocity versions generate 25577 first. If none do, close this.
+- Suggested test: after velocity.toml is generated, a port the user never set follows its `bind`.
+- Status: open
+
+## BUG-085 [medium] [likely] Stopping a server that is still starting can restart it
+- Where: src/pages/server/hooks/use-server-runtime.ts and src/components/server-runtime-monitor.tsx (recovery also runs on `offline` when hasFlaggedBootFailure is true)
+- What happens: if the server printed a Java version or nogui error before the user pressed Stop, the stop looks like a failed boot and recovery can start the server again.
+- Trigger: start a server that prints such an error but keeps running for a moment, then click Stop before it exits.
+- How to confirm: not run. Found by reading while fixing BUG-048.
+- Suggested test: with the error flagged, a stop the user asked for ends in `offline` with no new start.
+- Status: open
+
+## BUG-086 [low] [likely] The runtime monitor can skip recovery of a later boot crash
+- Where: src/components/server-runtime-monitor.tsx (`everRunning` in the per-server recovery record)
+- What happens: if a server page takes over a running server and the server stops while that page is open, the monitor can keep `everRunning: true`. A later boot crash then counts as a crash of a running server and is not recovered.
+- Trigger: start a server, open its page, stop it there, leave the page, then have an auto-restart or wake fail on boot with a Java error.
+- How to confirm: not run. Found by reading while fixing BUG-048.
+- Suggested test: a boot crash after a stop that happened on the server's page is still recovered by the monitor.
+- Status: open
+
+## BUG-087 [low] [likely] Two other commands can write config files while the server runs
+- Where: src-tauri/src/app/commands/config_files.rs (apply_server_properties); src-tauri/src/app/commands/networks.rs (write_server_network_file)
+- What happens: the same gap as BUG-042. The security audit, MOTD and network writes (`forwarding.secret`, `paper-global.yml`) are only blocked by the UI while the server runs.
+- Trigger: either command called while the server is online.
+- How to confirm: not run. Found by reading while fixing BUG-042.
+- Suggested test: both commands refuse and leave the file unchanged while the server runs.
+- Status: open
+
+## BUG-088 [low] [likely] An editor left open across a start can write back other old server.properties values
+- Where: src/components/server-config-file-editor/use-managed-config-file.ts; write_managed_server_config_file in src-tauri/src/app/commands/config_files.rs
+- What happens: BUG-071's fix keeps the RCON port and password, but a save still writes every other value as it was loaded. A `server-port` that mserve reassigned on start, or a key the server changed itself, goes back to the old value.
+- Trigger: open the server.properties editor, start the server so its port is reassigned, stop it, then save an unrelated edit.
+- How to confirm: not run. Found by reading while fixing BUG-071.
+- Suggested test: a save after the file changed on disk keeps the changes the user didn't make, or asks the user to reload.
+- Status: open
