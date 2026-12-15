@@ -351,7 +351,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: any caller of the command while the server is `online`, `starting` or `stopping`.
 - How to confirm: Confirmed 2026-12-15: with the runtime entry `online`, `starting` and `stopping`, `write_managed_server_config_file_blocking` replaced server.properties and returned Ok each time. ops.json saved the same way while `online`.
 - Suggested test: calling the write command for a directory with a running runtime entry returns an error and leaves the file unchanged. Mind the files that are meant to be editable while running (BUG-009).
-- Status: open
+- Status: fixed in fix/bug-042-043-071 (tests: config_files.rs `a_running_server_refuses_every_config_file_but_the_whitelist`, `saving_sends_nothing_when_the_server_is_down_or_the_file_is_not_the_whitelist`; server-config-files.test.ts "locks every other file, since the backend refuses to save it while the server runs (BUG-042)")
 
 ## BUG-043 [low] [confirmed] The config editor's Save can still write in the frame the server starts
 - Where: src/components/server-config-file-editor/use-managed-config-file.ts:43 (`isLocked`), :75 (`save` reads `isLocked` from the last render)
@@ -359,7 +359,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: click Save at the moment the server starts (for example started from the tray or another window).
 - How to confirm: Confirmed 2026-12-15: rendered `useManagedConfigFile`, kept its `save`, then locked the editor. The new `save` did nothing, but the kept one still called `write_managed_server_config_file`. The one-frame timing itself was not staged.
 - Suggested test: read the lock from a ref, and assert a save issued after the lock flips but before re-render does not invoke the write command.
-- Status: open
+- Status: fixed in fix/bug-042-043-071 (the backend refuses that save since BUG-042, and the editor now shows the error as a toast and keeps the edit. Tests: use-managed-config-file.test.tsx "reports a save the backend refused because the server just started, and keeps the edit (BUG-043)")
 
 ## BUG-044 [low] [confirmed] A firewall setup that fails partway leaves the rules it already added
 - Where: src-tauri/src/app/support/windows_firewall.rs:91 (forward_port_windows_firewall_elevated); src-tauri/src/app/commands/network.rs:121 (non-admin loop, `add_windows_firewall_rule(...)?`)
@@ -584,7 +584,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: open the server.properties editor, start the server, then save the editor.
 - How to confirm: Confirmed 2026-12-15: the save half. With RCON provisioned on disk, saving text loaded earlier (`motd` only) dropped `rcon.port` and `rcon.password`, and text holding older values wrote those back. `keep_managed_properties` only protects `enable-rcon` and `broadcast-rcon-to-ops`. The impact is small: the editor is locked while the server runs, and the next start provisions missing values again. It only matters if the save gets past the lock (BUG-042, BUG-043).
 - Suggested test: a whole-file save keeps the on-disk rcon.port / rcon.password when the edited text still has the values it loaded.
-- Status: open
+- Status: fixed in fix/bug-042-043-071 (tests: config_files.rs `a_save_keeps_the_rcon_port_and_password_set_since_the_editor_loaded`, `a_save_writes_an_rcon_port_or_password_the_user_edited`; use-managed-config-file.test.tsx "sends the text the editor loaded, so the backend can tell an edit from an old value (BUG-071)")
 
 ## BUG-072 [medium] [likely] A manual backup can be deleted while it is being written, or overlap a restore or start
 - Where: src-tauri/src/app/commands/backups.rs:67 (create_server_backup takes neither the server's backup slot nor a restore claim)

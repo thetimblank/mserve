@@ -11,8 +11,14 @@ export const readManagedConfigFile = (directory: string, fileName: string) => {
 	return invoke<ManagedConfigFileReadResult>('read_managed_server_config_file', { payload });
 };
 
-export const writeManagedConfigFile = (directory: string, fileName: string, content: string) => {
-	const payload: ManagedConfigFileWritePayload = { directory, fileName, content };
+/** `loadedContent` is the text `content` was edited from, when the file existed. */
+export const writeManagedConfigFile = (
+	directory: string,
+	fileName: string,
+	content: string,
+	loadedContent: string | null,
+) => {
+	const payload: ManagedConfigFileWritePayload = { directory, fileName, content, loadedContent };
 	return invoke<ManagedConfigFileReadResult>('write_managed_server_config_file', { payload });
 };
 

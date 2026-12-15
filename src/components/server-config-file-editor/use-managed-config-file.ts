@@ -40,6 +40,13 @@ export const useManagedConfigFile = ({
 	const callbacksRef = React.useRef({ applyContent, buildContent, resetValues, onSaved });
 	callbacksRef.current = { applyContent, buildContent, resetValues, onSaved };
 
+	// The file's text as the editor last got it.
+	const loadedContentRef = React.useRef<string | null>(null);
+	const loadContent = React.useCallback((content: string) => {
+		loadedContentRef.current = content;
+		callbacksRef.current.applyContent(content);
+	}, []);
+
 	const isLocked = Boolean(disabled || isLoading || isSaving);
 	const { fileName, title } = definition;
 	const toastId = React.useMemo(
@@ -54,13 +61,13 @@ export const useManagedConfigFile = ({
 		setError(null);
 		try {
 			const result = await readManagedConfigFile(serverDirectory, fileName);
-			callbacksRef.current.applyContent(result.content);
+			loadContent(result.content);
 		} catch (err) {
 			setError(getErrorMessage(err, `Could not load ${fileName}.`));
 		} finally {
 			setIsLoading(false);
 		}
-	}, [fileName, serverDirectory]);
+	}, [fileName, loadContent, serverDirectory]);
 
 	React.useEffect(() => {
 		void reload();
@@ -78,8 +85,8 @@ export const useManagedConfigFile = ({
 		setIsSaving(true);
 		try {
 			const content = callbacksRef.current.buildContent();
-			const result = await writeManagedConfigFile(serverDirectory, fileName, content);
-			callbacksRef.current.applyContent(result.content);
+			const result = await writeManagedConfigFile(serverDirectory, fileName, content, loadedContentRef.current);
+			loadContent(result.content);
 			if (result.warning) {
 				toast.warning(result.warning);
 			} else {
@@ -87,11 +94,15 @@ export const useManagedConfigFile = ({
 			}
 			await callbacksRef.current.onSaved?.();
 		} catch (err) {
-			setError(getErrorMessage(err, `Could not save ${fileName}.`));
+			const message = getErrorMessage(err, `Could not save ${fileName}.`);
+			setError(message);
+			// The inline error is out of sight when the server started just before the
+			// save: the backend refuses it and the editor is now locked.
+			toast.error(message);
 		} finally {
 			setIsSaving(false);
 		}
-	}, [fileName, isLocked, serverDirectory, title]);
+	}, [fileName, isLocked, loadContent, serverDirectory, title]);
 
 	useUnsavedChangesToast({ toastId, isDirty, isLocked, isSaving, onReset: reset, onSave: save });
 

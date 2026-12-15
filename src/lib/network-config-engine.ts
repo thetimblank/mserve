@@ -387,7 +387,7 @@ export const planNetworkApply = async (
 export const applyNetworkPlan = async (plan: NetworkApplyPlan): Promise<void> => {
 	for (const change of plan.changes) {
 		if (change.method === 'managed') {
-			await writeManagedConfigFile(change.directory, change.target, change.after);
+			await writeManagedConfigFile(change.directory, change.target, change.after, change.before);
 		} else {
 			await writeServerNetworkFile(change.directory, change.target, change.after);
 		}
