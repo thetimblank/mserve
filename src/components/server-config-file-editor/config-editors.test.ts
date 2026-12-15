@@ -133,6 +133,14 @@ try = ["lobby"]
 		expect(next).not.toHaveProperty('log-command-executions');
 	});
 
+	it('shows a missing online-mode as on and writes it only when turned off (BUG-034)', () => {
+		const minimal = 'bind = "0.0.0.0:25565"\n';
+
+		expect(parseVelocityEditorState(minimal, definition).values['online-mode']).toBe('true');
+		expect(save(minimal, { 'online-mode': 'true' })).toBe(minimal);
+		expect(TOML.parse(save(minimal, { 'online-mode': 'false' }))['online-mode']).toBe(false);
+	});
+
 	it('does not refuse to save when a featured enum key is missing (BUG-032)', () => {
 		const withEnum: ManagedServerConfigFileDefinition = {
 			...definition,
