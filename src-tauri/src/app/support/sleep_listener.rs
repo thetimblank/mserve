@@ -82,7 +82,7 @@ pub(in crate::app) fn spawn_sleep_listener(
 }
 
 /// Binds LAN-wide by default, or to `server-ip` when the server pins one.
-fn resolve_bind_host(directory: &Path) -> String {
+pub(super) fn resolve_bind_host(directory: &Path) -> String {
     read_property(directory, "server-ip")
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())

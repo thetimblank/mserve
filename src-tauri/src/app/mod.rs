@@ -426,7 +426,10 @@ struct ServerRuntime {
     exit_code: Option<i32>,
     stderr_tail: VecDeque<String>,
     rcon: Option<RconConfig>,
+    /// Where mserve connects to for telemetry and RCON.
     host: String,
+    /// Where the server accepts players; unspecified means every interface.
+    listen_ip: std::net::IpAddr,
     server_port: u16,
     is_proxy: bool,
     /// Console commands that shut this server down; the first is the one mserve

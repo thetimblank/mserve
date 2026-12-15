@@ -35,6 +35,7 @@ fn runtime(directory: &str, generation: u64, state: LifecycleState) -> ServerRun
         stderr_tail: VecDeque::from(vec!["first".to_string(), "second".to_string()]),
         rcon: None,
         host: "127.0.0.1".to_string(),
+        listen_ip: std::net::Ipv4Addr::UNSPECIFIED.into(),
         server_port: 25570,
         is_proxy: false,
         shutdown_commands: &["stop"],

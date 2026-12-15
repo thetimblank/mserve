@@ -335,7 +335,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: two managed servers pinned to different `server-ip` values, one of them holding the port the other's search would pick.
 - How to confirm: Confirmed 2026-12-15: with servers active on 127.0.0.1:25565 and 10.0.0.2:25566, the search returned 25567 although `is_port_claimed` says 25566 is free on 127.0.0.1. With only 10.0.0.2:65535 active, a search from 65535 returned None. Take care with the fix: a server with no `server-ip` listens on every interface but is tracked as 127.0.0.1, so skipping the port on every host is the safer of the two rules, and `is_port_claimed` can miss a real conflict.
 - Suggested test: with a server active on 10.0.0.2:25566, a search for host 10.0.0.3 starting at 25566 returns 25566.
-- Status: open
+- Status: fixed in fix/bug-040-041 (tests: `an_unpinned_server_conflicts_with_its_port_on_every_address`, `next_available_port_keeps_a_port_used_on_another_pinned_address` in src-tauri/src/app/commands/runtime/characterization_tests.rs; `a_server_listens_on_server_ip_not_on_its_telemetry_host`, `a_proxy_listens_everywhere_unless_its_telemetry_host_says_otherwise` in src-tauri/src/app/support/ports.rs)
 
 ## BUG-041 [medium] [confirmed] A reassigned port is only checked against other managed servers, never against the OS
 - Where: src-tauri/src/app/commands/runtime.rs:413 (find_next_available_port), start path port reassignment
@@ -343,7 +343,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: something outside mserve listening on 25566, and two mserve servers both configured for 25565.
 - How to confirm: Confirmed 2026-12-15: with a plain TCP listener bound to 25566 and a managed server on 25565, `resolve_start_port` for a second server on 25565 returned 25566.
 - Suggested test: bind a TCP listener on the candidate port in the test, and assert the search skips it.
-- Status: open
+- Status: fixed in fix/bug-040-041 (tests: `a_reassigned_port_skips_ports_the_os_will_not_give_out`, `a_waking_server_can_be_moved_to_the_port_its_own_listener_holds` in src-tauri/src/app/commands/runtime/characterization_tests.rs; `a_port_held_by_another_process_cannot_be_bound` in src-tauri/src/app/support/ports.rs)
 
 ## BUG-042 [medium] [confirmed] The backend writes config files while the server runs; only the editor's lock prevents it
 - Where: src-tauri/src/app/commands/config_files.rs:121 (write_managed_server_config_file)
