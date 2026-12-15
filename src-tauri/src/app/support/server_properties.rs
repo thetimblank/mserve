@@ -345,6 +345,33 @@ pub(in crate::app) fn keep_managed_properties(
     (text, Some(warning))
 }
 
+/// Prepares a whole-file `server.properties` save: the RCON port and password
+/// keep their value from `current` when `next` lacks them or still has the ones
+/// in `loaded`, the text the editor read. A start may have set them since. Any
+/// other value is the user's own edit and is saved.
+pub(in crate::app) fn keep_rcon_credentials(
+    current: &str,
+    loaded: Option<&str>,
+    next: String,
+) -> String {
+    let mut kept: Vec<(&str, String)> = Vec::new();
+    for key in ["rcon.port", "rcon.password"] {
+        let Some(current_value) = property_value(current, key) else {
+            continue;
+        };
+        let next_value = property_value(&next, key);
+        let edited = next_value.is_some()
+            && loaded.is_none_or(|loaded| property_value(loaded, key) != next_value);
+        if !edited && next_value.as_ref() != Some(&current_value) {
+            kept.push((key, escape_property_value(&current_value)));
+        }
+    }
+    if kept.is_empty() {
+        return next;
+    }
+    String::from_utf8_lossy(&apply_updates(next.as_bytes(), &kept)).into_owned()
+}
+
 /// Ensures RCON is enabled with a port + password, reusing any existing valid
 /// values and only writing when something is missing/incorrect. Returns the
 /// effective config. The file is created if it does not exist yet (the server
