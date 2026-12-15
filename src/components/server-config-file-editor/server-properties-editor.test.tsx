@@ -4,7 +4,7 @@ import { Toaster } from 'sonner';
 import { describe, expect, it, vi } from 'vitest';
 
 import { getManagedServerConfigFileDefinitions } from '@/lib/server-config-files';
-import { mockInvoke } from '@/test/tauri-mock';
+import { invokeMock, mockInvoke } from '@/test/tauri-mock';
 
 import ServerPropertiesFileEditor from './server-properties-editor';
 
@@ -129,5 +129,17 @@ describe('ServerPropertiesFileEditor booleans missing from the file (BUG-034)', 
 
 		fireEvent.click(checkbox('online-mode'));
 		expect(await save()).toMatch(/^online-mode=false$/m);
+	});
+});
+
+describe('ServerPropertiesFileEditor cleared fields (BUG-033)', () => {
+	it('names the cleared field and writes nothing', async () => {
+		await renderEditor({ content: `${CONTENT}\nserver-port=25570` });
+
+		fireEvent.change(screen.getByLabelText('Server port'), { target: { value: '' } });
+		fireEvent.click(await screen.findByRole('button', { name: 'Save file' }));
+
+		expect(await screen.findByText('Server port must be a whole number.')).toBeInTheDocument();
+		expect(invokeMock).not.toHaveBeenCalledWith('write_managed_server_config_file', expect.anything());
 	});
 });

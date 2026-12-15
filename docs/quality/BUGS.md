@@ -279,7 +279,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: open a server.properties that has `server-port=25570`, clear the field, click Save.
 - How to confirm: Confirmed 2026-12-15: scratch Vitest test. Loading `server-port=25570` and `max-players=20`, clearing both and building the file gave `server-port=` and `max-players=` with no error.
 - Suggested test: save a file with `server-port=25570` after clearing the field and assert it throws the port validation error (or keeps `25570`). Skip validation only when the file's own value was also blank.
-- Status: open
+- Status: fixed in fix/bug-033-062 (tests: "refuses to save a cleared number or enum that had a value (BUG-033)", "still saves cleared text fields as blank (BUG-033)" in src/components/server-config-file-editor/properties-config.test.ts, "names the cleared field and writes nothing" in src/components/server-config-file-editor/server-properties-editor.test.tsx)
 
 ## BUG-034 [high] [confirmed] A missing online-mode / white-list key shows as off, and toggling it can write online-mode=false
 - Where: src/components/server-config-file-editor/property-field.tsx:53 (boolean checkbox `checked={value === 'true'}`); boolean defaults in src/lib/server-config-files.ts
@@ -512,7 +512,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: clear a featured number field in the velocity.toml editor and save.
 - How to confirm: Confirmed 2026-12-15: scratch Vitest test. Clearing `show-max-players = 500` and building the file gave `show-max-players = 0` with no error.
 - Suggested test: clearing a present number key either keeps the old value or refuses the save with a message; it is never written as `0`.
-- Status: open
+- Status: fixed in fix/bug-033-062 (tests: "refuses to save a cleared number that had a value (BUG-062)", "keeps a featured value that was already blank in the file (BUG-062)" in src/components/server-config-file-editor/config-editors.test.ts)
 
 ## BUG-063 [low] [confirmed] Fabric modpack server jars are downloaded without a checksum
 - Where: src-tauri/src/app/commands/modpack.rs:190 (install_fabric_loader passes `None` to download_to_file)
