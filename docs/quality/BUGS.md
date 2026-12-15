@@ -287,7 +287,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a fresh server.properties without `online-mode` (for example the motd-only file `initialize_server` writes). The Online mode checkbox shows off.
 - How to confirm: Confirmed 2026-12-15: rendered the server.properties editor on a file without `online-mode` (Advanced level). The checkbox was unchecked although the server treats the missing key as on. Ticking it on and off and clicking Save wrote `online-mode=false`. Only `online-mode` is affected: it is the one featured server.properties boolean whose default is `true`. `white-list` defaults to off, so its unchecked box is right. The field is hidden below the Advanced level, and a save that never touches it leaves the key out.
 - Suggested test: render a boolean property with value `''` and a `defaultValue` of `true`; assert the checkbox shows checked, and that saving without a real change never writes `online-mode=false`.
-- Status: open
+- Status: fixed in fix/bug-034 (tests: "shows a missing boolean as the server default", "leaves a missing boolean out when it is toggled back to the default", "saves a missing boolean the user turned off" in src/components/server-config-file-editor/server-properties-editor.test.tsx)
 
 ## BUG-035 [low] [confirmed] Sleeping-server MOTD formatting carries from line 1 into line 2
 - Where: src/lib/motd-format.ts:299 (getStoredLiteralMotdValue adds no `§r`); src-tauri/src/app/support/mc_protocol.rs:161 (build_status_response_json sends `sleep_motd` as one legacy string)

@@ -5,7 +5,7 @@ import type {
 } from '@/lib/server-config-files';
 
 import type { PropertyValues } from './types';
-import { parsePropertyNumber } from './utils';
+import { defaultValueToString, parsePropertyNumber } from './utils';
 
 /**
  * server.properties keys mserve sets on every start while it manages RCON
@@ -147,6 +147,17 @@ export const createServerPropertiesContent = (
 		}
 
 		const currentValue = values[property.key]?.trim() ?? '';
+
+		// The editor shows a boolean the file lacks as its default, so that value
+		// means "not set" too.
+		if (
+			property.type === 'boolean' &&
+			!sourceValues.has(property.key) &&
+			currentValue === defaultValueToString(property.defaultValue)
+		) {
+			nextValues.delete(property.key);
+			continue;
+		}
 
 		// A blank field is "not set" (the file has no such line, or an empty one).
 		// Keep it that way rather than invent 0, false or an invalid option, so the

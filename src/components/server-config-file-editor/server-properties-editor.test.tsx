@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { Toaster } from 'sonner';
 import { describe, expect, it, vi } from 'vitest';
 
 import { getManagedServerConfigFileDefinitions } from '@/lib/server-config-files';
@@ -28,16 +29,17 @@ const CONTENT = [
 	'level-name=world',
 ].join('\n');
 
-const renderEditor = async ({ rconManaged = true } = {}) => {
+const renderEditor = async ({ rconManaged = true, content = CONTENT } = {}) => {
 	mockInvoke('get_server_rcon', () => rconManaged);
 	mockInvoke('read_managed_server_config_file', () => ({
 		fileName: 'server.properties',
-		content: CONTENT,
+		content,
 		warning: null,
 	}));
 	render(
 		<MemoryRouter>
 			<ServerPropertiesFileEditor serverDirectory='C:/servers/Survival' definition={definition()} />
+			<Toaster />
 		</MemoryRouter>,
 	);
 	// The file loads asynchronously; wait until the editor unlocks.
@@ -71,5 +73,61 @@ describe('ServerPropertiesFileEditor advanced section (BUG-028)', () => {
 		await vi.waitFor(() => expect(screen.getByLabelText('Enable Rcon')).toBeEnabled());
 		expect(screen.getByLabelText('Broadcast Rcon To Ops')).toBeEnabled();
 		expect(screen.queryByText(/mserve manages RCON/i)).not.toBeInTheDocument();
+	});
+});
+
+describe('ServerPropertiesFileEditor booleans missing from the file (BUG-034)', () => {
+	const checkbox = (key: string) => {
+		const found = document.getElementById(`managed-config-${key}`);
+		if (!found) throw new Error(`${key} checkbox missing`);
+		return found;
+	};
+
+	/** Clicks Save in the unsaved-changes toast and returns what was written. */
+	const save = async () => {
+		let written = '';
+		mockInvoke('write_managed_server_config_file', (args) => {
+			written = (args as { payload: { content: string } }).payload.content;
+			return { fileName: 'server.properties', content: written, warning: null };
+		});
+		fireEvent.click(await screen.findByRole('button', { name: 'Save file' }));
+		await vi.waitFor(() => expect(written).not.toBe(''));
+		return written;
+	};
+
+	it('shows a missing boolean as the server default', async () => {
+		await renderEditor();
+
+		expect(checkbox('online-mode')).toBeChecked();
+		expect(checkbox('white-list')).not.toBeChecked();
+	});
+
+	it.each(['online-mode=false', 'online-mode='])('shows %s as off, as the server reads it', async (line) => {
+		await renderEditor({ content: `${CONTENT}\n${line}` });
+
+		expect(checkbox('online-mode')).not.toBeChecked();
+	});
+
+	it('leaves a missing boolean out when it is toggled back to the default', async () => {
+		await renderEditor();
+
+		fireEvent.click(checkbox('online-mode'));
+		expect(checkbox('online-mode')).not.toBeChecked();
+		expect(await screen.findByText('You have unsaved changes')).toBeInTheDocument();
+		fireEvent.click(checkbox('online-mode'));
+		expect(checkbox('online-mode')).toBeChecked();
+		await vi.waitFor(() => expect(screen.queryByText('You have unsaved changes')).not.toBeInTheDocument());
+
+		fireEvent.change(screen.getByLabelText('Level Name'), { target: { value: 'other' } });
+		const written = await save();
+		expect(written).toContain('level-name=other');
+		expect(written).not.toMatch(/^(online-mode|white-list)=/m);
+	});
+
+	it('saves a missing boolean the user turned off', async () => {
+		await renderEditor();
+
+		fireEvent.click(checkbox('online-mode'));
+		expect(await save()).toMatch(/^online-mode=false$/m);
 	});
 });

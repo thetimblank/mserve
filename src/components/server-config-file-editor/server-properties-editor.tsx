@@ -14,7 +14,7 @@ import {
 } from './properties-config';
 import type { PropertyValues, ServerConfigFileEditorProps } from './types';
 import { useManagedConfigFile } from './use-managed-config-file';
-import { sameStringRecord } from './utils';
+import { createPropertyValues, sameStringRecord } from './utils';
 
 /** Under each RCON key mserve manages: why it's locked, and where to turn that off. */
 const MANAGED_RCON_NOTE = (
@@ -52,9 +52,13 @@ const ServerPropertiesFileEditor: React.FC<ServerConfigFileEditorProps> = (props
 		isDirty,
 		applyContent: (content) => {
 			const nextState = parseServerPropertiesEditorState(content, definition.featuredProperties);
+			// A checkbox can't look "not set", so a boolean the file lacks shows the
+			// server's default. createServerPropertiesContent leaves it out again.
+			const booleans = definition.featuredProperties.filter((property) => property.type === 'boolean');
+			const nextValues = { ...createPropertyValues(booleans, {}), ...nextState.values };
 			setSourceValues(nextState.sourceValues);
-			setValues(nextState.values);
-			setOriginalValues(nextState.values);
+			setValues(nextValues);
+			setOriginalValues(nextValues);
 		},
 		buildContent: () => createServerPropertiesContent(sourceValues, values, definition, rconManaged),
 		resetValues: () => setValues(originalValues),
