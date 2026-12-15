@@ -1,7 +1,7 @@
 use super::super::support::{
-    RestoreClaim, claim_restore, enforce_backup_retention, ensure_not_proxy,
-    is_auto_backup_running, restore_backup_contents, server_key, set_backup_locked,
-    snapshot_before_restore, snapshot_then_retain,
+    AutoBackupClaim, RestoreClaim, claim_restore, enforce_backup_retention, ensure_not_proxy,
+    is_backup_slot_taken, is_restoring, restore_backup_contents, server_key, set_backup_locked,
+    snapshot_before_restore, snapshot_then_retain, try_claim_auto_backup,
 };
 use super::super::{
     CreateBackupResult, RestoreBackupPayload, RestoreBackupResult, RuntimeState,
@@ -11,27 +11,56 @@ use super::run_blocking;
 use std::path::{Path, PathBuf};
 use tauri::State;
 
+const BACKUP_SLOT_TAKEN: &str =
+    "A backup of this server is being created or deleted. Try again when it's done.";
+
+/// The server folder a command that creates or changes a backup works on.
+/// Proxies are refused, they have no backups.
+fn resolve_server_with_backups(directory: &str) -> Result<PathBuf, String> {
+    let server_directory = PathBuf::from(directory.trim());
+    if !server_directory.is_dir() {
+        return Err("Server directory does not exist.".to_string());
+    }
+    ensure_not_proxy(&server_directory)?;
+    Ok(server_directory)
+}
+
 /// Validates that `backup_directory` really is a backup of `server_directory`
 /// (i.e. a folder directly inside its `.backups` root, like the ones
-/// `scan_backup_dirs` lists) and returns the canonical path. The root itself
-/// and folders nested inside a backup are rejected.
+/// `scan_backup_dirs` lists) and returns the canonical path. The root itself,
+/// folders nested inside a backup, and links (symlinks or Windows junctions)
+/// are rejected. The server folder or `.backups` may itself be a link.
 fn resolve_backup_inside_root(
     server_directory: &Path,
     backup_directory: &str,
 ) -> Result<PathBuf, String> {
-    let backup_root = server_directory.join(".backups");
-    let backup_path = PathBuf::from(backup_directory.trim());
-    if !backup_path.exists() || !backup_path.is_dir() {
+    let backup_path = Path::new(backup_directory.trim());
+    if !backup_path.is_dir() {
         return Err("Backup directory does not exist.".to_string());
     }
 
-    let backup_root_canonical = dunce::canonicalize(&backup_root).map_err(|err| err.to_string())?;
-    let selected_canonical = dunce::canonicalize(&backup_path).map_err(|err| err.to_string())?;
-    if selected_canonical.parent() != Some(backup_root_canonical.as_path()) {
-        return Err("Backup path is not a backup in the server backup directory.".to_string());
+    // Resolve the folder the backup sits in, not the backup itself: resolving
+    // a link would check (and then act on) its target instead.
+    let backup_root =
+        dunce::canonicalize(server_directory.join(".backups")).map_err(|err| err.to_string())?;
+    let entry = match (backup_path.parent(), backup_path.file_name()) {
+        (Some(parent), Some(name))
+            if dunce::canonicalize(parent).is_ok_and(|parent| parent == backup_root) =>
+        {
+            backup_root.join(name)
+        }
+        _ => {
+            return Err("Backup path is not a backup in the server backup directory.".to_string());
+        }
+    };
+    if entry.is_symlink() {
+        return Err(
+            "This backup is a link to another folder, so mserve won't use or change it."
+                .to_string(),
+        );
     }
 
-    Ok(selected_canonical)
+    dunce::canonicalize(&entry).map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -41,11 +70,7 @@ pub(in crate::app) async fn create_server_backup(
     reason: Option<String>,
 ) -> Result<CreateBackupResult, String> {
     run_blocking(move || {
-        let server_directory = PathBuf::from(directory.trim());
-        if !server_directory.exists() || !server_directory.is_dir() {
-            return Err("Server directory does not exist.".to_string());
-        }
-        ensure_not_proxy(&server_directory)?;
+        let server_directory = resolve_server_with_backups(&directory)?;
 
         let reason = reason.unwrap_or_else(|| "manual".to_string());
         let (backup, deleted_backups_count) =
@@ -94,12 +119,26 @@ fn claim_stopped_server(state: &RuntimeState, directory: &str) -> Result<Restore
     {
         return Err("Stop the server before restoring a backup.".to_string());
     }
-    if is_auto_backup_running(&key) {
+    // Claim first, then check. `claim_backup_deletion` and `run_auto_backup` do
+    // the same with the two swapped, so when both start at once, at least one
+    // of them sees the other.
+    let claim = claim_restore(key.clone())?;
+    if is_backup_slot_taken(&key) {
+        return Err(BACKUP_SLOT_TAKEN.to_string());
+    }
+    Ok(claim)
+}
+
+/// Deleting takes the server's backup slot: it's refused while an automatic
+/// backup or a restore runs, and neither can start until the claim is dropped.
+fn claim_backup_deletion(directory: &str) -> Result<AutoBackupClaim, String> {
+    let claim = try_claim_auto_backup(directory).ok_or(BACKUP_SLOT_TAKEN)?;
+    if is_restoring(&server_key(directory)) {
         return Err(
-            "An automatic backup of this server is running. Try again when it's done.".to_string(),
+            "A backup is being restored for this server. Try again when it's done.".to_string(),
         );
     }
-    claim_restore(key)
+    Ok(claim)
 }
 
 #[tauri::command]
@@ -111,11 +150,7 @@ pub(in crate::app) async fn restore_server_backup(
 
     run_blocking(move || {
         let _claim = claim;
-        let server_directory = PathBuf::from(payload.directory.trim());
-        if !server_directory.exists() || !server_directory.is_dir() {
-            return Err("Server directory does not exist.".to_string());
-        }
-        ensure_not_proxy(&server_directory)?;
+        let server_directory = resolve_server_with_backups(&payload.directory)?;
 
         let selected_backup =
             resolve_backup_inside_root(&server_directory, &payload.backup_directory)?;
@@ -140,10 +175,8 @@ pub(in crate::app) async fn delete_server_backup(
     payload: RestoreBackupPayload,
 ) -> Result<(), String> {
     run_blocking(move || {
-        let server_directory = PathBuf::from(payload.directory.trim());
-        if !server_directory.exists() || !server_directory.is_dir() {
-            return Err("Server directory does not exist.".to_string());
-        }
+        let server_directory = resolve_server_with_backups(&payload.directory)?;
+        let _claim = claim_backup_deletion(&payload.directory)?;
 
         let selected_backup =
             resolve_backup_inside_root(&server_directory, &payload.backup_directory)?;
@@ -159,10 +192,7 @@ pub(in crate::app) async fn set_server_backup_locked(
     payload: SetBackupLockedPayload,
 ) -> Result<(), String> {
     run_blocking(move || {
-        let server_directory = PathBuf::from(payload.directory.trim());
-        if !server_directory.exists() || !server_directory.is_dir() {
-            return Err("Server directory does not exist.".to_string());
-        }
+        let server_directory = resolve_server_with_backups(&payload.directory)?;
 
         let selected_backup =
             resolve_backup_inside_root(&server_directory, &payload.backup_directory)?;
@@ -217,5 +247,177 @@ mod tests {
         fs::create_dir_all(&world).unwrap();
         assert!(resolve_backup_inside_root(dir.path(), world.to_str().unwrap()).is_err());
         assert!(resolve_backup_inside_root(dir.path(), dir.path().to_str().unwrap()).is_err());
+    }
+
+    /// A directory link: a junction on Windows (no admin rights needed), a
+    /// symlink elsewhere.
+    fn link_dir(target: &Path, link: &Path) {
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .args([link, target])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    fn delete(server: &Path, backup: &Path) -> Result<(), String> {
+        tauri::async_runtime::block_on(delete_server_backup(RestoreBackupPayload {
+            directory: server.to_string_lossy().into_owned(),
+            backup_directory: backup.to_string_lossy().into_owned(),
+        }))
+    }
+
+    fn lock(server: &Path, backup: &Path) -> Result<(), String> {
+        tauri::async_runtime::block_on(set_server_backup_locked(SetBackupLockedPayload {
+            directory: server.to_string_lossy().into_owned(),
+            backup_directory: backup.to_string_lossy().into_owned(),
+            locked: true,
+        }))
+    }
+
+    fn is_untouched(backup: &Path) -> bool {
+        fs::read_dir(backup).is_ok_and(|mut entries| entries.next().is_none())
+    }
+
+    #[test]
+    fn delete_is_refused_while_a_restore_runs() {
+        let (dir, backup) = server_with_backup("2026-12-12_10.00.00");
+        let directory = dir.path().to_str().unwrap();
+        let claim = claim_restore(server_key(directory)).unwrap();
+
+        assert_eq!(
+            delete(dir.path(), &backup).unwrap_err(),
+            "A backup is being restored for this server. Try again when it's done."
+        );
+        assert!(backup.is_dir());
+
+        // The refused delete must not keep holding the backup slot.
+        drop(claim);
+        assert!(try_claim_auto_backup(directory).is_some());
+    }
+
+    #[test]
+    fn delete_is_refused_while_an_automatic_backup_runs() {
+        let (dir, backup) = server_with_backup("2026-12-12_10.00.00");
+        let _slot = try_claim_auto_backup(dir.path().to_str().unwrap()).unwrap();
+
+        assert_eq!(
+            delete(dir.path(), &backup).unwrap_err(),
+            "A backup of this server is being created or deleted. Try again when it's done."
+        );
+        assert!(backup.is_dir());
+    }
+
+    #[test]
+    fn a_restore_is_refused_while_a_delete_works() {
+        let (dir, _backup) = server_with_backup("2026-12-12_10.00.00");
+        let directory = dir.path().to_str().unwrap();
+        let state = RuntimeState::default();
+        let deletion = claim_backup_deletion(directory).unwrap();
+
+        assert_eq!(
+            claim_stopped_server(&state, directory).err().unwrap(),
+            "A backup of this server is being created or deleted. Try again when it's done."
+        );
+        // The refused restore must not keep blocking starts.
+        assert!(!is_restoring(&server_key(directory)));
+
+        drop(deletion);
+        assert!(claim_stopped_server(&state, directory).is_ok());
+    }
+
+    #[test]
+    fn lock_refuses_a_link_and_leaves_its_target_alone() {
+        let (dir, target) = server_with_backup("2026-12-12_10.00.00");
+        let link = target.with_file_name("linked");
+        link_dir(&target, &link);
+
+        // A trailing separator or `.` segment makes the OS follow the link.
+        for path in [link.clone(), link.join(""), link.join(".")] {
+            assert!(lock(dir.path(), &path).unwrap_err().contains("is a link"));
+        }
+        assert!(is_untouched(&target));
+    }
+
+    #[test]
+    fn delete_refuses_a_link_and_leaves_its_target_alone() {
+        let (dir, target) = server_with_backup("2026-12-12_10.00.00");
+        let link = target.with_file_name("linked");
+        link_dir(&target, &link);
+
+        assert!(delete(dir.path(), &link).unwrap_err().contains("is a link"));
+        assert!(is_untouched(&target));
+        assert!(link.is_dir());
+    }
+
+    #[test]
+    fn accepts_backups_of_a_server_reached_through_a_link() {
+        let (dir, backup) = server_with_backup("2026-12-12_10.00.00");
+        let links = tempfile::tempdir().unwrap();
+        let server = links.path().join("server");
+        link_dir(dir.path(), &server);
+        let through_link = server.join(".backups").join("2026-12-12_10.00.00");
+
+        for path in [&through_link, &backup] {
+            assert_eq!(
+                resolve_backup_inside_root(&server, path.to_str().unwrap()).unwrap(),
+                dunce::canonicalize(&backup).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_backups_when_the_backup_root_is_a_link() {
+        let server = tempfile::tempdir().unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        let backup = storage.path().join("2026-12-12_10.00.00");
+        fs::create_dir(&backup).unwrap();
+        link_dir(storage.path(), &server.path().join(".backups"));
+        let listed = server.path().join(".backups").join("2026-12-12_10.00.00");
+
+        assert_eq!(
+            resolve_backup_inside_root(server.path(), listed.to_str().unwrap()).unwrap(),
+            dunce::canonicalize(&backup).unwrap()
+        );
+    }
+
+    fn proxy_with_backup() -> (tempfile::TempDir, PathBuf) {
+        let (dir, backup) = server_with_backup("2026-12-12_10.00.00");
+        let config = serde_json::json!({
+            "file": "server.jar",
+            "provider": {
+                "name": "velocity",
+                "file": "server.jar",
+                "provider_version": "1",
+                "minecraft_version": "1.21.4",
+                "jdk_versions": [21],
+                "supported_telemetry": [],
+                "stable": true,
+            }
+        });
+        fs::write(dir.path().join("mserve.json"), config.to_string()).unwrap();
+        (dir, backup)
+    }
+
+    #[test]
+    fn lock_refuses_a_proxy() {
+        let (dir, backup) = proxy_with_backup();
+        let expected = ensure_not_proxy(dir.path()).unwrap_err();
+        assert_eq!(lock(dir.path(), &backup).unwrap_err(), expected);
+        assert!(is_untouched(&backup));
+    }
+
+    #[test]
+    fn delete_refuses_a_proxy() {
+        let (dir, backup) = proxy_with_backup();
+        let expected = ensure_not_proxy(dir.path()).unwrap_err();
+        assert_eq!(delete(dir.path(), &backup).unwrap_err(), expected);
+        assert!(backup.is_dir());
     }
 }

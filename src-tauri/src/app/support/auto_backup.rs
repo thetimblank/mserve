@@ -86,13 +86,14 @@ impl AutoBackupSettings {
     }
 }
 
-/// Server keys with an automatic backup running, so a slow backup and the next
-/// trigger never copy the same server at once, and starts/restores wait for it.
+/// Server keys with their backup slot taken, by a running automatic backup or
+/// by a backup being deleted. A slow backup and the next trigger never copy the
+/// same server at once, starts wait for the slot, and restores are refused.
 static IN_FLIGHT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// How often waiters re-check [`IN_FLIGHT`].
 const IN_FLIGHT_POLL: Duration = Duration::from_millis(250);
-/// The longest a start waits for an automatic backup of its server to finish.
+/// The longest a start waits for its server's backup slot.
 const START_WAIT_LIMIT: Duration = Duration::from_secs(15 * 60);
 
 struct InFlight(String);
@@ -107,7 +108,7 @@ impl InFlight {
         Some(Self(key))
     }
 
-    /// Waits for a running automatic backup of the same server, then claims.
+    /// Waits until the server's backup slot is free, then claims it.
     fn claim_after_running(key: String) -> Option<Self> {
         loop {
             if let Some(claim) = Self::claim(key.clone()) {
@@ -121,34 +122,35 @@ impl InFlight {
     }
 }
 
-/// True while an automatic backup of the server with this key is copying files.
-pub(in crate::app) fn is_auto_backup_running(key: &str) -> bool {
+/// True while an automatic backup of the server with this key is copying files,
+/// or one of its backups is being deleted.
+pub(in crate::app) fn is_backup_slot_taken(key: &str) -> bool {
     IN_FLIGHT
         .lock()
         .is_ok_and(|in_flight| in_flight.iter().any(|running| running == key))
 }
 
-/// Blocks a start until an automatic backup of the same server has finished,
-/// so a new JVM never writes the world while it's being copied (a restart, a
-/// wake, or a start clicked right after a stop).
+/// Blocks a start until the server's backup slot is free, so a new JVM never
+/// writes the world while it's being copied (a restart, a wake, or a start
+/// clicked right after a stop).
 pub(in crate::app) fn wait_for_auto_backup(
     app: &tauri::AppHandle,
     directory: &str,
 ) -> Result<(), String> {
     let key = server_key(directory);
-    if !is_auto_backup_running(&key) {
+    if !is_backup_slot_taken(&key) {
         return Ok(());
     }
     emit_system_line(
         app,
         directory,
-        "Waiting for the automatic backup to finish before starting...",
+        "Waiting for a backup task to finish before starting...",
     );
     let started = std::time::Instant::now();
-    while is_auto_backup_running(&key) {
+    while is_backup_slot_taken(&key) {
         if started.elapsed() >= START_WAIT_LIMIT {
             return Err(
-                "An automatic backup of this server is still running. Try again when it's done."
+                "A backup task for this server is still running. Try again when it's done."
                     .to_string(),
             );
         }
@@ -165,8 +167,8 @@ impl Drop for InFlight {
     }
 }
 
-/// The claim on a server's automatic backup slot, taken before the backup runs.
-/// While it's held, starts wait and restores are refused.
+/// The claim on a server's backup slot, taken before an automatic backup runs or
+/// a backup is deleted. While it's held, starts wait and restores are refused.
 pub(in crate::app) struct AutoBackupClaim(InFlight);
 
 /// Claims the backup slot without waiting. The supervisor takes this for the
@@ -177,9 +179,9 @@ pub(in crate::app) fn try_claim_auto_backup(directory: &str) -> Option<AutoBacku
 }
 
 /// Takes an automatic backup if `reason` is enabled for the server. Blocking.
-/// Skips proxies (no worlds) and servers being restored. If another automatic
-/// backup of the server is running, an on-close backup waits for it (the final
-/// saved state matters most) and the others are skipped. `claim` is one already
+/// Skips proxies (no worlds) and servers being restored. If the server's backup
+/// slot is taken, on-start and on-close backups wait for it (they get only one
+/// trigger per run) and an interval backup is skipped. `claim` is one already
 /// taken with [`try_claim_auto_backup`].
 pub(in crate::app) fn run_auto_backup(
     app: &tauri::AppHandle,
@@ -190,8 +192,8 @@ pub(in crate::app) fn run_auto_backup(
     let key = server_key(directory);
     let claim = match claim {
         Some(AutoBackupClaim(claim)) => Some(claim),
-        None if reason == AutoBackupReason::OnClose => InFlight::claim_after_running(key.clone()),
-        None => InFlight::claim(key.clone()),
+        None if reason == AutoBackupReason::Interval => InFlight::claim(key.clone()),
+        None => InFlight::claim_after_running(key.clone()),
     };
     let Some(_claim) = claim else {
         return;

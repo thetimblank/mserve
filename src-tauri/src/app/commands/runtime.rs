@@ -1,15 +1,16 @@
 use super::super::support::playit;
 use super::super::support::wait_for_auto_backup;
 use super::super::support::{
-    AutoRamPlan, HeapSettings, OnlinePlayers, RconClient, ServerFootprint, emit_output_reader,
-    emit_system_line, ensure_rcon_enabled, format_ram_label, get_runtime_config,
-    infer_provider_version, is_auto_ram_mode, is_rcon_managed, is_restoring,
-    isolate_in_own_process_group, kill_child_process_group, kill_process_tree, next_generation,
-    no_window_command, offline_state_event, other_servers_heap_gb, patch_mserve_json,
-    pid_listening_on_port, plan_auto_ram, probe_port, query_online_players, read_footprint,
-    read_rcon_config, release_child_from_app_lifetime, remove_if_current, resolve_telemetry_target,
-    server_key, set_server_port, spawn_supervisor, state_event, stop_request, terminate_runtime,
-    tie_child_to_app_lifetime, total_memory_gb, wait_for_port_release, write_stdin_line,
+    ALL_INTERFACES, AutoRamPlan, HeapSettings, OnlinePlayers, RconClient, ServerFootprint,
+    can_bind_port, emit_output_reader, emit_system_line, ensure_rcon_enabled, format_ram_label,
+    get_runtime_config, infer_provider_version, is_auto_ram_mode, is_rcon_managed, is_restoring,
+    isolate_in_own_process_group, kill_child_process_group, kill_process_tree, listen_ips_overlap,
+    next_generation, no_window_command, offline_state_event, other_servers_heap_gb,
+    patch_mserve_json, pid_listening_on_port, plan_auto_ram, probe_port, query_online_players,
+    read_footprint, read_rcon_config, release_child_from_app_lifetime, remove_if_current,
+    resolve_listen_ip, resolve_telemetry_target, server_key, set_server_port, spawn_supervisor,
+    state_event, stop_request, terminate_runtime, tie_child_to_app_lifetime, total_memory_gb,
+    wait_for_port_release, write_stdin_line,
 };
 use super::super::{
     LifecycleState, RuntimeServerConfig, RuntimeState, ServerRuntime, ServerRuntimeSnapshot,
@@ -18,6 +19,7 @@ use super::super::{
 use super::{inspect_java_executable, launch_upnp, run_blocking};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -444,54 +446,61 @@ type Processes = Arc<Mutex<HashMap<String, ServerRuntime>>>;
 
 const DEFAULT_MC_PORT: u16 = 25565;
 
-/// Returns the lowest port >= `start_port` that is not already in active use by
-/// another managed server (`exclude_key` is the caller's own entry), or `None`
-/// when every port up to 65535 is taken.
+/// Returns the lowest port >= `start_port` that no other managed server claims
+/// (see `is_port_claimed`) and that the OS lets us bind, or `None` when every
+/// port up to 65535 is taken.
 fn find_next_available_port(
     processes: &HashMap<String, ServerRuntime>,
+    listen_ip: IpAddr,
     start_port: u16,
     exclude_key: &str,
+    can_bind: impl Fn(u16) -> bool,
 ) -> Option<u16> {
-    let in_use: std::collections::HashSet<u16> = processes
-        .iter()
-        .filter(|(key, r)| key.as_str() != exclude_key && r.state.is_active())
-        .map(|(_, r)| r.server_port)
-        .collect();
+    // A sleeping server's own wake listener lets go of its port before the start
+    // spawns, so it doesn't count as taken.
+    let own_listener_port = processes
+        .get(exclude_key)
+        .filter(|own| matches!(own.state, LifecycleState::Sleeping))
+        .map(|own| own.server_port);
 
-    (start_port..=u16::MAX).find(|port| !in_use.contains(port))
+    (start_port..=u16::MAX).find(|&port| {
+        !is_port_claimed(processes, listen_ip, port, exclude_key)
+            && (own_listener_port == Some(port) || can_bind(port))
+    })
 }
 
-/// True when an active managed runtime other than `exclude_key` already occupies
-/// `host:port`. Guards both sequential port assignment on start and adoption of
-/// external servers (so one answering port can never be attributed to two
-/// servers).
+/// True when an active managed runtime other than `exclude_key` occupies `port`
+/// on an address that overlaps `listen_ip`. Guards both sequential port
+/// assignment on start and adoption of external servers (so one answering port
+/// can never be attributed to two servers).
 fn is_port_claimed(
     processes: &HashMap<String, ServerRuntime>,
-    host: &str,
+    listen_ip: IpAddr,
     port: u16,
     exclude_key: &str,
 ) -> bool {
     processes.iter().any(|(key, r)| {
         key.as_str() != exclude_key
-            && r.host == host
+            && listen_ips_overlap(r.listen_ip, listen_ip)
             && r.server_port == port
             && r.state.is_active()
     })
 }
 
 /// The port a start binds: `configured_port`, or the next free one when an
-/// active sibling already claims it on `host`. Proxies are refused instead:
+/// active sibling already claims it on `listen_ip`. Proxies are refused instead:
 /// they bind from velocity.toml / config.yml, not the server.properties a
 /// reassignment writes, so moving them would only point mserve at a port the
 /// proxy never uses.
 fn resolve_start_port(
     processes: &HashMap<String, ServerRuntime>,
-    host: &str,
+    listen_ip: IpAddr,
     configured_port: u16,
     key: &str,
     is_proxy: bool,
+    can_bind: impl Fn(u16) -> bool,
 ) -> Result<u16, String> {
-    if !is_port_claimed(processes, host, configured_port, key) {
+    if !is_port_claimed(processes, listen_ip, configured_port, key) {
         return Ok(configured_port);
     }
     if is_proxy {
@@ -499,9 +508,9 @@ fn resolve_start_port(
             "Port {configured_port} is already used by another running server. A proxy takes its port from its own config file (velocity.toml or config.yml), so mserve can't move it. Stop the other server, or change the port in that file and in this server's Telemetry port setting."
         ));
     }
-    find_next_available_port(processes, DEFAULT_MC_PORT, key).ok_or_else(|| {
-        format!("No free port is available for this server (port {configured_port} is in use).")
-    })
+    find_next_available_port(processes, listen_ip, DEFAULT_MC_PORT, key, can_bind).ok_or_else(
+        || format!("No free port is available for this server (port {configured_port} is in use)."),
+    )
 }
 
 /// A runtime record for `config` with no process attached: the start path
@@ -527,6 +536,7 @@ pub(in crate::app) fn new_runtime(
         stderr_tail: VecDeque::new(),
         rcon: None,
         host,
+        listen_ip: ALL_INTERFACES,
         server_port,
         is_proxy: provider_is_proxy(config),
         shutdown_commands: shutdown_commands_for(config),
@@ -794,6 +804,7 @@ pub(in crate::app) fn start_server_internal(
     ensure_java_executable_exists(&java_executable)?;
     let (host, configured_port) = resolve_telemetry_target(&config, &directory_path);
     let is_proxy = provider_is_proxy(&config);
+    let listen_ip = resolve_listen_ip(&directory_path, is_proxy, &host);
     let auto_ram = read_auto_ram_inputs(&directory_path, &config, &java_executable);
     let generation = next_generation();
     wait_for_supervisor_reap(&processes, &key, REAP_WAIT);
@@ -822,7 +833,10 @@ pub(in crate::app) fn start_server_internal(
         // port), so two siblings starting together can't both pick the same one.
         // Runs before the old entry is torn down, so a "no free port" error leaves
         // a sleeping server's wake listener and public access intact.
-        let server_port = resolve_start_port(&guard, &host, configured_port, &key, is_proxy)?;
+        let server_port =
+            resolve_start_port(&guard, listen_ip, configured_port, &key, is_proxy, |port| {
+                can_bind_port(listen_ip, port)
+            })?;
 
         if let Some(existing) = guard.get_mut(&key) {
             stop_sleep_listener(existing);
@@ -842,6 +856,7 @@ pub(in crate::app) fn start_server_internal(
         // The heap this run may grow to: other auto servers plan around it, and
         // telemetry reports RAM as a percent of it.
         reservation.configured_ram = Some(heap.max_gb);
+        reservation.listen_ip = listen_ip;
         reservation.java_executable = Some(java_executable.clone());
         reservation.auto_restart = config.auto_restart;
         reservation.sleep_enabled = config.sleep_enabled && !is_proxy;
@@ -1716,6 +1731,7 @@ fn register_external(
         generation,
         LifecycleState::RunningExternal,
     );
+    runtime.listen_ip = resolve_listen_ip(directory_path, runtime.is_proxy, &runtime.host);
     // With RCON off for this server, mserve never connects to it, even when the
     // user turned it back on in server.properties for their own tools.
     if !runtime.is_proxy && config.rcon_enabled() {
@@ -1732,7 +1748,7 @@ fn register_external(
         // Don't adopt a host:port already owned by another managed server (see
         // the guard in `get_server_runtime`); this also closes the race between
         // two concurrent adoption probes for sibling servers sharing a port.
-        if is_port_claimed(&guard, &runtime.host, runtime.server_port, &key) {
+        if is_port_claimed(&guard, runtime.listen_ip, runtime.server_port, &key) {
             return;
         }
         guard.insert(key.clone(), runtime);
@@ -1760,6 +1776,7 @@ fn get_server_runtime_blocking(
     }
     let config = get_runtime_config(&directory_path).unwrap_or_default();
     let (host, server_port) = resolve_telemetry_target(&config, &directory_path);
+    let listen_ip = resolve_listen_ip(&directory_path, provider_is_proxy(&config), &host);
 
     // Guard against false adoption: clean-slate servers all default to port
     // 25565, so a probe of *this* server's port may actually hit a *different*
@@ -1768,7 +1785,7 @@ fn get_server_runtime_blocking(
     // report it offline rather than adopting another server's identity/stats.
     {
         let guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
-        if is_port_claimed(&guard, &host, server_port, &key) {
+        if is_port_claimed(&guard, listen_ip, server_port, &key) {
             return Ok(offline_snapshot());
         }
     }

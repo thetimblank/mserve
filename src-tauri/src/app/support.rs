@@ -15,6 +15,7 @@ mod mserve_config;
 // (`read_secret`, `start_tunnel`, …) stay under `support::playit::`.
 mod players;
 pub(in crate::app) mod playit;
+mod ports;
 mod process;
 mod rcon;
 mod runtime_io;
@@ -30,7 +31,9 @@ pub(in crate::app) mod upnp;
 #[cfg(windows)]
 mod windows_firewall;
 
-pub(super) use auto_backup::{is_auto_backup_running, wait_for_auto_backup};
+pub(super) use auto_backup::{
+    AutoBackupClaim, is_backup_slot_taken, try_claim_auto_backup, wait_for_auto_backup,
+};
 pub(super) use auto_ram::*;
 pub(super) use backups::*;
 pub(super) use content_meta::*;
@@ -43,6 +46,7 @@ pub(super) use items::*;
 pub(super) use linux_firewall::*;
 pub(super) use mserve_config::*;
 pub(super) use players::{OnlinePlayers, query_online_players};
+pub(super) use ports::{ALL_INTERFACES, can_bind_port, listen_ips_overlap, resolve_listen_ip};
 pub(super) use process::*;
 pub(super) use rcon::*;
 pub(super) use runtime_io::*;
