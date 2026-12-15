@@ -222,7 +222,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: an IPC call with the root path.
 - How to confirm: Confirmed 2026-12-12: `resolve_backup_inside_root(dir, "<dir>/.backups")` returned `Ok(<dir>\.backups)`.
 - Suggested test: that call returns Err.
-- Status: open
+- Status: fixed in fix/bug-026 (src-tauri/src/app/commands/backups.rs tests: rejects_the_backup_root_itself, rejects_a_folder_nested_inside_a_backup, rejects_a_folder_outside_the_backup_root, accepts_a_backup_folder_directly_under_the_backup_root)
 
 ## BUG-027 [low] [confirmed] `--nogui` recovery drops nogui entirely instead of trying the bare `nogui` spelling
 - Where: src/lib/server-start-recovery.ts:126 (strip-and-retry), src/lib/server-flags-service.ts:15 (stripNoguiFlags)
