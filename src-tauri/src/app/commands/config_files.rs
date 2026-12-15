@@ -1,11 +1,13 @@
 use super::super::support::{
-    apply_properties, decode_properties, encode_properties_like_file, file_read_error,
-    file_write_error, not_utf8_text_error,
+    apply_properties, check_managed_property, decode_properties, encode_properties_like_file,
+    file_read_error, file_write_error, is_rcon_managed, keep_managed_properties,
+    not_utf8_text_error,
 };
 use super::super::{Deserialize, RuntimeState, Serialize, ServerRuntime};
 use super::{reload_whitelist_blocking, run_blocking};
 use std::collections::HashMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::State;
@@ -132,18 +134,34 @@ fn write_managed_server_config_file_blocking(
 ) -> Result<ManagedConfigFileContent, String> {
     let (file_path, file_name) =
         resolve_managed_config_file_path(&payload.directory, &payload.file_name)?;
+    // While mserve manages RCON it resets those keys on every start, so an edit
+    // to them keeps the file's value and says so, rather than report a save the
+    // next start would undo. This also covers an editor that loaded the file
+    // before a start. With RCON turned off for the server, they save as edited.
+    let mut content = payload.content;
+    let mut kept_warning = None;
+    if file_name == SERVER_PROPERTIES_FILE_NAME && file_path.parent().is_none_or(is_rcon_managed) {
+        let current = match fs::read(&file_path) {
+            Ok(bytes) => decode_properties(&bytes)?.0,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(err) => return Err(file_read_error(file_name, &err)),
+        };
+        (content, kept_warning) = keep_managed_properties(&current, content);
+    }
     // Save server.properties in the encoding it already has, so a Latin-1 file
     // edited here still reads the same on servers that read it as Latin-1.
     let bytes = if file_name == SERVER_PROPERTIES_FILE_NAME {
-        encode_properties_like_file(&file_path, &payload.content)?
+        encode_properties_like_file(&file_path, &content)?
     } else {
-        payload.content.as_bytes().to_vec()
+        content.as_bytes().to_vec()
     };
     fs::write(&file_path, bytes).map_err(|err| file_write_error(file_name, &err))?;
     // A running server only picks up a saved whitelist when told to reload it,
     // and would otherwise write its old list back over the edit. The file is
     // saved either way, so a failed reload is a warning, not a failed save.
-    let warning = if file_name == WHITELIST_FILE_NAME {
+    let warning = if file_name == SERVER_PROPERTIES_FILE_NAME {
+        kept_warning
+    } else if file_name == WHITELIST_FILE_NAME {
         reload_whitelist_blocking(&payload.directory, processes)
             .err()
             .map(|err| {
@@ -157,7 +175,7 @@ fn write_managed_server_config_file_blocking(
 
     Ok(ManagedConfigFileContent {
         file_name: file_name.to_string(),
-        content: payload.content,
+        content,
         warning,
     })
 }
@@ -176,7 +194,8 @@ pub(in crate::app) async fn write_managed_server_config_file(
 
 /// Keys the security audit / featured-property editor is allowed to write via
 /// `apply_server_properties`. Restricting the set keeps this targeted command
-/// from becoming a general-purpose arbitrary-key writer.
+/// from becoming a general-purpose arbitrary-key writer. `broadcast-rcon-to-ops`
+/// is mserve-managed: only the value mserve sets (`false`) is accepted.
 const APPLY_ALLOWED_KEYS: [&str; 18] = [
     "online-mode",
     "white-list",
@@ -227,9 +246,13 @@ pub(in crate::app) fn apply_server_properties(
         return Ok(());
     }
 
+    let rcon_managed = is_rcon_managed(&directory_path);
     let mut normalized: Vec<(&'static str, String)> = Vec::with_capacity(payload.updates.len());
     for update in &payload.updates {
         let key = update.key.trim().to_lowercase();
+        if rcon_managed {
+            check_managed_property(&key, &update.value)?;
+        }
         let allowed = APPLY_ALLOWED_KEYS
             .iter()
             .copied()
@@ -721,6 +744,146 @@ mod tests {
         save_empty_list(dir.path(), "ops.json", &online).unwrap();
 
         assert!(server.rcon_commands.lock().unwrap().is_empty());
+    }
+
+    fn save_server_properties(directory: &Path, content: &str) -> ManagedConfigFileContent {
+        write_managed_server_config_file_blocking(
+            ManagedConfigFileWritePayload {
+                directory: directory.to_string_lossy().to_string(),
+                file_name: "server.properties".to_string(),
+                content: content.to_string(),
+            },
+            &Processes::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn the_editor_keeps_the_rcon_keys_mserve_forces_on_start_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let provisioned = "enable-rcon=true\nbroadcast-rcon-to-ops=false\nmotd=x\n";
+
+        for (edited, kept) in [
+            (
+                "enable-rcon=false\nbroadcast-rcon-to-ops=false\nmotd=y\n",
+                "enable-rcon=true",
+            ),
+            (
+                "enable-rcon=true\nbroadcast-rcon-to-ops=true\nmotd=y\n",
+                "broadcast-rcon-to-ops=false",
+            ),
+            // A repeated key: Minecraft reads the last one.
+            (
+                "enable-rcon=true\nbroadcast-rcon-to-ops=false\nmotd=y\nenable-rcon=false\n",
+                "enable-rcon=true",
+            ),
+        ] {
+            std::fs::write(dir.path().join("server.properties"), provisioned).unwrap();
+            let saved = save_server_properties(dir.path(), edited);
+
+            let warning = saved.warning.unwrap();
+            assert!(warning.contains(kept), "{warning}");
+            assert!(warning.contains("mserve manages RCON"), "{warning}");
+            // The other edit is saved, the managed keys keep mserve's values,
+            // and the editor gets back exactly what was written.
+            let on_disk = read_saved(dir.path(), "server.properties");
+            assert_eq!(saved.content, on_disk);
+            assert!(on_disk.contains("motd=y"), "{on_disk}");
+            assert!(!on_disk.contains("enable-rcon=false"), "{on_disk}");
+            assert!(!on_disk.contains("broadcast-rcon-to-ops=true"), "{on_disk}");
+        }
+
+        // A key the save drops is put back.
+        std::fs::write(dir.path().join("server.properties"), provisioned).unwrap();
+        let saved = save_server_properties(dir.path(), "broadcast-rcon-to-ops=false\nmotd=y\n");
+        assert!(saved.warning.is_some());
+        assert_eq!(
+            read_saved(dir.path(), "server.properties"),
+            "broadcast-rcon-to-ops=false\nmotd=y\nenable-rcon=true\n"
+        );
+
+        // Leaving them alone saves without a warning.
+        let saved = save_server_properties(
+            dir.path(),
+            "enable-rcon=true\nbroadcast-rcon-to-ops=false\nmotd=z\n",
+        );
+        assert_eq!(saved.warning, None);
+    }
+
+    #[test]
+    fn the_editor_saves_a_file_mserve_has_not_provisioned_yet() {
+        let dir = tempfile::tempdir().unwrap();
+        // An imported server that was never started by mserve.
+        let imported = "enable-rcon=false\nbroadcast-rcon-to-ops=true\nmotd=x\n";
+        std::fs::write(dir.path().join("server.properties"), imported).unwrap();
+
+        let saved = save_server_properties(
+            dir.path(),
+            "enable-rcon=false\nbroadcast-rcon-to-ops=true\nmotd=y\n",
+        );
+        assert_eq!(saved.warning, None);
+        // Moving a key to the value mserve sets anyway is fine too.
+        let saved = save_server_properties(
+            dir.path(),
+            "enable-rcon=true\nbroadcast-rcon-to-ops=false\nmotd=y\n",
+        );
+        assert_eq!(saved.warning, None);
+        assert_eq!(
+            read_saved(dir.path(), "server.properties"),
+            "enable-rcon=true\nbroadcast-rcon-to-ops=false\nmotd=y\n"
+        );
+    }
+
+    #[test]
+    fn with_rcon_turned_off_the_rcon_keys_save_as_edited() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("mserve.json"), r#"{"rcon_enabled": false}"#).unwrap();
+        std::fs::write(
+            dir.path().join("server.properties"),
+            "enable-rcon=true\nbroadcast-rcon-to-ops=false\nmotd=x\n",
+        )
+        .unwrap();
+
+        let edited = "enable-rcon=false\nbroadcast-rcon-to-ops=true\nmotd=x\n";
+        let saved = save_server_properties(dir.path(), edited);
+        assert_eq!(saved.warning, None);
+        assert_eq!(read_saved(dir.path(), "server.properties"), edited);
+
+        apply_server_properties(ApplyServerPropertiesPayload {
+            directory: dir.path().to_string_lossy().to_string(),
+            updates: vec![PropertyUpdate {
+                key: "broadcast-rcon-to-ops".to_string(),
+                value: "true".to_string(),
+            }],
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn apply_refuses_rcon_values_mserve_would_revert_on_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let apply = |key: &str, value: &str| {
+            apply_server_properties(ApplyServerPropertiesPayload {
+                directory: dir.path().to_string_lossy().to_string(),
+                updates: vec![PropertyUpdate {
+                    key: key.to_string(),
+                    value: value.to_string(),
+                }],
+            })
+        };
+
+        for (key, value) in [("enable-rcon", "false"), ("broadcast-rcon-to-ops", "true")] {
+            let err = apply(key, value).unwrap_err();
+            assert!(err.contains("mserve manages RCON"), "{err}");
+        }
+        assert!(!dir.path().join("server.properties").exists());
+
+        // The security audit's fix sets the value mserve provisions anyway.
+        apply("broadcast-rcon-to-ops", "false").unwrap();
+        assert_eq!(
+            read_saved(dir.path(), "server.properties"),
+            "broadcast-rcon-to-ops=false\n"
+        );
     }
 
     #[test]

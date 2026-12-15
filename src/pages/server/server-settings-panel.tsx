@@ -16,6 +16,7 @@ import SecuritySettingsSection from './security/security-settings-section';
 import ServerConfigFileEditor from '@/components/server-config-file-editor';
 import { TunnelSettingsSection } from './tunnel-settings-section';
 import { UpnpSettingsSection } from './upnp-settings-section';
+import { RconSettingsSection } from './rcon-settings-section';
 import { ServerListSettingsSection } from './server-list-settings-section';
 import { HelpButton } from '@/components/help/help-button';
 import { type SettingsGroup, type SettingsSection, SettingsLayout } from '@/components/settings/settings-layout';
@@ -66,6 +67,7 @@ type FormSectionId =
 	| 'sleep'
 	| 'security'
 	| 'provider-telemetry'
+	| 'rcon'
 	| 'tunnel'
 	| 'router-forwarding'
 	| 'location';
@@ -202,6 +204,15 @@ const PROVIDER_TELEMETRY_SECTION: SectionConfig = {
 	render: () => <ProviderTelemetrySettingsSection />,
 };
 
+const RCON_SECTION: SectionConfig = {
+	id: 'rcon',
+	group: 'server',
+	title: 'RCON',
+	description: 'The remote console mserve uses for TPS, the players panel, and reconnecting to a running server.',
+	keywords: ['rcon', 'remote console', 'enable-rcon', 'rcon.port', 'rcon.password', 'tps', 'telemetry', 'players'],
+	render: (props) => <RconSettingsSection server={props.server} disabled={props.isLocked} />,
+};
+
 const TUNNEL_SECTION: SectionConfig = {
 	id: 'tunnel',
 	group: 'server',
@@ -260,6 +271,8 @@ const LOCKED_SECTION_IDS: ReadonlySet<SectionId> = new Set<SectionId>([
 	'server-list',
 	'java',
 	'provider-telemetry',
+	// A live run keeps the RCON link it started with.
+	'rcon',
 	'location',
 	...CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING,
 	'danger-zone',
@@ -489,6 +502,8 @@ export default function ServerSettingsPanel({
 		}
 		if (isExperienceAtLeast(experienceLevel, 'standard')) {
 			sections.push(PROVIDER_TELEMETRY_SECTION);
+			// Proxies have no RCON.
+			if (providerKind !== 'proxy') sections.push(RCON_SECTION);
 		}
 		sections.push(TUNNEL_SECTION, UPNP_SECTION);
 		if (experienceLevel === 'advanced') {

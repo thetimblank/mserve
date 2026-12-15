@@ -1,18 +1,38 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 
 import { useExperience } from '@/data/user';
+import { useServerRcon } from '@/pages/server/hooks/use-server-rcon';
 
 import { AdvancedPropertiesSection } from './advanced-properties-section';
 import { FeaturedPropertyFields } from './featured-property-fields';
 import { AdvancedModeDisclaimer, EditorError, EditorHeader, NetworkingDisclaimer } from './layout';
-import { createServerPropertiesContent, parseServerPropertiesEditorState } from './properties-config';
+import {
+	createServerPropertiesContent,
+	isMserveManagedPropertyKey,
+	parseServerPropertiesEditorState,
+} from './properties-config';
 import type { PropertyValues, ServerConfigFileEditorProps } from './types';
 import { useManagedConfigFile } from './use-managed-config-file';
 import { sameStringRecord } from './utils';
 
+/** Under each RCON key mserve manages: why it's locked, and where to turn that off. */
+const MANAGED_RCON_NOTE = (
+	<>
+		mserve manages RCON and sets this on every start, so it is read-only here. To edit it, turn off{' '}
+		<Link to={{ hash: 'rcon' }} className='underline underline-offset-2 hover:text-foreground'>
+			Let mserve use RCON
+		</Link>{' '}
+		in this server&apos;s RCON settings.
+	</>
+);
+
 const ServerPropertiesFileEditor: React.FC<ServerConfigFileEditorProps> = (props) => {
 	const { definition } = props;
 	const { isAdvanced } = useExperience();
+	// Until the setting loads, treat RCON as managed (the default) so nothing
+	// mserve would undo on start gets saved.
+	const rconManaged = useServerRcon(props.serverDirectory).enabled ?? true;
 	const [values, setValues] = React.useState<PropertyValues>({});
 	const [originalValues, setOriginalValues] = React.useState<PropertyValues>({});
 	const [sourceValues, setSourceValues] = React.useState<Map<string, string>>(new Map());
@@ -36,7 +56,7 @@ const ServerPropertiesFileEditor: React.FC<ServerConfigFileEditorProps> = (props
 			setValues(nextState.values);
 			setOriginalValues(nextState.values);
 		},
-		buildContent: () => createServerPropertiesContent(sourceValues, values, definition),
+		buildContent: () => createServerPropertiesContent(sourceValues, values, definition, rconManaged),
 		resetValues: () => setValues(originalValues),
 	});
 
@@ -66,10 +86,16 @@ const ServerPropertiesFileEditor: React.FC<ServerConfigFileEditorProps> = (props
 					fileName={definition.fileName}
 					keys={advancedPropertyKeys}
 					values={values}
-					description='All non-featured server.properties entries stay editable here at the Advanced experience level.'
+					description={
+						rconManaged
+							? 'All non-featured server.properties entries stay editable here at the Advanced experience level, except the RCON settings mserve manages.'
+							: 'All non-featured server.properties entries stay editable here at the Advanced experience level.'
+					}
 					disabled={isLocked}
 					getKind={(_, value) => (value.includes('\n') || value.length > 120 ? 'multiline' : 'string')}
 					onChange={updateValue}
+					isReadOnlyKey={rconManaged ? isMserveManagedPropertyKey : undefined}
+					readOnlyNote={MANAGED_RCON_NOTE}
 				/>
 			)}
 			<EditorError message={error} />

@@ -7,6 +7,17 @@ import type {
 import type { PropertyValues } from './types';
 import { parsePropertyNumber } from './utils';
 
+/**
+ * server.properties keys mserve sets on every start while it manages RCON
+ * (`ensure_rcon_enabled` in the backend; on unless the server's RCON settings
+ * turn it off). An edit to them would be undone silently, so the editor shows
+ * them read-only and never writes a change to them.
+ */
+const MSERVE_MANAGED_PROPERTY_KEYS: ReadonlySet<string> = new Set(['enable-rcon', 'broadcast-rcon-to-ops']);
+
+/** Matched without case, like the backend (`apply_properties`) does. */
+export const isMserveManagedPropertyKey = (key: string) => MSERVE_MANAGED_PROPERTY_KEYS.has(key.toLowerCase());
+
 const isPropertiesSpace = (char: string | undefined) => char === ' ' || char === '\t' || char === '\f';
 
 /**
@@ -108,14 +119,21 @@ export const parseServerPropertiesEditorState = (
 	return { sourceValues, values };
 };
 
+/**
+ * @param rconManaged whether mserve manages RCON for the server (mserve.json
+ * `rcon_enabled`, on by default). While it does, edits to its RCON keys are
+ * dropped; with RCON turned off they save like any other key.
+ */
 export const createServerPropertiesContent = (
 	sourceValues: Map<string, string>,
 	values: PropertyValues,
 	definition: ManagedServerConfigFileDefinition,
+	rconManaged = true,
 ) => {
 	const nextValues = new Map(sourceValues);
 
 	for (const [key, value] of Object.entries(values)) {
+		if (rconManaged && isMserveManagedPropertyKey(key)) continue;
 		nextValues.set(key, value);
 	}
 

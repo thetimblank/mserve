@@ -1,3 +1,5 @@
+import type React from 'react';
+
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -19,6 +21,8 @@ export const AdvancedPropertiesSection = ({
 	disabled,
 	getKind,
 	onChange,
+	isReadOnlyKey,
+	readOnlyNote,
 }: {
 	fileName: string;
 	keys: string[];
@@ -27,6 +31,10 @@ export const AdvancedPropertiesSection = ({
 	disabled: boolean;
 	getKind: (key: string, value: string) => AdvancedPropertyKind;
 	onChange: (key: string, nextValue: string) => void;
+	/** Keys shown but not editable, for example settings mserve resets on start. */
+	isReadOnlyKey?: (key: string) => boolean;
+	/** Shown under each read-only key to say why it can't be changed. */
+	readOnlyNote?: React.ReactNode;
 }) => {
 	if (keys.length === 0) return null;
 
@@ -42,6 +50,8 @@ export const AdvancedPropertiesSection = ({
 					const value = values[key] ?? '';
 					const kind = getKind(key, value);
 					const fieldId = `managed-config-${fileName}-${key}`;
+					const isReadOnly = isReadOnlyKey?.(key) ?? false;
+					const fieldDisabled = disabled || isReadOnly;
 
 					return (
 						<div key={key} className='space-y-2 max-w-lg'>
@@ -55,7 +65,7 @@ export const AdvancedPropertiesSection = ({
 										onCheckedChange={(checked) =>
 											onChange(key, checked === true ? 'true' : 'false')
 										}
-										disabled={disabled}
+										disabled={fieldDisabled}
 									/>
 									Enabled
 								</Label>
@@ -65,7 +75,8 @@ export const AdvancedPropertiesSection = ({
 									className='min-h-28 font-mono text-sm'
 									value={value}
 									onChange={(event) => onChange(key, event.target.value)}
-									disabled={disabled}
+									disabled={fieldDisabled}
+									readOnly={isReadOnly}
 									spellCheck={false}
 								/>
 							) : (
@@ -74,8 +85,12 @@ export const AdvancedPropertiesSection = ({
 									type={kind === 'number' ? 'number' : undefined}
 									value={value}
 									onChange={(event) => onChange(key, event.target.value)}
-									disabled={disabled}
+									disabled={fieldDisabled}
+									readOnly={isReadOnly}
 								/>
+							)}
+							{isReadOnly && readOnlyNote && (
+								<p className='text-sm text-muted-foreground'>{readOnlyNote}</p>
 							)}
 						</div>
 					);
