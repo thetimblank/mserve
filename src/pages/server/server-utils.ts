@@ -153,7 +153,7 @@ const shutdownCommandsFor = (providerName: string): string[] => {
  * True when a console command shuts the server down. Proxies take a trailing
  * reason (`end <message>`); game servers only a bare `stop` (or
  * `minecraft:stop` where the provider runs it). Ignores case, padding and
- * leading slashes. Mirrors the backend's `is_stop_command`.
+ * leading slashes. Mirrors the backend's `canonical_stop_command`.
  */
 export const isStopCommand = (command: string, provider?: Provider | ProviderName | null) => {
 	const normalized = command.trim().replace(/^\/+/, '').trim().toLowerCase();
