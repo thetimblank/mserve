@@ -39,6 +39,12 @@ type ItemType = 'plugin' | 'mod' | 'world' | 'datapack';
 
 type Item = ServerContentItem;
 
+/** What `preview_server_item_upload` reports: the names an upload installs and which already exist. */
+type UploadPreview = { names: string[]; replaces: string[] };
+
+/** A pending "replace existing worlds?" question; `resolve` gets the user's answer. */
+type ReplacePrompt = UploadPreview & { sourceName: string; resolve: (confirmed: boolean) => void };
+
 type ServerItemListProps = {
 	type: ItemType;
 	icon: React.ReactNode;
@@ -76,6 +82,14 @@ const SORT_OPTIONS = [
 /** Shared look of the upload and "Find on Modrinth" cards, so the pair matches. */
 const ACTION_CARD_CLASS =
 	'flex min-h-32 cursor-pointer select-none flex-col items-center justify-center gap-1 rounded-md border-2 p-4 text-center text-sm font-bold transition-colors hover:border-accent/30 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:mb-1 [&_svg]:size-6 [&_svg]:text-muted-foreground';
+
+/** `"a"`, `"a" and "b"`, `"a", "b" and "c"`. */
+const quoteList = (names: string[]) => {
+	const quoted = names.map((name) => `"${name}"`);
+	return quoted.length <= 1 ? quoted.join('') : `${quoted.slice(0, -1).join(', ')} and ${quoted[quoted.length - 1]}`;
+};
+
+const getFileName = (path: string) => path.split(/[/\\]/).filter(Boolean).pop() ?? path;
 
 const getItemPath = (serverDirectory: string, itemType: ItemType, item: Item) => {
 	const base = serverDirectory.replace(/[/\\]+$/, '');
@@ -115,6 +129,7 @@ const ServerItemList: React.FC<ServerItemListProps> = ({
 	const [query, setQuery] = React.useState<ServerItemQuery>(DEFAULT_SERVER_ITEM_QUERY);
 	const [busyFile, setBusyFile] = React.useState<string | null>(null);
 	const [isDragging, setIsDragging] = React.useState(false);
+	const [replacePrompt, setReplacePrompt] = React.useState<ReplacePrompt | null>(null);
 	const dropZoneRef = React.useRef<HTMLButtonElement | null>(null);
 	const disabledRef = React.useRef(disabled);
 	const busyFileRef = React.useRef<string | null>(busyFile);
@@ -259,17 +274,46 @@ const ServerItemList: React.FC<ServerItemListProps> = ({
 		}
 	};
 
+	const confirmReplace = React.useCallback(
+		(sourcePath: string, preview: UploadPreview) =>
+			new Promise<boolean>((resolve) => {
+				setReplacePrompt({ ...preview, sourceName: getFileName(sourcePath), resolve });
+			}),
+		[],
+	);
+
+	const settleReplacePrompt = (confirmed: boolean) => {
+		replacePrompt?.resolve(confirmed);
+		setReplacePrompt(null);
+	};
+
+	// Content is locked while the server runs: drop an open replace question.
+	React.useEffect(() => {
+		if (!disabled || !replacePrompt) return;
+		replacePrompt.resolve(false);
+		setReplacePrompt(null);
+	}, [disabled, replacePrompt]);
+
 	const uploadPath = React.useCallback(
 		async (sourcePath: string) => {
-			await invoke('upload_server_item', {
-				payload: {
-					directory: serverDirectory,
-					itemType: type,
-					sourcePath,
-				},
-			});
+			const payload = {
+				directory: serverDirectory,
+				itemType: type,
+				sourcePath,
+			};
+			// A world upload can replace worlds other than the one it is named
+			// after (a split zip's `world/`), so ask before replacing any.
+			if (type === 'world') {
+				const preview = await invoke<UploadPreview>('preview_server_item_upload', { payload });
+				if (preview.replaces.length > 0 && !(await confirmReplace(sourcePath, preview))) return;
+				// The server may have started while the question was open.
+				if (disabledRef.current) {
+					throw new Error('The server is running, so nothing was replaced. Stop it and upload again.');
+				}
+			}
+			await invoke('upload_server_item', { payload });
 		},
-		[serverDirectory, type],
+		[confirmReplace, serverDirectory, type],
 	);
 
 	// Tauri reports the drag position in physical pixels; the rect is in CSS pixels.
@@ -615,6 +659,32 @@ const ServerItemList: React.FC<ServerItemListProps> = ({
 						</m.div>
 					))}
 			</div>
+
+			<AlertDialog open={replacePrompt !== null} onOpenChange={(open) => !open && settleReplacePrompt(false)}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>
+							{replacePrompt?.replaces.length === 1
+								? `Replace "${replacePrompt.replaces[0]}"?`
+								: `Replace ${replacePrompt?.replaces.length ?? 0} worlds?`}
+						</AlertDialogTitle>
+						<AlertDialogDescription>
+							{replacePrompt &&
+								`${
+									replacePrompt.names.length > 1
+										? `"${replacePrompt.sourceName}" holds the world folders ${quoteList(replacePrompt.names)}, which are installed under those names.`
+										: `"${replacePrompt.sourceName}" is installed as ${quoteList(replacePrompt.names)}.`
+								} The existing ${replacePrompt.replaces.length === 1 ? 'world' : 'worlds'} ${quoteList(replacePrompt.replaces)} will be moved to the recycling bin.`}
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogAction variant='destructive-secondary' onClick={() => settleReplacePrompt(true)}>
+							Replace
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 
 			{items.length === 0 ? (
 				<EmptyState

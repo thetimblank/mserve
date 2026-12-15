@@ -232,6 +232,15 @@ struct UploadItemPayload {
     source_path: String,
 }
 
+/// What an upload would install: the item names it creates at the target
+/// root, and which of them already exist there and would be replaced.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct UploadPreview {
+    names: Vec<String>,
+    replaces: Vec<String>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ExportWorldResult {
@@ -1055,6 +1064,7 @@ pub fn run() {
             delete_server_backup,
             set_server_backup_locked,
             apply_server_backup_retention,
+            preview_server_item_upload,
             upload_server_item,
             start_server,
             get_server_start_command,
