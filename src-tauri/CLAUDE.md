@@ -78,6 +78,7 @@ src/app/
     │                      CGNAT detection, per-port ownership so a restart's old task can't
     │                      remove the new mapping; emits server-upnp-state
     ├── runtime_io.rs      stream child stdout/stderr → server-output events, stdin writes
+    ├── ports.rs           the address a server listens on, port conflicts, OS bind check
     ├── process.rs         OS process plumbing (job object / process groups, port→PID kill)
     ├── backups.rs         backup copy/restore + retention enforcement
     ├── auto_backup.rs     automatic backups the supervisor triggers (on start/close,
