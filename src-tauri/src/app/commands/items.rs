@@ -6,11 +6,15 @@ use super::super::support::{
 };
 use super::super::{
     DiskSpaceInfo, ExportWorldResult, ItemActionPayload, ServerScanResult, ServerStorageInfo,
-    ToggleItemPayload, UploadItemPayload,
+    ToggleItemPayload, UploadItemPayload, UploadPreview,
 };
 use super::run_blocking;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use walkdir::WalkDir;
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
@@ -101,11 +105,28 @@ fn write_world_zip(world_path: &Path, zip_path: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub(in crate::app) async fn preview_server_item_upload(
+    payload: UploadItemPayload,
+) -> Result<UploadPreview, String> {
+    run_blocking(move || preview_server_item_upload_blocking(&payload)).await
+}
+
+#[tauri::command]
 pub(in crate::app) async fn upload_server_item(payload: UploadItemPayload) -> Result<(), String> {
     run_blocking(move || upload_server_item_blocking(&payload)).await
 }
 
-fn upload_server_item_blocking(payload: &UploadItemPayload) -> Result<(), String> {
+/// A validated upload request: where it goes and under which name.
+struct UploadTarget {
+    server_directory: PathBuf,
+    source_path: PathBuf,
+    target_root: PathBuf,
+    /// The source's name, without `.zip` for a world zip.
+    target_name: String,
+    is_world_zip: bool,
+}
+
+fn resolve_upload(payload: &UploadItemPayload) -> Result<UploadTarget, String> {
     let server_directory = PathBuf::from(payload.directory.trim());
     if !server_directory.exists() || !server_directory.is_dir() {
         return Err("Server directory does not exist.".to_string());
@@ -118,7 +139,6 @@ fn upload_server_item_blocking(payload: &UploadItemPayload) -> Result<(), String
 
     let item_type = payload.item_type.as_str();
     let (target_root, _) = item_roots(&server_directory, item_type)?;
-    fs::create_dir_all(&target_root).map_err(|err| err.to_string())?;
 
     let source_name = source_path
         .file_name()
@@ -135,17 +155,63 @@ fn upload_server_item_blocking(payload: &UploadItemPayload) -> Result<(), String
     if !is_simple_relative_name(target_name) {
         return Err("Invalid item name.".to_string());
     }
+    let target_name = target_name.to_string();
+
+    Ok(UploadTarget {
+        server_directory,
+        source_path,
+        target_root,
+        target_name,
+        is_world_zip,
+    })
+}
+
+/// What `upload` installs: each pair is a path inside the staged upload (empty
+/// for the whole of it) and the name it gets at the target root.
+fn upload_plan(upload: &UploadTarget) -> Result<Vec<(PathBuf, String)>, String> {
+    if upload.is_world_zip {
+        world_zip_plan(&upload.source_path, &upload.target_name)
+    } else {
+        Ok(vec![(PathBuf::new(), upload.target_name.clone())])
+    }
+}
+
+/// Lists what an upload would install and replace, without changing anything,
+/// so the UI can ask before an existing world is replaced.
+fn preview_server_item_upload_blocking(
+    payload: &UploadItemPayload,
+) -> Result<UploadPreview, String> {
+    let upload = resolve_upload(payload)?;
+    let names: Vec<String> = upload_plan(&upload)?
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    let replaces = names
+        .iter()
+        .filter(|name| upload.target_root.join(name).exists())
+        .cloned()
+        .collect();
+    Ok(UploadPreview { names, replaces })
+}
+
+fn upload_server_item_blocking(payload: &UploadItemPayload) -> Result<(), String> {
+    let upload = resolve_upload(payload)?;
+    let plan = upload_plan(&upload)?;
+    let target_root = &upload.target_root;
+    fs::create_dir_all(target_root).map_err(|err| err.to_string())?;
 
     // Build the new item next to its destination first, so a failed copy or
     // extraction never costs the existing item.
-    let staging = target_root.join(format!(".{target_name}.mserve-upload"));
+    let staging = target_root.join(format!(".{}.mserve-upload", upload.target_name));
+    let _claim = StagingClaim::claim(&staging)?;
+    clean_upload_leftovers(target_root);
     remove_path(&staging);
-    let staged = if source_path.is_dir() {
-        copy_dir_filtered(&source_path, &staging)
-    } else if is_world_zip {
-        extract_zip_to_directory(&source_path, &staging)
+    let staged = if upload.source_path.is_dir() {
+        copy_dir_filtered(&upload.source_path, &staging)
+    } else if upload.is_world_zip {
+        extract_zip_to_directory(&upload.source_path, &staging)
     } else {
-        fs::copy(&source_path, &staging)
+        fs::copy(&upload.source_path, &staging)
             .map(|_| ())
             .map_err(|err| err.to_string())
     };
@@ -153,27 +219,133 @@ fn upload_server_item_blocking(payload: &UploadItemPayload) -> Result<(), String
         remove_path(&staging);
         return Err(err);
     }
-    let items = if is_world_zip {
-        world_zip_items(&staging, target_name)
-    } else {
-        Ok(vec![(staging.clone(), target_name.to_string())])
-    };
-    let installed = items.and_then(|items| install_staged(&target_root, &items));
+
+    let items: Vec<(PathBuf, String)> = plan
+        .into_iter()
+        .map(|(inner, name)| {
+            let staged = if inner.as_os_str().is_empty() {
+                staging.clone()
+            } else {
+                staging.join(inner)
+            };
+            (staged, name)
+        })
+        .collect();
+    let installed = install_staged(target_root, &items, &SystemTrash::default());
     // Whatever was not installed: a wrapper folder, `__MACOSX`, loose files.
     remove_path(&staging);
-    let (names, warning) = installed?;
+    installed?;
 
     // Any catalog provenance recorded for the old files no longer applies.
-    for name in &names {
-        forget_content_meta(&server_directory, item_type, name);
+    for (_, name) in &items {
+        forget_content_meta(&upload.server_directory, &payload.item_type, name);
     }
-    warning.map_or(Ok(()), Err)
+    Ok(())
+}
+
+/// Staging folders of uploads still running, which cleanup must not touch.
+static ACTIVE_STAGING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Marks a staging folder as in use by this upload until dropped.
+struct StagingClaim(PathBuf);
+
+impl StagingClaim {
+    fn claim(staging: &Path) -> Result<Self, String> {
+        let mut active = ACTIVE_STAGING.lock().unwrap_or_else(|err| err.into_inner());
+        if !active.insert(staging.to_path_buf()) {
+            return Err("This item is already being uploaded.".to_string());
+        }
+        Ok(StagingClaim(staging.to_path_buf()))
+    }
+}
+
+impl Drop for StagingClaim {
+    fn drop(&mut self) {
+        let mut active = ACTIVE_STAGING.lock().unwrap_or_else(|err| err.into_inner());
+        active.remove(&self.0);
+    }
+}
+
+/// Best-effort cleanup of what an interrupted upload can leave in
+/// `target_root`: a `.<name>.mserve-upload` staging folder no running upload
+/// owns, or a `.mserve-replaced` holding folder from an earlier build of this
+/// code, which may hold an old world and so goes to the trash instead.
+fn clean_upload_leftovers(target_root: &Path) {
+    let Ok(entries) = fs::read_dir(target_root) else {
+        return;
+    };
+    // Held throughout, so no upload can claim a folder while it is removed.
+    let active = ACTIVE_STAGING.lock().unwrap_or_else(|err| err.into_inner());
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with('.') || active.contains(&entry.path()) {
+            continue;
+        }
+        if name.ends_with(".mserve-upload") {
+            remove_path(&entry.path());
+        } else if name.starts_with(".mserve-replaced") || name.ends_with(".mserve-replaced") {
+            let _ = trash::delete(entry.path());
+        }
+    }
 }
 
 const UNRECOGNIZED_WORLD_ZIP: &str = "This zip does not look like a Minecraft world. Expected a level.dat at the top of the zip, or world folders such as world, world_nether and world_the_end (each with a level.dat, or a DIM-1 or DIM1 folder), optionally inside one folder.";
 
-/// Works out which folders of an extracted world zip to install, and under
-/// which name at the server root:
+/// The folders and files of a zip, as relative paths, read from its entry
+/// names without extracting anything.
+struct ZipTree {
+    folders: BTreeSet<PathBuf>,
+    files: BTreeSet<PathBuf>,
+}
+
+impl ZipTree {
+    fn read(zip_path: &Path) -> Result<Self, String> {
+        let zip_file = fs::File::open(zip_path).map_err(|err| err.to_string())?;
+        let mut archive = zip::ZipArchive::new(zip_file).map_err(|err| err.to_string())?;
+        let mut tree = ZipTree {
+            folders: BTreeSet::new(),
+            files: BTreeSet::new(),
+        };
+        for index in 0..archive.len() {
+            let file = archive.by_index(index).map_err(|err| err.to_string())?;
+            let path = file
+                .enclosed_name()
+                .ok_or_else(|| "Invalid zip entry path.".to_string())?;
+            for ancestor in path.ancestors().skip(1) {
+                if !ancestor.as_os_str().is_empty() {
+                    tree.folders.insert(ancestor.to_path_buf());
+                }
+            }
+            if file.name().ends_with('/') {
+                tree.folders.insert(path);
+            } else {
+                tree.files.insert(path);
+            }
+        }
+        Ok(tree)
+    }
+
+    /// A world folder: it has a `level.dat`, or (for a world or a Bukkit-style
+    /// dimension folder without one) a Nether or End dimension folder.
+    fn is_world_folder(&self, folder: &Path) -> bool {
+        self.files.contains(&folder.join("level.dat"))
+            || self.folders.contains(&folder.join("DIM-1"))
+            || self.folders.contains(&folder.join("DIM1"))
+    }
+
+    /// The sub-folders of `folder`, sorted, without macOS `__MACOSX` metadata.
+    fn child_folders(&self, folder: &Path) -> Vec<PathBuf> {
+        self.folders
+            .iter()
+            .filter(|path| path.parent() == Some(folder) && !path.ends_with("__MACOSX"))
+            .cloned()
+            .collect()
+    }
+}
+
+/// Works out which folders of a world zip to install, and under which name at
+/// the server root:
 /// - `level.dat` at the top: the whole zip is one world, named after the zip;
 /// - one folder holding `level.dat` (`MyMap/level.dat`, the usual download
 ///   layout): that folder, named after the zip;
@@ -184,25 +356,26 @@ const UNRECOGNIZED_WORLD_ZIP: &str = "This zip does not look like a Minecraft wo
 /// A single wrapper folder around any of these is looked through. Loose files,
 /// `__MACOSX` and folders that are not worlds are ignored; a zip with no world
 /// at all is refused.
-fn world_zip_items(extracted: &Path, zip_name: &str) -> Result<Vec<(PathBuf, String)>, String> {
-    let mut root = extracted.to_path_buf();
-    let mut folders = child_folders(&root)?;
-    if !is_world_folder(&root) && folders.len() == 1 && !is_world_folder(&folders[0]) {
+fn world_zip_plan(zip_path: &Path, zip_name: &str) -> Result<Vec<(PathBuf, String)>, String> {
+    let tree = ZipTree::read(zip_path)?;
+    let mut root = PathBuf::new();
+    let mut folders = tree.child_folders(&root);
+    if !tree.is_world_folder(&root) && folders.len() == 1 && !tree.is_world_folder(&folders[0]) {
         root = folders.remove(0);
-        folders = child_folders(&root)?;
+        folders = tree.child_folders(&root);
     }
-    if is_world_folder(&root) {
+    if tree.is_world_folder(&root) {
         return Ok(vec![(root, zip_name.to_string())]);
     }
 
     // Extras shipped next to a map (a resource pack, screenshots) are not
     // worlds and are left out, like loose files.
-    folders.retain(|folder| is_world_folder(folder));
+    folders.retain(|folder| tree.is_world_folder(folder));
     if folders.is_empty() {
         return Err(UNRECOGNIZED_WORLD_ZIP.to_string());
     }
     if let [folder] = folders.as_slice()
-        && folder.join("level.dat").is_file()
+        && tree.files.contains(&folder.join("level.dat"))
     {
         return Ok(vec![(folder.clone(), zip_name.to_string())]);
     }
@@ -221,151 +394,201 @@ fn world_zip_items(extracted: &Path, zip_name: &str) -> Result<Vec<(PathBuf, Str
         .collect()
 }
 
-/// A world folder: it has a `level.dat`, or (for a world or a Bukkit-style
-/// dimension folder without one) a Nether or End dimension folder.
-fn is_world_folder(path: &Path) -> bool {
-    path.join("level.dat").is_file() || path.join("DIM-1").is_dir() || path.join("DIM1").is_dir()
+/// Sends items to the system trash and gets them back, so a replace that
+/// fails half way can be undone (a fake stands in for it in tests).
+trait Recycler {
+    fn delete(&self, path: &Path) -> Result<(), String>;
+    /// Puts the item most recently trashed from `original` back there.
+    fn restore(&self, original: &Path) -> Result<(), String>;
 }
 
-/// The sub-folders of `directory`, sorted, without macOS `__MACOSX` metadata.
-fn child_folders(directory: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut folders: Vec<PathBuf> = fs::read_dir(directory)
+/// The system trash. Each `delete` notes the trash entry it created, so
+/// `restore` puts back exactly that item and never an older one of the same
+/// name.
+#[derive(Default)]
+struct SystemTrash {
+    entries: RefCell<HashMap<PathBuf, OsString>>,
+}
+
+impl Recycler for SystemTrash {
+    fn delete(&self, path: &Path) -> Result<(), String> {
+        let before = trash_entries_from(path);
+        trash::delete(path).map_err(|err| err.to_string())?;
+        if let Some(id) = trash_entries_from(path)
+            .into_iter()
+            .find(|id| !before.contains(id))
+        {
+            self.entries.borrow_mut().insert(path.to_path_buf(), id);
+        }
+        Ok(())
+    }
+
+    fn restore(&self, original: &Path) -> Result<(), String> {
+        let id = self
+            .entries
+            .borrow_mut()
+            .remove(original)
+            .ok_or("No trash entry was recorded for it.")?;
+        restore_trash_entry(&id)
+    }
+}
+
+/// The ids of the trash entries that came from `path`.
+#[cfg(any(
+    target_os = "windows",
+    all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    )
+))]
+fn trash_entries_from(path: &Path) -> Vec<OsString> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return vec![];
+    };
+    let Ok(parent) = dunce::canonicalize(parent) else {
+        return vec![];
+    };
+    trash::os_limited::list()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|item| item.name.as_os_str() == name && same_folder(&item.original_parent, &parent))
+        .map(|item| item.id)
+        .collect()
+}
+
+#[cfg(any(
+    target_os = "windows",
+    all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    )
+))]
+fn restore_trash_entry(id: &OsStr) -> Result<(), String> {
+    let item = trash::os_limited::list()
         .map_err(|err| err.to_string())?
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name() != "__MACOSX")
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
-        .collect();
-    folders.sort();
-    Ok(folders)
+        .into_iter()
+        .find(|item| item.id.as_os_str() == id)
+        .ok_or("It is no longer in the trash.")?;
+    trash::os_limited::restore_all([item]).map_err(|err| err.to_string())
 }
 
-/// One item `install_staged` has moved: the old item it displaced (now in the
-/// holding folder), and whether the new item reached `destination`.
-struct Install {
+/// Whether the trash's record of a parent folder is `folder` (canonical).
+/// Windows paths compare case-insensitively.
+#[cfg(any(
+    target_os = "windows",
+    all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    )
+))]
+fn same_folder(recorded: &Path, folder: &Path) -> bool {
+    let recorded = dunce::canonicalize(recorded).unwrap_or_else(|_| recorded.to_path_buf());
+    if cfg!(windows) {
+        recorded.to_string_lossy().to_lowercase() == folder.to_string_lossy().to_lowercase()
+    } else {
+        recorded == folder
+    }
+}
+
+// The trash can't be listed or restored from here (macOS).
+#[cfg(not(any(
+    target_os = "windows",
+    all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    )
+)))]
+fn trash_entries_from(_path: &Path) -> Vec<OsString> {
+    vec![]
+}
+
+#[cfg(not(any(
+    target_os = "windows",
+    all(
+        unix,
+        not(target_os = "macos"),
+        not(target_os = "ios"),
+        not(target_os = "android")
+    )
+)))]
+fn restore_trash_entry(_id: &OsStr) -> Result<(), String> {
+    Err("Restoring from the trash is not supported here.".to_string())
+}
+
+#[cfg(windows)]
+const TRASH_NAME: &str = "Recycle Bin";
+#[cfg(not(windows))]
+const TRASH_NAME: &str = "Trash";
+
+/// One destination `install_staged` has worked on: whether its old item went
+/// to the trash, and whether the new item reached it.
+struct Swap {
     destination: PathBuf,
-    replaced: Option<PathBuf>,
+    trashed: bool,
     in_place: bool,
 }
 
 /// Moves each staged item into `target_root` under its name, all or nothing.
-/// Items being replaced first move, under their own names, into a
-/// `.mserve-replaced` holding folder (no world scan or server loader looks
-/// inside it). Once every new item is in place the old ones go to the trash.
-/// If a move fails, or the trash refuses the first old item, everything is put
-/// back before the error is returned. Returns the installed names, plus
-/// a message when the upload landed but some old item could not be trashed.
+/// An existing item goes to the trash from where it is (so restoring it from
+/// the trash puts it back in place), and the new item is moved in right after.
+/// If either step fails, every item handled so far is undone: the new item is
+/// removed (its upload source is untouched) and the old one restored from the
+/// trash. Returns the installed names.
 fn install_staged(
     target_root: &Path,
     items: &[(PathBuf, String)],
-) -> Result<(Vec<String>, Option<String>), String> {
-    let holding = unused_path(target_root, ".mserve-replaced");
-    let mut installs: Vec<Install> = vec![];
+    recycler: &impl Recycler,
+) -> Result<Vec<String>, String> {
+    let mut swaps: Vec<Swap> = vec![];
     for (staged, name) in items {
         let destination = target_root.join(name);
-        let mut install = Install {
-            destination,
-            replaced: None,
-            in_place: false,
-        };
-        if install.destination.exists() {
-            let replaced = holding.join(name);
-            if let Err(err) = fs::create_dir_all(&holding)
-                .and_then(|()| fs::rename(&install.destination, &replaced))
-            {
-                let message = format!("Could not replace the existing \"{name}\": {err}");
-                return Err(undo_installs(&holding, &installs, message));
-            }
-            install.replaced = Some(replaced);
+        let trashed = destination.exists();
+        if trashed && let Err(err) = recycler.delete(&destination) {
+            let message = format!("Could not replace the existing \"{name}\": {err}");
+            return Err(undo_swaps(&swaps, recycler, message));
         }
-        let moved = fs::rename(staged, &install.destination);
-        install.in_place = moved.is_ok();
-        installs.push(install);
+        let moved = fs::rename(staged, &destination);
+        swaps.push(Swap {
+            destination,
+            trashed,
+            in_place: moved.is_ok(),
+        });
         if let Err(err) = moved {
             let message = format!("Could not install \"{name}\": {err}");
-            return Err(undo_installs(&holding, &installs, message));
+            return Err(undo_swaps(&swaps, recycler, message));
         }
     }
-
-    // Once one old item is in the trash the upload can't be undone, so later
-    // trash failures leave those old items in the holding folder instead.
-    let mut trashed_any = false;
-    let mut kept = vec![];
-    for install in &installs {
-        let Some(replaced) = &install.replaced else {
-            continue;
-        };
-        let name = file_name_lossy(&install.destination);
-        match trash::delete(replaced) {
-            Ok(()) => trashed_any = true,
-            Err(err) if !trashed_any => {
-                let message = format!("Could not replace the existing \"{name}\": {err}");
-                return Err(undo_installs(&holding, &installs, message));
-            }
-            Err(_) => kept.push(name),
-        }
-    }
-    let _ = fs::remove_dir(&holding);
-
-    let names = items.iter().map(|(_, name)| name.clone()).collect();
-    let warning = (!kept.is_empty()).then(|| {
-        format!(
-            "Uploaded, but an old copy could not be moved to the trash: {}.",
-            kept_in_holding(&kept, &holding)
-        )
-    });
-    Ok((names, warning))
+    Ok(items.iter().map(|(_, name)| name.clone()).collect())
 }
 
-/// Undoes `install_staged`'s moves, newest first: each new item is removed
-/// (its upload source is untouched) and the old one moved back. Returns
-/// `message`, plus where any old item that could not be moved back is.
-fn undo_installs(holding: &Path, installs: &[Install], message: String) -> String {
-    let mut stranded = vec![];
-    for install in installs.iter().rev() {
-        if install.in_place {
-            remove_path(&install.destination);
+/// Undoes `install_staged`, newest first. Returns `message`, plus where to find
+/// any old item that could not be restored from the trash.
+fn undo_swaps(swaps: &[Swap], recycler: &impl Recycler, message: String) -> String {
+    let mut in_trash = vec![];
+    for swap in swaps.iter().rev() {
+        if swap.in_place {
+            remove_path(&swap.destination);
         }
-        if let Some(replaced) = &install.replaced
-            && fs::rename(replaced, &install.destination).is_err()
-        {
-            stranded.push(file_name_lossy(&install.destination));
+        if swap.trashed && recycler.restore(&swap.destination).is_err() {
+            in_trash.push(file_name_lossy(&swap.destination));
         }
     }
-    let _ = fs::remove_dir(holding);
-    if stranded.is_empty() {
+    if in_trash.is_empty() {
         return message;
     }
+    let pronoun = if in_trash.len() == 1 { "it" } else { "them" };
     format!(
-        "{message}. Not everything could be put back: {}.",
-        kept_in_holding(&stranded, holding)
+        "{message}. The previous {} could not be put back: look for {pronoun} in the {TRASH_NAME}.",
+        quoted_list(&in_trash)
     )
-}
-
-/// Points the user to old items left in the holding folder.
-fn kept_in_holding(names: &[String], holding: &Path) -> String {
-    let (verb, pronoun) = if names.len() == 1 {
-        ("is", "it")
-    } else {
-        ("are", "them")
-    };
-    format!(
-        "the old {} {verb} kept in the \"{}\" folder next to {pronoun}",
-        quoted_list(names),
-        file_name_lossy(holding)
-    )
-}
-
-/// `directory/name`, or `directory/name-2`, `-3`… when that already exists, so
-/// an old item kept from an earlier upload is never overwritten.
-fn unused_path(directory: &Path, name: &str) -> PathBuf {
-    let mut path = directory.join(name);
-    let mut counter = 2;
-    while path.exists() {
-        path = directory.join(format!("{name}-{counter}"));
-        counter += 1;
-    }
-    path
 }
 
 fn file_name_lossy(path: &Path) -> String {
@@ -804,22 +1027,202 @@ mod tests {
         assert_eq!(entry_names(server.path()), vec!["world", "world_nether"]);
     }
 
-    #[test]
-    fn a_failed_install_puts_every_replaced_item_back() {
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path();
-        fs::create_dir_all(root.join("world")).unwrap();
-        fs::write(root.join("world").join("level.dat"), "old").unwrap();
-        fs::create_dir_all(root.join("staged")).unwrap();
-        fs::write(root.join("staged").join("level.dat"), "new").unwrap();
+    /// A trash in a temp folder: `delete` moves an item in and remembers where
+    /// it came from; `restore` moves the newest one from that place back, or
+    /// fails when `can_restore` is false (as on macOS).
+    struct FakeTrash {
+        bin: tempfile::TempDir,
+        can_restore: bool,
+        trashed: std::cell::RefCell<Vec<(PathBuf, PathBuf)>>,
+    }
 
+    impl FakeTrash {
+        fn new(can_restore: bool) -> Self {
+            FakeTrash {
+                bin: tempfile::tempdir().unwrap(),
+                can_restore,
+                trashed: Default::default(),
+            }
+        }
+
+        fn originals(&self) -> Vec<PathBuf> {
+            self.trashed
+                .borrow()
+                .iter()
+                .map(|(original, _)| original.clone())
+                .collect()
+        }
+    }
+
+    impl Recycler for FakeTrash {
+        fn delete(&self, path: &Path) -> Result<(), String> {
+            let mut trashed = self.trashed.borrow_mut();
+            let slot = self.bin.path().join(trashed.len().to_string());
+            fs::rename(path, &slot).map_err(|err| err.to_string())?;
+            trashed.push((path.to_path_buf(), slot));
+            Ok(())
+        }
+
+        fn restore(&self, original: &Path) -> Result<(), String> {
+            if !self.can_restore {
+                return Err("unsupported".to_string());
+            }
+            let mut trashed = self.trashed.borrow_mut();
+            let index = trashed
+                .iter()
+                .rposition(|(path, _)| path == original)
+                .ok_or("not trashed")?;
+            let (_, slot) = trashed.remove(index);
+            fs::rename(slot, original).map_err(|err| err.to_string())
+        }
+    }
+
+    /// A target root holding an old `world`, plus a staged new one.
+    fn root_with_old_world() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("world")).unwrap();
+        fs::write(root.path().join("world").join("level.dat"), "old").unwrap();
+        fs::create_dir_all(root.path().join("staged")).unwrap();
+        fs::write(root.path().join("staged").join("level.dat"), "new").unwrap();
+        root
+    }
+
+    #[test]
+    fn replacing_trashes_the_old_item_from_its_original_path() {
+        let root = root_with_old_world();
+        let root = root.path();
+        let trash = FakeTrash::new(true);
+        let items = [(root.join("staged"), "world".to_string())];
+        assert_eq!(install_staged(root, &items, &trash).unwrap(), vec!["world"]);
+        assert_eq!(read(&root.join("world").join("level.dat")), "new");
+        // Restoring from the trash would put it back where it was.
+        assert_eq!(trash.originals(), vec![root.join("world")]);
+        assert_eq!(entry_names(root), vec!["world"]);
+    }
+
+    #[test]
+    fn a_failed_install_restores_every_replaced_item_from_the_trash() {
+        let root = root_with_old_world();
+        let root = root.path();
+        let trash = FakeTrash::new(true);
         let items = [
             (root.join("staged"), "world".to_string()),
             (root.join("missing"), "world_nether".to_string()),
         ];
-        let err = install_staged(root, &items).unwrap_err();
+        let err = install_staged(root, &items, &trash).unwrap_err();
         assert!(err.starts_with("Could not install \"world_nether\""));
+        assert!(!err.contains(TRASH_NAME));
         assert_eq!(read(&root.join("world").join("level.dat")), "old");
         assert_eq!(entry_names(root), vec!["world"]);
+        assert!(trash.originals().is_empty());
+    }
+
+    #[test]
+    fn a_failed_install_says_where_an_unrestorable_old_item_is() {
+        let root = root_with_old_world();
+        let root = root.path();
+        let trash = FakeTrash::new(false);
+        let items = [
+            (root.join("staged"), "world".to_string()),
+            (root.join("missing"), "world_nether".to_string()),
+        ];
+        let err = install_staged(root, &items, &trash).unwrap_err();
+        assert!(err.ends_with(&format!(
+            ". The previous \"world\" could not be put back: look for it in the {TRASH_NAME}."
+        )));
+        assert!(!err.contains('\u{2014}'));
+        // The new world is taken back out and the old one is kept in the trash.
+        assert!(entry_names(root).is_empty());
+        assert_eq!(trash.originals(), vec![root.join("world")]);
+    }
+
+    fn preview(server: &Path, item_type: &str, source: &Path) -> Result<UploadPreview, String> {
+        preview_server_item_upload_blocking(&UploadItemPayload {
+            directory: server.to_string_lossy().to_string(),
+            item_type: item_type.to_string(),
+            source_path: source.to_string_lossy().to_string(),
+        })
+    }
+
+    #[test]
+    fn preview_lists_the_worlds_a_split_zip_installs_and_the_ones_it_replaces() {
+        let server = tempfile::tempdir().unwrap();
+        fs::create_dir_all(server.path().join("world")).unwrap();
+        fs::write(server.path().join("world").join("level.dat"), "live").unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let archive = source.path().join("CoolMap.zip");
+        write_zip(&archive, SPLIT_WORLD);
+
+        assert_eq!(
+            preview(server.path(), "world", &archive).unwrap(),
+            UploadPreview {
+                names: vec![
+                    "world".to_string(),
+                    "world_nether".to_string(),
+                    "world_the_end".to_string()
+                ],
+                replaces: vec!["world".to_string()],
+            }
+        );
+        // Nothing was extracted or changed.
+        assert_eq!(entry_names(server.path()), vec!["world"]);
+        assert_eq!(read(&server.path().join("world").join("level.dat")), "live");
+    }
+
+    #[test]
+    fn preview_names_a_single_world_after_the_zip_or_folder() {
+        let server = tempfile::tempdir().unwrap();
+        fs::create_dir_all(server.path().join("Skyblock")).unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let archive = source.path().join("Skyblock.zip");
+        write_zip(&archive, &[("Skyblock Map/level.dat", "nbt")]);
+        assert_eq!(
+            preview(server.path(), "world", &archive).unwrap(),
+            UploadPreview {
+                names: vec!["Skyblock".to_string()],
+                replaces: vec!["Skyblock".to_string()],
+            }
+        );
+
+        let folder = source.path().join("Lobby");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("level.dat"), "nbt").unwrap();
+        assert_eq!(
+            preview(server.path(), "world", &folder).unwrap(),
+            UploadPreview {
+                names: vec!["Lobby".to_string()],
+                replaces: vec![],
+            }
+        );
+    }
+
+    #[test]
+    fn preview_refuses_a_zip_with_no_world() {
+        let server = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let archive = source.path().join("maps.zip");
+        write_zip(&archive, &[("notes/readme.txt", "hi")]);
+        assert_eq!(
+            preview(server.path(), "world", &archive).unwrap_err(),
+            UNRECOGNIZED_WORLD_ZIP
+        );
+    }
+
+    #[test]
+    fn upload_clears_a_staging_folder_left_by_an_interrupted_upload() {
+        let server = tempfile::tempdir().unwrap();
+        let leftover = server.path().join(".old.mserve-upload");
+        fs::create_dir_all(&leftover).unwrap();
+        fs::write(leftover.join("level.dat"), "partial").unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let archive = source.path().join("fresh.zip");
+        write_zip(&archive, &[("level.dat", "nbt")]);
+        upload_server_item_blocking(&UploadItemPayload {
+            directory: server.path().to_string_lossy().to_string(),
+            item_type: "world".to_string(),
+            source_path: archive.to_string_lossy().to_string(),
+        })
+        .unwrap();
+        assert_eq!(entry_names(server.path()), vec!["fresh"]);
     }
 }
