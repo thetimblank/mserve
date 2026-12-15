@@ -1,9 +1,13 @@
 use super::super::RuntimeServerConfig;
+use super::file_errors::is_locked_by_another_program;
 use std::env;
 use std::ffi::OsStr;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
+use std::time::Duration;
 
 /// Windows process-creation flag that suppresses the console window that would
 /// otherwise be allocated when a GUI (no-console) build spawns a child process.
@@ -39,32 +43,114 @@ pub(in crate::app) fn read_optional_file(path: &Path) -> Result<Option<String>, 
         .map_err(|err| err.to_string())
 }
 
-/// Writes `content` to `path`, creating any missing parent directories first.
-/// Goes through a temp file + rename so a crash mid-write can't leave the file
-/// truncated. An existing file keeps its permissions, and a symlink is written
-/// through (its target is replaced, not the link).
+/// Writes `content` to `path` with [`replace_file`], creating any missing parent
+/// directories first.
 pub(in crate::app) fn write_file_creating_dirs(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| err.to_string())?;
     }
-    let target = if path.exists() {
-        dunce::canonicalize(path).map_err(|err| err.to_string())?
-    } else {
-        path.to_path_buf()
-    };
-    let permissions = fs::metadata(&target).ok().map(|meta| meta.permissions());
+    replace_file(path, content.as_bytes()).map_err(|err| err.to_string())
+}
 
+/// Replaces the contents of `path` in one step: the new contents go to a temp
+/// file next to it, which is then renamed over it. A crash, a power loss or a
+/// full disk leaves the old file or the new one, never a partial one, and any
+/// error leaves the old file unchanged. The file is created if it is missing.
+///
+/// Behaves like an in-place write otherwise: a file the user may not write to is
+/// refused, its owner and permissions are kept (Unix), and a symlink is written
+/// through (its target is replaced, not the link).
+pub(in crate::app) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let target = follow_symlinks(path);
     let mut temp_name = target.file_name().unwrap_or_default().to_os_string();
-    temp_name.push(".tmp");
+    temp_name.push(format!(".{:08x}.tmp", rand::random::<u32>()));
     let temp_path = target.with_file_name(temp_name);
-    fs::write(&temp_path, content.as_bytes()).map_err(|err| err.to_string())?;
-    if let Some(permissions) = permissions {
-        let _ = fs::set_permissions(&temp_path, permissions);
-    }
-    fs::rename(&temp_path, &target).map_err(|err| {
+
+    let mut temp = File::options()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)?;
+    let written = fill_temp_file(&mut temp, &target, bytes);
+    // Windows can't rename a file that is still open.
+    drop(temp);
+    let replaced = written.and_then(|()| rename_over(&temp_path, &target));
+    if replaced.is_err() {
         let _ = fs::remove_file(&temp_path);
-        err.to_string()
-    })
+    }
+    replaced
+}
+
+/// The file `path` leads to, which may not exist yet. `fs::canonicalize` can't
+/// resolve a link to a missing file.
+fn follow_symlinks(path: &Path) -> PathBuf {
+    const MAX_LINKS: usize = 40;
+    let mut target = path.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        let Ok(link) = fs::read_link(&target) else {
+            break;
+        };
+        // Relative links start at the link's directory; `join` keeps absolute ones.
+        target = target.parent().unwrap_or(Path::new("")).join(link);
+    }
+    target
+}
+
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn fill_temp_file(temp: &mut File, target: &Path, bytes: &[u8]) -> io::Result<()> {
+    // Before the contents, which can hold passwords. Best effort: only root can
+    // give a file away, and some filesystems have no permissions.
+    #[cfg(unix)]
+    if let Ok(existing) = fs::metadata(target) {
+        use std::os::unix::fs::{MetadataExt, fchown};
+        let _ = fchown(&*temp, None, Some(existing.gid()));
+        let _ = fchown(&*temp, Some(existing.uid()), None);
+        let _ = temp.set_permissions(existing.permissions());
+    }
+    temp.write_all(bytes)?;
+    // Without this, a power loss can keep the rename but lose the contents.
+    temp.sync_all()
+}
+
+/// Renames `temp_path` over `target`, waiting briefly for a program that holds
+/// either one open (antivirus, a sync client) to let go.
+fn rename_over(temp_path: &Path, target: &Path) -> io::Result<()> {
+    const RETRIES: u32 = 5;
+    const RETRY_DELAY: Duration = Duration::from_millis(50);
+    let mut retries = 0;
+    loop {
+        let err = match check_replaceable(target) {
+            Ok(()) => match fs::rename(temp_path, target) {
+                Ok(()) => return Ok(()),
+                Err(err) => err,
+            },
+            Err(err) if is_locked_by_another_program(&err) => err,
+            Err(err) => return Err(err),
+        };
+        if retries == RETRIES {
+            return Err(err);
+        }
+        retries += 1;
+        thread::sleep(RETRY_DELAY);
+    }
+}
+
+/// Opens `target` the way replacing it needs, without changing it. On Linux a
+/// rename ignores a read-only target, and on Windows it reports a target held by
+/// another program as "access denied"; opening it gives the real reason.
+fn check_replaceable(target: &Path) -> io::Result<()> {
+    let mut options = File::options();
+    options.write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const GENERIC_WRITE: u32 = 0x4000_0000;
+        const DELETE: u32 = 0x0001_0000;
+        options.access_mode(GENERIC_WRITE | DELETE);
+    }
+    match options.open(target) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
 }
 
 pub(in crate::app) fn home_dir() -> PathBuf {
@@ -206,4 +292,134 @@ pub(in crate::app) fn open_path_in_file_manager(path: &Path) -> Result<(), Strin
 
     #[allow(unreachable_code)]
     Err("Unsupported platform.".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file_names(directory: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn replace_file_creates_and_replaces_without_leftovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yml");
+
+        replace_file(&path, b"a much longer first version").unwrap();
+        replace_file(&path, b"short").unwrap();
+
+        assert_eq!(fs::read(&path).unwrap(), b"short");
+        assert_eq!(file_names(dir.path()), ["config.yml"]);
+    }
+
+    #[test]
+    // The test's own file: making it writable again doesn't widen access to anything.
+    #[allow(clippy::permissions_set_readonly_false)]
+    fn replace_file_refuses_a_read_only_file_and_cleans_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yml");
+        fs::write(&path, "before").unwrap();
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions.clone()).unwrap();
+
+        let result = replace_file(&path, b"after");
+
+        permissions.set_readonly(false);
+        fs::set_permissions(&path, permissions).unwrap();
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&path).unwrap(), b"before");
+        assert_eq!(file_names(dir.path()), ["config.yml"]);
+    }
+
+    #[test]
+    fn concurrent_replaces_never_mix_or_fail() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yml");
+        thread::scope(|scope| {
+            for writer in b'a'..=b'd' {
+                let path = &path;
+                scope.spawn(move || {
+                    for _ in 0..10 {
+                        replace_file(path, &[writer; 4096]).unwrap();
+                    }
+                });
+            }
+        });
+
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(bytes.len(), 4096);
+        assert!(bytes.iter().all(|byte| *byte == bytes[0]));
+        assert_eq!(file_names(dir.path()), ["config.yml"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replace_file_waits_for_a_program_that_briefly_holds_the_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yml");
+        fs::write(&path, "before").unwrap();
+        let holder = File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(75));
+            drop(holder);
+        });
+
+        replace_file(&path, b"after").unwrap();
+
+        release.join().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"after");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_file_keeps_the_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.properties");
+        for mode in [0o600, 0o664] {
+            fs::write(&path, "before").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+
+            replace_file(&path, b"after").unwrap();
+
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                mode
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replace_file_writes_through_a_symlink_even_to_a_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        fs::create_dir(&shared).unwrap();
+        let link = dir.path().join("server.properties");
+        std::os::unix::fs::symlink("shared/real.properties", &link).unwrap();
+
+        for contents in ["created", "replaced"] {
+            replace_file(&link, contents.as_bytes()).unwrap();
+
+            assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+            assert_eq!(
+                fs::read_to_string(shared.join("real.properties")).unwrap(),
+                contents
+            );
+        }
+        assert_eq!(file_names(&shared), ["real.properties"]);
+    }
 }

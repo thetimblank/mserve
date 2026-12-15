@@ -12,7 +12,7 @@
 //! connects to it, and leaves the RCON keys to the user.
 
 use super::super::RconConfig;
-use super::core::get_runtime_config;
+use super::core::{get_runtime_config, replace_file};
 use super::file_errors::{file_read_error, file_write_error};
 use rand::Rng;
 use std::collections::HashSet;
@@ -432,7 +432,7 @@ pub(in crate::app) fn apply_properties(
     if updated == existing {
         return Ok(());
     }
-    fs::write(&path, updated).map_err(|err| file_write_error(PROPERTIES_FILE_NAME, &err))
+    replace_file(&path, &updated).map_err(|err| file_write_error(PROPERTIES_FILE_NAME, &err))
 }
 
 fn apply_updates(existing: &[u8], updates: &[(&str, String)]) -> Vec<u8> {
@@ -882,6 +882,53 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read_property(dir.path(), "server-ip").unwrap(), "10.0.0.5");
+    }
+
+    #[test]
+    fn an_update_never_writes_into_the_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = properties_path(dir.path());
+        fs::write(&path, "server-port=25570\n").unwrap();
+        // A second name for the same file shows what happens to its contents: an
+        // in-place write, which a crash can cut off, would change it too.
+        let original = dir.path().join("original");
+        fs::hard_link(&path, &original).unwrap();
+
+        set_server_port(dir.path(), 25571).unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "server-port=25571\n");
+        assert_eq!(
+            fs::read_to_string(&original).unwrap(),
+            "server-port=25570\n"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_open_by_another_program_is_reported_as_in_use_and_left_unchanged() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+        let dir = tempfile::tempdir().unwrap();
+        let path = properties_path(dir.path());
+        fs::write(&path, "server-port=25570\n").unwrap();
+        let holder = fs::File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ_WRITE)
+            .open(&path)
+            .unwrap();
+
+        let err = set_server_port(dir.path(), 25571).unwrap_err();
+
+        assert!(
+            err.starts_with("server.properties is in use by another program"),
+            "{err}"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "server-port=25570\n");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        drop(holder);
+        set_server_port(dir.path(), 25571).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "server-port=25571\n");
     }
 
     #[cfg(windows)]
