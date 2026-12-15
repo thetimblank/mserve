@@ -30,7 +30,9 @@ pub(in crate::app) mod upnp;
 #[cfg(windows)]
 mod windows_firewall;
 
-pub(super) use auto_backup::{is_auto_backup_running, wait_for_auto_backup};
+pub(super) use auto_backup::{
+    AutoBackupClaim, is_backup_slot_taken, try_claim_auto_backup, wait_for_auto_backup,
+};
 pub(super) use auto_ram::*;
 pub(super) use backups::*;
 pub(super) use content_meta::*;
