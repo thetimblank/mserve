@@ -277,6 +277,7 @@ fn resolve_fill(
         size_bytes: download.size,
         sha256: download.checksums.as_ref().map(|sums| sums.sha256.clone()),
         sha1: None,
+        md5: None,
     })
 }
 
@@ -554,6 +555,7 @@ pub(in crate::app) fn resolve_vanilla(
         size_bytes: entry.size,
         sha256: None,
         sha1: entry.sha1,
+        md5: None,
     })
 }
 
@@ -697,6 +699,7 @@ fn resolve_fabric(
         size_bytes: None,
         sha256: None,
         sha1: None,
+        md5: None,
     })
 }
 
@@ -720,6 +723,13 @@ struct PurpurVersionResponse {
 #[derive(Deserialize)]
 struct PurpurBuilds {
     latest: String,
+}
+
+#[derive(Deserialize)]
+struct PurpurBuildResponse {
+    /// The jar's MD5: an integrity check, not a security guarantee.
+    #[serde(default)]
+    md5: Option<String>,
 }
 
 fn purpur_list_entries(
@@ -754,15 +764,30 @@ fn resolve_purpur(
     client: &reqwest::blocking::Client,
     version: &str,
 ) -> Result<ResolvedProvider, String> {
-    let text = fetch_text(client, &format!("{PURPUR_BASE}/{version}"))?;
+    resolve_purpur_from(client, PURPUR_BASE, version)
+}
+
+/// `resolve_purpur` against any API base (tests point it at a local server).
+fn resolve_purpur_from(
+    client: &reqwest::blocking::Client,
+    base: &str,
+    version: &str,
+) -> Result<ResolvedProvider, String> {
+    let text = fetch_text(client, &format!("{base}/{version}"))?;
     let response: PurpurVersionResponse =
         serde_json::from_str(&text).map_err(|err| err.to_string())?;
     let build = response.builds.latest;
+    // Best-effort, like Forge's `.sha1`: without it the jar downloads unverified.
+    let md5 = fetch_text(client, &format!("{base}/{version}/{build}"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<PurpurBuildResponse>(&text).ok())
+        .and_then(|build| build.md5)
+        .and_then(|md5| normalized_hex(&md5, 32));
 
     Ok(ResolvedProvider {
         name: "purpur".to_string(),
         file: format!("purpur-{version}-{build}.jar"),
-        download_url: format!("{PURPUR_BASE}/{version}/{build}/download"),
+        download_url: format!("{base}/{version}/{build}/download"),
         provider_version: build,
         minecraft_version: version.to_string(),
         jdk_versions: Vec::new(),
@@ -770,6 +795,7 @@ fn resolve_purpur(
         size_bytes: None,
         sha256: None,
         sha1: None,
+        md5,
     })
 }
 
@@ -819,6 +845,7 @@ fn resolve_bungeecord(client: &reqwest::blocking::Client) -> Result<ResolvedProv
         size_bytes: None,
         sha256: None,
         sha1: None,
+        md5: None,
     })
 }
 
@@ -1010,12 +1037,35 @@ pub(in crate::app) fn forge_installer(
     .unwrap_or_else(|_| format!("{minecraft_version}-{forge_version}"));
 
     let url = format!("{FORGE_MAVEN}/{coordinate}/forge-{coordinate}-installer.jar");
-    let sha1 = fetch_text(client, &format!("{url}.sha1"))
-        .ok()
-        .map(|text| text.trim().to_lowercase())
-        .filter(|hex| hex.len() == 40 && hex.chars().all(|ch| ch.is_ascii_hexdigit()));
+    let sha1 = published_maven_sha1(client, &url);
 
     Ok(ForgeInstaller { url, sha1 })
+}
+
+/// The SHA-1 a Maven repository publishes next to an artifact (`<url>.sha1`).
+/// Best-effort: `None` when it is missing or not a SHA-1.
+fn published_maven_sha1(client: &reqwest::blocking::Client, url: &str) -> Option<String> {
+    fetch_text(client, &format!("{url}.sha1"))
+        .ok()
+        .and_then(|text| normalized_hex(&text, 40))
+}
+
+/// `text` trimmed and lowercased when it is exactly `len` hex digits.
+fn normalized_hex(text: &str, len: usize) -> Option<String> {
+    let hex = text.trim().to_lowercase();
+    (hex.len() == len && hex.chars().all(|ch| ch.is_ascii_hexdigit())).then_some(hex)
+}
+
+/// Where to download a NeoForge installer from `maven` (its Maven repository
+/// root for `net/neoforged/neoforge`), and the SHA-1 published next to it.
+pub(in crate::app) fn neoforge_installer(
+    client: &reqwest::blocking::Client,
+    maven: &str,
+    loader_version: &str,
+) -> ForgeInstaller {
+    let url = format!("{maven}/{loader_version}/neoforge-{loader_version}-installer.jar");
+    let sha1 = published_maven_sha1(client, &url);
+    ForgeInstaller { url, sha1 }
 }
 
 /// The Forge build a new server of this Minecraft version gets.
@@ -1059,6 +1109,7 @@ fn resolve_forge(
         size_bytes: None,
         sha256: None,
         sha1: installer.sha1,
+        md5: None,
     })
 }
 
@@ -1222,6 +1273,107 @@ mod tests {
         let json = r#"{"project":"purpur","version":"1.21.8","builds":{"latest":"2497","all":["2496","2497"]}}"#;
         let response: PurpurVersionResponse = serde_json::from_str(json).unwrap();
         assert_eq!(response.builds.latest, "2497");
+    }
+
+    /// Serves `routes` (path -> body) over plain HTTP on a loopback port, 404 for
+    /// anything else, and returns the base URL. The thread lives until the test
+    /// process exits.
+    fn serve_http(routes: Vec<(&'static str, &'static str)>) -> String {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(&stream);
+                let mut request_line = String::new();
+                let _ = reader.read_line(&mut request_line);
+                let mut header = String::new();
+                while reader.read_line(&mut header).is_ok_and(|read| read > 2) {
+                    header.clear();
+                }
+                let path = request_line.split_whitespace().nth(1).unwrap_or("");
+                let response = match routes.iter().find(|(route, _)| *route == path) {
+                    Some((_, body)) => format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    ),
+                    None => {
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_string()
+                    }
+                };
+                let _ = (&stream).write_all(response.as_bytes());
+            }
+        });
+        base
+    }
+
+    fn loopback_client() -> reqwest::blocking::Client {
+        reqwest::blocking::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn resolved_purpur_build_carries_the_published_md5() {
+        let base = serve_http(vec![
+            (
+                "/1.21.8",
+                r#"{"project":"purpur","version":"1.21.8","builds":{"latest":"2497","all":["2496","2497"]}}"#,
+            ),
+            (
+                "/1.21.8/2497",
+                r#"{"build":"2497","md5":"0F5D5BB1E1B4AE6A1B8A6C2CF3F7E9A1","result":"SUCCESS","version":"1.21.8"}"#,
+            ),
+        ]);
+        let resolved = resolve_purpur_from(&loopback_client(), &base, "1.21.8").unwrap();
+        assert_eq!(resolved.provider_version, "2497");
+        assert_eq!(
+            resolved.md5.as_deref(),
+            Some("0f5d5bb1e1b4ae6a1b8a6c2cf3f7e9a1")
+        );
+    }
+
+    #[test]
+    fn resolved_purpur_build_skips_a_missing_or_malformed_md5() {
+        let base = serve_http(vec![
+            ("/1.21.8", r#"{"builds":{"latest":"2497","all":["2497"]}}"#),
+            ("/1.21.8/2497", r#"{"build":"2497","md5":"not-a-hash"}"#),
+            ("/1.21.7", r#"{"builds":{"latest":"17","all":["17"]}}"#),
+        ]);
+        let client = loopback_client();
+        let malformed = resolve_purpur_from(&client, &base, "1.21.8").unwrap();
+        assert_eq!(malformed.md5, None);
+        // No build endpoint at all: the jar still resolves, just unverified.
+        let missing = resolve_purpur_from(&client, &base, "1.21.7").unwrap();
+        assert_eq!(missing.provider_version, "17");
+        assert_eq!(missing.md5, None);
+    }
+
+    #[test]
+    fn neoforge_installer_carries_the_published_sha1() {
+        let base = serve_http(vec![(
+            "/21.1.77/neoforge-21.1.77-installer.jar.sha1",
+            "A9993E364706816ABA3E25717850C26C9CD0D89D\n",
+        )]);
+        let installer = neoforge_installer(&loopback_client(), &base, "21.1.77");
+        assert_eq!(
+            installer.url,
+            format!("{base}/21.1.77/neoforge-21.1.77-installer.jar")
+        );
+        assert_eq!(
+            installer.sha1.as_deref(),
+            Some("a9993e364706816aba3e25717850c26c9cd0d89d")
+        );
+    }
+
+    #[test]
+    fn neoforge_installer_without_a_published_sha1_has_none() {
+        let base = serve_http(vec![]);
+        let installer = neoforge_installer(&loopback_client(), &base, "21.1.77");
+        assert_eq!(installer.sha1, None);
     }
 
     #[test]

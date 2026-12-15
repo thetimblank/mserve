@@ -189,6 +189,13 @@ pub(in crate::app) async fn download_server_jar(
     run_blocking(move || download_server_jar_blocking(&app, payload)).await
 }
 
+/// The strongest hash the provider published for the jar, if any.
+fn strongest_checksum(payload: &DownloadServerJarPayload) -> Option<Checksum> {
+    Checksum::from_hex(Checksum::Sha256, payload.sha256.as_deref())
+        .or_else(|| Checksum::from_hex(Checksum::Sha1, payload.sha1.as_deref()))
+        .or_else(|| Checksum::from_hex(Checksum::Md5, payload.md5.as_deref()))
+}
+
 fn download_server_jar_blocking(
     app: &tauri::AppHandle,
     payload: DownloadServerJarPayload,
@@ -201,6 +208,8 @@ fn download_server_jar_blocking(
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("Only HTTP(S) URLs are supported for jar downloads.".to_string());
     }
+
+    let checksum = strongest_checksum(&payload);
 
     let provided_name = payload.preferred_file_name.unwrap_or_default();
     let suggested_name = if provided_name.trim().is_empty() {
@@ -220,10 +229,6 @@ fn download_server_jar_blocking(
                 .map_or(0, |value| value.as_millis());
             format!("jar-download-{millis}")
         });
-
-    // Prefer the strongest hash the provider published.
-    let checksum = Checksum::from_hex(Checksum::Sha256, payload.sha256.as_deref())
-        .or_else(|| Checksum::from_hex(Checksum::Sha1, payload.sha1.as_deref()));
 
     let destination_dir = scratch_dir("jar-downloads")?;
     let destination_path = unique_destination_path(&destination_dir, &file_name);
@@ -289,4 +294,39 @@ fn download_server_jar_blocking(
         file_name: resolved_file_name,
         size_bytes: downloaded_bytes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn payload(hashes: serde_json::Value) -> DownloadServerJarPayload {
+        let mut value = serde_json::json!({ "url": "https://example.invalid/server.jar" });
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(hashes.as_object().unwrap().clone());
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn jar_download_verifies_an_md5_when_it_is_the_only_hash() {
+        let checksum = strongest_checksum(&payload(serde_json::json!({ "md5": "ABC" })));
+        assert!(matches!(checksum, Some(Checksum::Md5(hex)) if hex == "ABC"));
+    }
+
+    #[test]
+    fn jar_download_prefers_the_strongest_published_hash() {
+        let all = payload(serde_json::json!({ "sha256": "a", "sha1": "b", "md5": "c" }));
+        assert!(matches!(
+            strongest_checksum(&all),
+            Some(Checksum::Sha256(_))
+        ));
+        let weaker = payload(serde_json::json!({ "sha1": "b", "md5": "c" }));
+        assert!(matches!(
+            strongest_checksum(&weaker),
+            Some(Checksum::Sha1(_))
+        ));
+        assert!(strongest_checksum(&payload(serde_json::json!({}))).is_none());
+    }
 }
