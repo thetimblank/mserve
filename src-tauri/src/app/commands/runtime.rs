@@ -575,6 +575,58 @@ fn is_adopted(runtime: &ServerRuntime) -> bool {
 
 const ADOPTED_SERVER_ERROR: &str = "This server was started outside mserve. Stop it there (or use Force Kill) before starting it from mserve.";
 
+/// Whether a start may replace the key's `existing` entry. On success, returns
+/// the port a sleeping server's wake listener holds (the start must wait for it).
+fn check_start_over_existing(existing: &mut ServerRuntime) -> Result<Option<u16>, String> {
+    if is_start_reservation(existing) {
+        return Err("Server is already starting.".to_string());
+    }
+    // A child that has exited is still the supervisor's to reap: only it emits
+    // the terminal event, runs the on-close backup and releases the pid from
+    // the app's lifetime, and replacing the entry would make it quit without.
+    match existing.child.as_mut().map(|child| child.try_wait()) {
+        Some(Ok(None)) => return Err("Server is already running.".to_string()),
+        Some(Ok(Some(_))) => {
+            return Err("Server is still shutting down. Try again in a moment.".to_string());
+        }
+        _ => {}
+    }
+    if is_adopted(existing) {
+        return Err(ADOPTED_SERVER_ERROR.to_string());
+    }
+    if matches!(existing.state, LifecycleState::Sleeping) {
+        return Ok(Some(existing.server_port));
+    }
+    Ok(None)
+}
+
+/// How long a start waits for a supervisor to reap its exiting child. The
+/// supervisor polls every 5s while online, plus its probe time.
+const REAP_WAIT: Duration = Duration::from_secs(8);
+
+/// Waits (lock released between polls) while the key's child has exited, or
+/// was force killed, but its supervisor hasn't reaped it yet. Force Kill marks
+/// the server offline in the UI as soon as the kill is sent, so a Start right
+/// after it lands here instead of failing with "still shutting down".
+fn wait_for_supervisor_reap(processes: &Processes, key: &str, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let reaping = processes.lock().is_ok_and(|mut guard| {
+            guard.get_mut(key).is_some_and(|runtime| {
+                let force_killed = runtime.force_killed;
+                runtime
+                    .child
+                    .as_mut()
+                    .is_some_and(|child| force_killed || matches!(child.try_wait(), Ok(Some(_))))
+            })
+        });
+        if !reaping || Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Directories of the servers whose process mserve owns (or is spawning), i.e.
 /// the ones a real quit kills. Sleeping servers have no process (just a wake
 /// listener) and adopted servers aren't mserve's to kill, so neither counts
@@ -744,6 +796,7 @@ pub(in crate::app) fn start_server_internal(
     let is_proxy = provider_is_proxy(&config);
     let auto_ram = read_auto_ram_inputs(&directory_path, &config, &java_executable);
     let generation = next_generation();
+    wait_for_supervisor_reap(&processes, &key, REAP_WAIT);
 
     // Claim the key in the same critical section as the "already running" check,
     // so concurrent starters (this command, a restart thread, auto-restart, a
@@ -757,25 +810,10 @@ pub(in crate::app) fn start_server_internal(
                 "A backup is being restored for this server. Try again when it's done.".to_string(),
             );
         }
-        let mut sleeping_port = None;
-        if let Some(existing) = guard.get_mut(&key) {
-            if is_start_reservation(existing) {
-                return Err("Server is already starting.".to_string());
-            }
-            let alive = existing
-                .child
-                .as_mut()
-                .is_some_and(|child| matches!(child.try_wait(), Ok(None)));
-            if alive {
-                return Err("Server is already running.".to_string());
-            }
-            if is_adopted(existing) {
-                return Err(ADOPTED_SERVER_ERROR.to_string());
-            }
-            if matches!(existing.state, LifecycleState::Sleeping) {
-                sleeping_port = Some(existing.server_port);
-            }
-        }
+        let sleeping_port = match guard.get_mut(&key) {
+            Some(existing) => check_start_over_existing(existing)?,
+            None => None,
+        };
 
         // Sequential port assignment: if the resolved port is already claimed by
         // another active managed server, step up to the next free port (proxies
@@ -2122,5 +2160,89 @@ mod tests {
         assert!(line.starts_with("Auto memory: starting at"), "{line}");
         assert!(line.contains("would like 4 GB"), "{line}");
         assert!(!line.contains('\u{2014}'));
+    }
+
+    /// A child that has already exited, with its status collected by `wait`
+    /// the way a start's `try_wait` would collect it.
+    fn exited_child() -> std::process::Child {
+        #[cfg(windows)]
+        let mut command = std::process::Command::new("cmd");
+        #[cfg(windows)]
+        command.args(["/C", "exit 0"]);
+        #[cfg(not(windows))]
+        let mut command = std::process::Command::new("sh");
+        #[cfg(not(windows))]
+        command.args(["-c", "exit 0"]);
+        let mut child = command.spawn().expect("spawn a short-lived process");
+        child.wait().expect("wait for it to exit");
+        child
+    }
+
+    /// An online, mserve-owned runtime whose JVM has exited unreaped.
+    fn runtime_with_exited_child() -> ServerRuntime {
+        let mut runtime = new_runtime(
+            "C:/servers/a".to_string(),
+            "a",
+            &config(Some("manual")),
+            "127.0.0.1".to_string(),
+            25565,
+            1,
+            LifecycleState::Online,
+        );
+        runtime.java_executable = Some("java".to_string());
+        let child = exited_child();
+        runtime.pid = Some(child.id());
+        runtime.child = Some(child);
+        runtime
+    }
+
+    #[test]
+    fn start_refuses_an_exited_child_its_supervisor_has_not_reaped() {
+        // Regression (BUG-021): the start reaped the dead child and replaced the
+        // entry, so the old supervisor quit on the generation mismatch and its
+        // terminal handling (event, on-close backup, releasing the pid from the
+        // app's lifetime on Linux) never ran.
+        let mut runtime = runtime_with_exited_child();
+
+        let error = check_start_over_existing(&mut runtime).unwrap_err();
+        assert!(error.contains("still shutting down"), "{error}");
+        assert!(
+            !error.contains('\u{2014}'),
+            "no em dash in UI copy: {error}"
+        );
+        // Left for its supervisor to finish.
+        assert!(runtime.child.is_some());
+        assert!(runtime.pid.is_some());
+    }
+
+    #[test]
+    fn start_waits_for_the_supervisor_to_reap_an_exited_child() {
+        // BUG-021: Force Kill shows the server offline before the supervisor
+        // reaps it, so a Start right after waits for the reap instead of failing.
+        let processes: Processes = Arc::new(Mutex::new(HashMap::from([(
+            "a".to_string(),
+            runtime_with_exited_child(),
+        )])));
+        let supervisor = {
+            let processes = processes.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                processes.lock().unwrap().remove("a");
+            })
+        };
+
+        let started = Instant::now();
+        wait_for_supervisor_reap(&processes, "a", Duration::from_secs(30));
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(!processes.lock().unwrap().contains_key("a"));
+        supervisor.join().unwrap();
+
+        // A reap that never comes gives up after the timeout.
+        processes
+            .lock()
+            .unwrap()
+            .insert("a".to_string(), runtime_with_exited_child());
+        wait_for_supervisor_reap(&processes, "a", Duration::from_millis(200));
+        assert!(processes.lock().unwrap()["a"].child.is_some());
     }
 }
