@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { Plug } from 'lucide-react';
 import { openMenu } from '@/test/radix-menu';
 import type { ServerContentItem } from '@/data/servers';
@@ -31,6 +32,36 @@ const renderList = (props: Partial<React.ComponentProps<typeof ServerItemList>> 
 			{...props}
 		/>,
 	);
+
+/** Picks `path` in the upload dialog and answers the upload preview with `preview`. */
+const pickWorldUpload = (path: string, preview: { names: string[]; replaces: string[] }) => {
+	vi.mocked(openDialog).mockResolvedValueOnce(path);
+	vi.mocked(invoke).mockImplementation(async (command: string) =>
+		command === 'preview_server_item_upload' ? preview : undefined,
+	);
+	const worldListProps = {
+		type: 'world' as const,
+		title: 'Worlds',
+		items: [{ name: 'world', file: 'world', activated: true, size: 10 }],
+	};
+	const view = renderList(worldListProps);
+	fireEvent.click(screen.getByRole('button', { name: /Drop files/ }));
+	/** Re-renders the list as the server page does when the server starts. */
+	const lockContent = () =>
+		view.rerender(
+			<ServerItemList
+				icon={<Plug />}
+				serverDirectory='C:/servers/test'
+				searchPlaceholder='Search worlds'
+				emptyLabel='No worlds yet'
+				{...worldListProps}
+				disabled
+			/>,
+		);
+	return { lockContent };
+};
+
+const uploadCalls = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === 'upload_server_item');
 
 const cardTitles = () =>
 	screen.queryAllByText(/^(WorldEdit|Handmade)$/).map((element) => element.textContent);
@@ -108,5 +139,66 @@ describe('ServerItemList', () => {
 				path: 'C:/servers/test/survival/datapacks/tweaks.zip',
 			}),
 		);
+	});
+
+	describe('world upload', () => {
+		beforeEach(() => {
+			vi.mocked(invoke).mockReset();
+		});
+
+		const splitPreview = {
+			names: ['world', 'world_nether', 'world_the_end'],
+			replaces: ['world'],
+		};
+
+		it('asks before a split world zip replaces the live world, and Cancel installs nothing', async () => {
+			pickWorldUpload(String.raw`C:\maps\CoolMap.zip`, splitPreview);
+
+			const dialog = await screen.findByRole('alertdialog');
+			expect(within(dialog).getByText('Replace "world"?')).toBeInTheDocument();
+			expect(dialog).toHaveTextContent(
+				'"CoolMap.zip" holds the world folders "world", "world_nether" and "world_the_end", which are installed under those names. The existing world "world" will be moved to the recycling bin.',
+			);
+			expect(dialog.textContent).not.toContain(String.fromCharCode(0x2014));
+
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+			await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+			await waitFor(() => expect(screen.getByRole('button', { name: /Drop files/ })).toBeEnabled());
+			expect(uploadCalls()).toEqual([]);
+		});
+
+		it('uploads once the replacement is confirmed', async () => {
+			pickWorldUpload('C:/maps/survival', { names: ['survival'], replaces: ['survival'] });
+
+			const dialog = await screen.findByRole('alertdialog');
+			expect(dialog).toHaveTextContent('"survival" is installed as "survival".');
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Replace' }));
+
+			await waitFor(() =>
+				expect(uploadCalls()).toEqual([
+					[
+						'upload_server_item',
+						{ payload: { directory: 'C:/servers/test', itemType: 'world', sourcePath: 'C:/maps/survival' } },
+					],
+				]),
+			);
+		});
+
+		it('drops the question and replaces nothing when the server starts meanwhile', async () => {
+			const { lockContent } = pickWorldUpload('C:/maps/CoolMap.zip', splitPreview);
+			await screen.findByRole('alertdialog');
+
+			lockContent();
+
+			await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+			expect(uploadCalls()).toEqual([]);
+		});
+
+		it('uploads without asking when nothing would be replaced', async () => {
+			pickWorldUpload('C:/maps/Fresh.zip', { names: ['Fresh'], replaces: [] });
+
+			await waitFor(() => expect(uploadCalls()).toHaveLength(1));
+			expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+		});
 	});
 });
