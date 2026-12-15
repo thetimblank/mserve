@@ -14,14 +14,16 @@ import {
 	isRecord,
 	parseLineList,
 	parsePropertyNumber,
+	prettifyKey,
 	stringifyStructuredValue,
 } from './utils';
 
-const parseTomlValue = (templateValue: unknown, value: string): unknown => {
+const parseTomlValue = (key: string, templateValue: unknown, value: string): unknown => {
 	if (typeof templateValue === 'number') {
-		const parsed = Number(value.trim());
-		if (!Number.isFinite(parsed)) {
-			throw new Error('Numeric values must contain a valid number.');
+		const trimmed = value.trim();
+		const parsed = Number(trimmed);
+		if (!trimmed || !Number.isFinite(parsed)) {
+			throw new Error(`${prettifyKey(key)} must be a valid number.`);
 		}
 		return parsed;
 	}
@@ -171,6 +173,9 @@ export const createVelocityTomlContent = ({
 			continue;
 		}
 
+		// Already blank in the file and not touched: keep it as written.
+		if (values[property.key] === '' && table[property.key] === '') continue;
+
 		const currentValue = values[property.key]?.trim() ?? '';
 
 		if (property.type === 'number') {
@@ -206,7 +211,7 @@ export const createVelocityTomlContent = ({
 
 	for (const key of advancedKeys) {
 		if (featuredKeySet.has(key) || key === 'servers') continue;
-		nextRoot[key] = parseTomlValue(root[key], values[key] ?? '');
+		nextRoot[key] = parseTomlValue(key, root[key], values[key] ?? '');
 	}
 
 	if (editsServers && !('try' in nextServers) && 'try' in existingServers) {
