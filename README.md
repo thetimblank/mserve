@@ -32,6 +32,34 @@ three files, builds and signs the Windows and Linux installers, uploads them to 
 `latest.json`. Don't upload assets by hand: a release without `latest.json` is
 invisible to the updater.
 
+## RCON: everything mserve uses it for
+
+mserve provisions RCON on every start of a non-proxy server and uses it for the
+features below. Users can turn it off per server in **Settings > RCON** ("Let mserve
+use RCON", mserve.json `rcon_enabled`, on by default). Turning it off writes
+`enable-rcon=false` once. After that mserve never provisions RCON or connects to it,
+and the RCON keys in server.properties are the user's to edit.
+
+This is the full inventory to cover if RCON is ever replaced. Paths are under
+`src-tauri/src/app/`.
+
+| What | RCON commands | Code | When mserve started the server | Without RCON |
+| --- | --- | --- | --- | --- |
+| Provisioning on start | none (writes `enable-rcon=true`, a free `rcon.port`, a random 24-char `rcon.password`, `broadcast-rcon-to-ops=false`) | `support/server_properties.rs` `ensure_rcon_enabled`, called from the start path in `commands/runtime.rs` | Every start | Skipped. The editor and the security audit can then change these keys |
+| TPS in live stats and the Statistics tab | `tps` (Paper, Spigot, Folia), else `tick query` (vanilla 1.21+). Detected once, then cached | `support/telemetry.rs` `collect_tps_via_rcon`, polled by `support/supervisor.rs` | RCON only | No TPS. Other stats still show |
+| Players panel (who is online, keep inventory) | `list uuids`, `minecraft:list uuids`, `list`; `gamerule keepInventory` / `keep_inventory` | `support/players.rs` `query_online_players`, via `get_online_players` in `commands/runtime.rs` | RCON only | Panel shows an error that says RCON is off. Op and whitelist status come from the JSON files |
+| Stopping a server mserve didn't start (`running-external`, for example after mserve restarted) | `stop` (the provider's first shutdown command) | `commands/runtime.rs` `stop_server_blocking` | stdin, not RCON | Only Force Kill works |
+| Console commands to a server mserve didn't start | whatever the user types | `commands/runtime.rs` `send_server_command_blocking` | stdin, not RCON | Refused with an error |
+| Reloading whitelist.json after saving it, for a server mserve didn't start | `whitelist reload` | `commands/runtime.rs` `reload_whitelist_blocking` | stdin, not RCON | File is saved with a warning. The server may write its old list back |
+| Reconnecting to a running server | none (reads `rcon.port` and `rcon.password` from server.properties) | `commands/runtime.rs` `register_external` via `read_rcon_config` | n/a | Not read, so the three rows above lose RCON |
+
+These don't use RCON: player count, MOTD and version (Server List Ping, which also
+drives sleep mode's idle check), CPU and RAM (`sysinfo`), the console of a server
+mserve started (stdin), and backups.
+
+Security: the server binds RCON like its game port (`server-ip`, or all interfaces),
+so it is reachable on the LAN and protected only by the password.
+
 ## Roadmap
 
 ### Version

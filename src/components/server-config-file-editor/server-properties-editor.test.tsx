@@ -28,7 +28,8 @@ const CONTENT = [
 	'level-name=world',
 ].join('\n');
 
-const renderEditor = async () => {
+const renderEditor = async ({ rconManaged = true } = {}) => {
+	mockInvoke('get_server_rcon', () => rconManaged);
 	mockInvoke('read_managed_server_config_file', () => ({
 		fileName: 'server.properties',
 		content: CONTENT,
@@ -54,9 +55,21 @@ describe('ServerPropertiesFileEditor advanced section (BUG-028)', () => {
 		}
 		expect(screen.getByLabelText('Enable Rcon')).toHaveValue('true');
 		expect(screen.getAllByText(/mserve manages RCON/i).length).toBeGreaterThan(0);
+		// The note says where to turn it off, and links there.
+		for (const link of screen.getAllByRole('link', { name: 'Let mserve use RCON' })) {
+			expect(link).toHaveAttribute('href', '/#rcon');
+		}
 
 		// Keys mserve doesn't force stay editable.
 		expect(screen.getByLabelText('Level Name')).toBeEnabled();
 		expect(screen.getByLabelText('Rcon Port')).toBeEnabled();
+	});
+
+	it('lets the RCON keys be edited once RCON is turned off for the server', async () => {
+		await renderEditor({ rconManaged: false });
+
+		await vi.waitFor(() => expect(screen.getByLabelText('Enable Rcon')).toBeEnabled());
+		expect(screen.getByLabelText('Broadcast Rcon To Ops')).toBeEnabled();
+		expect(screen.queryByText(/mserve manages RCON/i)).not.toBeInTheDocument();
 	});
 });

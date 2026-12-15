@@ -1,6 +1,7 @@
 use super::super::support::{
     apply_properties, check_managed_property, decode_properties, encode_properties_like_file,
-    file_read_error, file_write_error, keep_managed_properties, not_utf8_text_error,
+    file_read_error, file_write_error, is_rcon_managed, keep_managed_properties,
+    not_utf8_text_error,
 };
 use super::super::{Deserialize, RuntimeState, Serialize, ServerRuntime};
 use super::{reload_whitelist_blocking, run_blocking};
@@ -133,12 +134,13 @@ fn write_managed_server_config_file_blocking(
 ) -> Result<ManagedConfigFileContent, String> {
     let (file_path, file_name) =
         resolve_managed_config_file_path(&payload.directory, &payload.file_name)?;
-    // mserve resets its RCON keys on every start, so an edit to them keeps the
-    // file's value and says so, rather than report a save the next start would
-    // undo. This also covers an editor that loaded the file before a start.
+    // While mserve manages RCON it resets those keys on every start, so an edit
+    // to them keeps the file's value and says so, rather than report a save the
+    // next start would undo. This also covers an editor that loaded the file
+    // before a start. With RCON turned off for the server, they save as edited.
     let mut content = payload.content;
     let mut kept_warning = None;
-    if file_name == SERVER_PROPERTIES_FILE_NAME {
+    if file_name == SERVER_PROPERTIES_FILE_NAME && file_path.parent().is_none_or(is_rcon_managed) {
         let current = match fs::read(&file_path) {
             Ok(bytes) => decode_properties(&bytes)?.0,
             Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
@@ -244,10 +246,13 @@ pub(in crate::app) fn apply_server_properties(
         return Ok(());
     }
 
+    let rcon_managed = is_rcon_managed(&directory_path);
     let mut normalized: Vec<(&'static str, String)> = Vec::with_capacity(payload.updates.len());
     for update in &payload.updates {
         let key = update.key.trim().to_lowercase();
-        check_managed_property(&key, &update.value)?;
+        if rcon_managed {
+            check_managed_property(&key, &update.value)?;
+        }
         let allowed = APPLY_ALLOWED_KEYS
             .iter()
             .copied()
@@ -827,6 +832,31 @@ mod tests {
             read_saved(dir.path(), "server.properties"),
             "enable-rcon=true\nbroadcast-rcon-to-ops=false\nmotd=y\n"
         );
+    }
+
+    #[test]
+    fn with_rcon_turned_off_the_rcon_keys_save_as_edited() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("mserve.json"), r#"{"rcon_enabled": false}"#).unwrap();
+        std::fs::write(
+            dir.path().join("server.properties"),
+            "enable-rcon=true\nbroadcast-rcon-to-ops=false\nmotd=x\n",
+        )
+        .unwrap();
+
+        let edited = "enable-rcon=false\nbroadcast-rcon-to-ops=true\nmotd=x\n";
+        let saved = save_server_properties(dir.path(), edited);
+        assert_eq!(saved.warning, None);
+        assert_eq!(read_saved(dir.path(), "server.properties"), edited);
+
+        apply_server_properties(ApplyServerPropertiesPayload {
+            directory: dir.path().to_string_lossy().to_string(),
+            updates: vec![PropertyUpdate {
+                key: "broadcast-rcon-to-ops".to_string(),
+                value: "true".to_string(),
+            }],
+        })
+        .unwrap();
     }
 
     #[test]

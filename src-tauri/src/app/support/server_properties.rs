@@ -6,8 +6,13 @@
 //! The server binds RCON like its game port (`server-ip`, or all interfaces), so
 //! the password is the only thing protecting it on the LAN. This replaces the old
 //! approach of writing commands to stdin and scraping interleaved stdout.
+//!
+//! A user can turn this off per server (mserve.json `rcon_enabled: false`, see
+//! `is_rcon_managed`): mserve then turns RCON off once, never provisions or
+//! connects to it, and leaves the RCON keys to the user.
 
 use super::super::RconConfig;
+use super::core::get_runtime_config;
 use super::file_errors::{file_read_error, file_write_error};
 use rand::Rng;
 use std::collections::HashSet;
@@ -208,13 +213,31 @@ pub(in crate::app) fn read_rcon_config(directory: &Path) -> Option<RconConfig> {
 }
 
 /// The keys `ensure_rcon_enabled` sets on every start, with the value it
-/// writes. mserve's console and live stats run over RCON, so any other value
-/// would be undone silently on the next start: the save commands don't write it.
+/// writes. While mserve manages RCON, any other value would be undone silently
+/// on the next start, so the save commands don't write it.
 pub(in crate::app) const MSERVE_MANAGED_PROPERTIES: [(&str, &str); 2] =
     [("enable-rcon", "true"), ("broadcast-rcon-to-ops", "false")];
 
-const MANAGED_RCON_REASON: &str =
-    "mserve manages RCON for its console and live stats, and sets it every time the server starts.";
+const MANAGED_RCON_REASON: &str = "mserve manages RCON and sets it every time the server starts. To change it, turn off \"Let mserve use RCON\" in this server's RCON settings first.";
+
+/// Whether mserve manages RCON for the server in `directory`: on unless its
+/// mserve.json says `rcon_enabled: false`. A missing or unreadable mserve.json
+/// counts as on, the default.
+pub(in crate::app) fn is_rcon_managed(directory: &Path) -> bool {
+    get_runtime_config(directory)
+        .ok()
+        .is_none_or(|config| config.rcon_enabled())
+}
+
+/// Turns RCON off in `server.properties` when the user stops mserve managing
+/// it. RCON is off by default, so a server without the file is left alone. The
+/// port and password stay, so turning it back on reuses them.
+pub(in crate::app) fn disable_rcon(directory: &Path) -> Result<(), String> {
+    if !properties_path(directory).is_file() {
+        return Ok(());
+    }
+    apply_properties(directory, &[("enable-rcon", "false".to_string())])
+}
 
 /// Refuses setting a key mserve manages to a value it would undo on the next start.
 pub(in crate::app) fn check_managed_property(key: &str, value: &str) -> Result<(), String> {

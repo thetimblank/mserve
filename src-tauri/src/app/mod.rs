@@ -140,6 +140,10 @@ struct SyncedMserveConfig {
     tunnel_address: Option<String>,
     /// Whether mserve asks the router (UPnP) to forward the port while running.
     upnp_enabled: bool,
+    /// Whether mserve provisions RCON on start and uses it (TPS, the players
+    /// panel, reaching a server it didn't start). Off: mserve never connects and
+    /// leaves the RCON keys in server.properties to the user.
+    rcon_enabled: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -271,6 +275,16 @@ struct RuntimeServerConfig {
     sleep_enabled: bool,
     sleep_idle_minutes: Option<u32>,
     sleep_motd: Option<String>,
+    /// Read through `rcon_enabled()`: a missing key means on.
+    rcon_enabled: Option<bool>,
+}
+
+impl RuntimeServerConfig {
+    /// Whether mserve manages RCON for this server (mserve.json `rcon_enabled`,
+    /// on unless the user turned it off).
+    fn rcon_enabled(&self) -> bool {
+        self.rcon_enabled.unwrap_or(true)
+    }
 }
 
 /// playit.gg global account status, surfaced to the tunnel settings UI.
@@ -1079,6 +1093,8 @@ pub fn run() {
             get_server_tunnel,
             set_server_upnp,
             get_server_upnp,
+            set_server_rcon,
+            get_server_rcon,
             check_upnp,
             complete_startup,
             confirm_close

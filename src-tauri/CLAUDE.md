@@ -39,7 +39,7 @@ src/app/
 │   │                     (+ server-jar-download-progress event)
 │   ├── networks.rs       networks.json + per-server network file (Velocity forwarding)
 │   ├── settings.rs       update_server_settings / backup settings, Java + custom flags,
-│   │                     default servers root
+│   │                     default servers root, set/get_server_rcon (RCON opt-out)
 │   ├── backups.rs        create/restore/delete/lock backups, apply retention
 │   ├── items.rs          plugin/world/datapack scan, toggle, delete, export, upload, storage,
 │   │                     get_disk_space (drive size/free space for the backup limit)

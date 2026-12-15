@@ -379,6 +379,18 @@ describe('createServerPropertiesContent (characterization)', () => {
 		expect(lines).toContain('level-name=other');
 		expect(isMserveManagedPropertyKey('Enable-RCON')).toBe(true);
 		expect(isMserveManagedPropertyKey('rcon.port')).toBe(false);
+
+		// With RCON turned off for the server, they save like any other key.
+		const unmanaged = linesOf(
+			createServerPropertiesContent(
+				sourceValues,
+				{ ...values, 'enable-rcon': 'false', 'broadcast-rcon-to-ops': 'true' },
+				serverProperties(),
+				false,
+			),
+		);
+		expect(unmanaged).toContain('enable-rcon=false');
+		expect(unmanaged).toContain('broadcast-rcon-to-ops=true');
 	});
 });
 

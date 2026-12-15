@@ -1,3 +1,5 @@
+import type React from 'react';
+
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -32,7 +34,7 @@ export const AdvancedPropertiesSection = ({
 	/** Keys shown but not editable, for example settings mserve resets on start. */
 	isReadOnlyKey?: (key: string) => boolean;
 	/** Shown under each read-only key to say why it can't be changed. */
-	readOnlyNote?: string;
+	readOnlyNote?: React.ReactNode;
 }) => {
 	if (keys.length === 0) return null;
 

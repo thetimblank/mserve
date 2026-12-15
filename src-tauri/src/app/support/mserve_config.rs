@@ -492,6 +492,7 @@ pub(in crate::app) fn default_synced_config(directory: &Path) -> SyncedMserveCon
         tunnel_id: None,
         tunnel_address: None,
         upnp_enabled: false,
+        rcon_enabled: true,
     }
 }
 
@@ -740,6 +741,12 @@ pub(in crate::app) fn sanitize_mserve_value_config(
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
 
+    // On unless the user turned it off: older files without the key keep RCON.
+    let normalized_rcon_enabled = object
+        .get("rcon_enabled")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
+
     config.file = normalized_file;
     config.id = normalized_id;
     config.ram = normalized_ram;
@@ -765,6 +772,7 @@ pub(in crate::app) fn sanitize_mserve_value_config(
     config.tunnel_id = normalized_tunnel_id;
     config.tunnel_address = normalized_tunnel_address;
     config.upnp_enabled = normalized_upnp_enabled;
+    config.rcon_enabled = normalized_rcon_enabled;
 
     config
 }
@@ -796,11 +804,12 @@ pub(in crate::app) fn synced_mserve_json_value(config: &SyncedMserveConfig) -> s
         "tunnel_id": config.tunnel_id,
         "tunnel_address": config.tunnel_address,
         "upnp_enabled": config.upnp_enabled,
+        "rcon_enabled": config.rcon_enabled,
     })
 }
 
 /// Every top-level key this version of mserve reads and writes.
-const MSERVE_JSON_KEYS: [&str; 25] = [
+const MSERVE_JSON_KEYS: [&str; 26] = [
     "id",
     "file",
     "ram",
@@ -826,6 +835,7 @@ const MSERVE_JSON_KEYS: [&str; 25] = [
     "tunnel_id",
     "tunnel_address",
     "upnp_enabled",
+    "rcon_enabled",
 ];
 
 /// Top-level entries this version doesn't know, such as a key a newer mserve
@@ -1283,6 +1293,25 @@ mod tests {
         assert_eq!(value["sleep_enabled"], json!(true));
         assert_eq!(value["sleep_idle_minutes"], json!(1));
         assert_eq!(value["sleep_motd"], json!("  Nap time"));
+    }
+
+    #[test]
+    fn rcon_stays_on_unless_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        // An older mserve.json without the key keeps RCON on.
+        let config = sanitize_mserve_value_config(dir.path(), &serde_json::Map::new());
+        assert!(config.rcon_enabled);
+        assert!(default_synced_config(dir.path()).rcon_enabled);
+
+        let object = json!({ "rcon_enabled": false });
+        let map = object.as_object().unwrap().clone();
+        assert!(unknown_mserve_json_entries(&map).is_empty());
+        let config = sanitize_mserve_value_config(dir.path(), &map);
+        assert!(!config.rcon_enabled);
+        assert_eq!(
+            synced_mserve_json_value(&config)["rcon_enabled"],
+            json!(false)
+        );
     }
 
     #[test]
