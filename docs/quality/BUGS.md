@@ -383,7 +383,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a server.properties with two `server-port` lines.
 - How to confirm: Confirmed 2026-12-15: compared `read_property` with a real `java.util.Properties`. Two `server-port` lines: mserve 25565, Java 25570. `Server-Port=1` read as `server-port`: mserve 1, Java null. `level-name=world ` (trailing space): mserve trims it, Java keeps it. `level-name=my\` continued by `world`: mserve `my\`, Java `myworld`. The repeated-key part is the same cause as BUG-070, so fix them together.
 - Suggested test: a file with `server-port=25565` then `server-port=25570` reads `25570`; `Server-Port=1` is not read as `server-port`.
-- Status: open
+- Status: fixed in fix/bug-046-070, except that spaces around a value are deliberately ignored on read (tests: `keys_are_case_sensitive`, `whitespace_around_a_value_is_ignored_on_read`, `rcon_values_the_server_rejects_for_a_trailing_space_are_rewritten`, `a_continued_line_is_one_entry`, `escapes_in_keys_and_values_are_decoded`, `a_written_value_is_the_one_read_back` and `an_rcon_password_with_escapes_is_the_one_the_server_uses` in `server_properties.rs`, `telemetry_port_follows_the_effective_server_port` in `mserve_config.rs`)
 
 ## BUG-047 [low] [confirmed] Paper/Bukkit `world-container` is ignored, so datapacks and worlds are looked for in the wrong folder
 - Where: src-tauri/src/app/support/items.rs:25 (level_directory); world scan in src-tauri/src/app/support/scan.rs
@@ -576,7 +576,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a server.properties with a key repeated (hand-edited, or merged by a tool).
 - How to confirm: Confirmed 2026-12-15: with `enable-rcon=true` followed later by `enable-rcon=false`, `ensure_rcon_enabled` left the file unchanged, and a real `java.util.Properties` reads `false`. With `rcon.port` repeated (40000, then 40005), mserve used 40000. `last_property_value` in the same file already does it the right way.
 - Suggested test: read_property on a file with a repeated key returns the last value.
-- Status: open
+- Status: fixed in fix/bug-046-070 (tests: `the_last_value_of_a_repeated_key_wins` and `a_later_enable_rcon_false_is_fixed_on_start` in `server_properties.rs`)
 
 ## BUG-071 [low] [confirmed] An editor opened before a start can write back the old RCON port and password
 - Where: src-tauri/src/app/commands/config_files.rs (whole-file save of server.properties); src-tauri/src/app/support/server_properties.rs (ensure_rcon_enabled sets rcon.port / rcon.password on start)
