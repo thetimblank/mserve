@@ -3,12 +3,12 @@ use super::super::support::wait_for_auto_backup;
 use super::super::support::{
     AutoRamPlan, HeapSettings, OnlinePlayers, RconClient, ServerFootprint, emit_output_reader,
     emit_system_line, ensure_rcon_enabled, format_ram_label, get_runtime_config,
-    infer_provider_version, is_auto_ram_mode, is_restoring, isolate_in_own_process_group,
-    kill_child_process_group, kill_process_tree, next_generation, no_window_command,
-    offline_state_event, other_servers_heap_gb, patch_mserve_json, pid_listening_on_port,
-    plan_auto_ram, probe_port, query_online_players, read_footprint, read_rcon_config,
-    release_child_from_app_lifetime, remove_if_current, resolve_telemetry_target, server_key,
-    set_server_port, spawn_supervisor, state_event, stop_request, terminate_runtime,
+    infer_provider_version, is_auto_ram_mode, is_rcon_managed, is_restoring,
+    isolate_in_own_process_group, kill_child_process_group, kill_process_tree, next_generation,
+    no_window_command, offline_state_event, other_servers_heap_gb, patch_mserve_json,
+    pid_listening_on_port, plan_auto_ram, probe_port, query_online_players, read_footprint,
+    read_rcon_config, release_child_from_app_lifetime, remove_if_current, resolve_telemetry_target,
+    server_key, set_server_port, spawn_supervisor, state_event, stop_request, terminate_runtime,
     tie_child_to_app_lifetime, total_memory_gb, wait_for_port_release, write_stdin_line,
 };
 use super::super::{
@@ -848,8 +848,16 @@ pub(in crate::app) fn start_server_internal(
             .unwrap_or_else(|e| eprintln!("[Server] Could not patch mserve.json port: {e}"));
         }
 
-        // Provision a reliable RCON channel for non-proxy servers.
+        // Provision a reliable RCON channel for non-proxy servers, unless the
+        // user turned RCON off for this one.
         let rcon = if is_proxy {
+            None
+        } else if !config.rcon_enabled() {
+            emit_system_line(
+                &app,
+                &directory,
+                "RCON is off for this server (Settings > RCON), so TPS and the players panel are unavailable.",
+            );
             None
         } else {
             ensure_rcon_enabled(&directory_path)
@@ -1207,7 +1215,7 @@ fn stop_server_blocking(
 
     let Some(rcon) = runtime.rcon.clone() else {
         return Err(
-            "This server was started outside mserve and has no RCON channel. Use Force Kill."
+            "mserve didn't start this server and can't reach it over RCON (RCON may be off in its settings). Use Force Kill."
                 .to_string(),
         );
     };
@@ -1493,7 +1501,10 @@ fn send_server_command_blocking(
     }
 
     let Some(rcon) = runtime.rcon.clone() else {
-        return Err("Server is not running.".to_string());
+        return Err(
+            "mserve didn't start this server and can't reach it over RCON (RCON may be off in its settings), so it can't send commands to it."
+                .to_string(),
+        );
     };
     let host = runtime.host.clone();
     let generation = runtime.generation;
@@ -1582,7 +1593,13 @@ fn get_online_players_blocking(
     if is_proxy {
         return Err("Proxies don't have a player list.".to_string());
     }
-    let rcon = rcon.ok_or_else(|| "RCON isn't set up for this server.".to_string())?;
+    let rcon = rcon.ok_or_else(|| {
+        if is_rcon_managed(Path::new(directory)) {
+            "RCON isn't set up for this server.".to_string()
+        } else {
+            "It needs RCON, which is off for this server. Turn on \"Let mserve use RCON\" in Settings > RCON.".to_string()
+        }
+    })?;
     query_online_players(&host, &rcon, Path::new(directory))
 }
 
@@ -1643,7 +1660,9 @@ fn register_external(
         generation,
         LifecycleState::RunningExternal,
     );
-    if !runtime.is_proxy {
+    // With RCON off for this server, mserve never connects to it, even when the
+    // user turned it back on in server.properties for their own tools.
+    if !runtime.is_proxy && config.rcon_enabled() {
         runtime.rcon = read_rcon_config(directory_path);
     }
 

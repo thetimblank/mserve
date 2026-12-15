@@ -1,8 +1,9 @@
 use super::super::support::{
-    home_dir, move_directory_with_fallback, normalize_auto_backup_modes, normalize_backup_policy,
-    normalize_backup_scope, normalize_custom_flags, normalize_provider, normalize_ram_mode,
-    parse_mserve_top_level_object, patch_mserve_json, sanitize_mserve_value_config, server_key,
-    swap_files, write_synced_mserve_json,
+    disable_rcon, home_dir, is_rcon_managed, move_directory_with_fallback,
+    normalize_auto_backup_modes, normalize_backup_policy, normalize_backup_scope,
+    normalize_custom_flags, normalize_provider, normalize_ram_mode, parse_mserve_top_level_object,
+    patch_mserve_json, sanitize_mserve_value_config, server_key, swap_files,
+    write_synced_mserve_json,
 };
 use super::super::{
     LifecycleState, RuntimeState, UpdateServerSettingsPayload, UpdateServerSettingsResult,
@@ -11,7 +12,7 @@ use super::run_blocking;
 use super::runtime::{emit_offline, release_sleeping};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::State;
 
 #[tauri::command]
@@ -116,6 +117,47 @@ pub(in crate::app) fn set_server_custom_flags(
         &directory_path,
         &[("custom_flags", json!(normalize_custom_flags(custom_flags)))],
     )
+}
+
+/// Turns mserve's use of RCON on or off for a server (mserve.json
+/// `rcon_enabled`). Off also turns RCON off in server.properties, then leaves
+/// the RCON keys to the user; on lets the next start provision it again. The
+/// server must not be running: a live run keeps the RCON link it started with.
+#[tauri::command]
+pub(in crate::app) fn set_server_rcon(
+    directory: String,
+    enabled: bool,
+    state: State<'_, RuntimeState>,
+) -> Result<(), String> {
+    let directory_path = managed_server_directory(&directory)?;
+    {
+        let processes = state.processes.lock().map_err(|_| "Runtime lock failed.")?;
+        let running = processes
+            .get(&server_key(&directory))
+            .is_some_and(|runtime| {
+                runtime.state.is_active() && runtime.state != LifecycleState::Sleeping
+            });
+        if running {
+            return Err("Stop the server before changing RCON.".to_string());
+        }
+    }
+    set_server_rcon_blocking(&directory_path, enabled)
+}
+
+fn set_server_rcon_blocking(directory: &Path, enabled: bool) -> Result<(), String> {
+    // server.properties first: if it can't be written, mserve.json still says
+    // RCON is managed, which matches the file.
+    if !enabled {
+        disable_rcon(directory)?;
+    }
+    patch_mserve_json(directory, &[("rcon_enabled", json!(enabled))])
+}
+
+/// Whether mserve manages RCON for a server (for the settings toggle and the
+/// server.properties editor).
+#[tauri::command]
+pub(in crate::app) fn get_server_rcon(directory: String) -> Result<bool, String> {
+    Ok(is_rcon_managed(Path::new(directory.trim())))
 }
 
 #[tauri::command]
@@ -301,4 +343,61 @@ fn update_server_settings_blocking(
         telemetry_host: config.telemetry_host,
         telemetry_port: config.telemetry_port,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::support::get_runtime_config;
+
+    fn read_properties(directory: &Path) -> String {
+        fs::read_to_string(directory.join("server.properties")).unwrap()
+    }
+
+    #[test]
+    fn turning_rcon_off_turns_it_off_in_server_properties_once() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("mserve.json"), r#"{"id":"srv"}"#).unwrap();
+        fs::write(
+            dir.path().join("server.properties"),
+            "enable-rcon=true\nrcon.port=25575\nrcon.password=secret\nmotd=x\n",
+        )
+        .unwrap();
+        assert!(is_rcon_managed(dir.path()));
+
+        set_server_rcon_blocking(dir.path(), false).unwrap();
+        assert!(!is_rcon_managed(dir.path()));
+        assert!(!get_runtime_config(dir.path()).unwrap().rcon_enabled());
+        // The port and password stay, so turning it back on reuses them.
+        assert_eq!(
+            read_properties(dir.path()),
+            "enable-rcon=false\nrcon.port=25575\nrcon.password=secret\nmotd=x\n"
+        );
+
+        // Back on: the next start provisions it, so the file is left alone now.
+        set_server_rcon_blocking(dir.path(), true).unwrap();
+        assert!(is_rcon_managed(dir.path()));
+        assert!(read_properties(dir.path()).starts_with("enable-rcon=false\n"));
+    }
+
+    #[test]
+    fn turning_rcon_off_without_server_properties_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("mserve.json"), r#"{"id":"srv"}"#).unwrap();
+        set_server_rcon_blocking(dir.path(), false).unwrap();
+        assert!(!dir.path().join("server.properties").exists());
+        assert!(!is_rcon_managed(dir.path()));
+    }
+
+    #[test]
+    fn rcon_off_survives_a_settings_rewrite() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("mserve.json"), r#"{"id":"srv"}"#).unwrap();
+        set_server_rcon_blocking(dir.path(), false).unwrap();
+        let raw = fs::read_to_string(dir.path().join("mserve.json")).unwrap();
+        let object = parse_mserve_top_level_object(&raw).unwrap();
+        let config = sanitize_mserve_value_config(dir.path(), &object);
+        write_synced_mserve_json(dir.path(), &config).unwrap();
+        assert!(!is_rcon_managed(dir.path()));
+    }
 }
