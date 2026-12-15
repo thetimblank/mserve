@@ -273,43 +273,43 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Suggested test: in a toml-config test, save a velocity.toml lacking `show-max-players` and a boolean featured key with no edits, and assert neither is written as `0`/`false` and the save doesn't throw.
 - Status: fixed in fix/bug-032 (tests: "saves a file missing featured keys without writing 0 or false for them (BUG-032)", "adds nothing to a minimal file saved with no edits (BUG-032)", "still writes a missing featured key the user set explicitly (BUG-032)", "does not refuse to save when a featured enum key is missing (BUG-032)" in src/components/server-config-file-editor/config-editors.test.ts)
 
-## BUG-033 [medium] [likely] Clearing a featured server.properties field that had a value saves it blank with no error
+## BUG-033 [medium] [confirmed] Clearing a featured server.properties field that had a value saves it blank with no error
 - Where: src/components/server-config-file-editor/properties-config.ts:137 (blank-value branch of createServerPropertiesContent)
 - What happens: since the BUG-001 fix, a blank featured field is "not set". If the key exists in the file, the blank is kept and written as `key=` without validation, even when the file held a real value. Clearing `server-port=25570` saves `server-port=` with no error, and a cleared `max-players` or `view-distance` saves blank too. The validation only ever runs on non-blank input.
 - Trigger: open a server.properties that has `server-port=25570`, clear the field, click Save.
-- How to confirm: not run. Found while fixing BUG-002. Follows from the code: the `currentValue === ''` branch skips the number/enum checks whenever `sourceValues.has(key)`.
+- How to confirm: Confirmed 2026-12-15: scratch Vitest test. Loading `server-port=25570` and `max-players=20`, clearing both and building the file gave `server-port=` and `max-players=` with no error.
 - Suggested test: save a file with `server-port=25570` after clearing the field and assert it throws the port validation error (or keeps `25570`). Skip validation only when the file's own value was also blank.
 - Status: open
 
-## BUG-034 [high] [likely] A missing online-mode / white-list key shows as off, and toggling it can write online-mode=false
+## BUG-034 [high] [confirmed] A missing online-mode / white-list key shows as off, and toggling it can write online-mode=false
 - Where: src/components/server-config-file-editor/property-field.tsx:53 (boolean checkbox `checked={value === 'true'}`); boolean defaults in src/lib/server-config-files.ts
 - What happens: a featured boolean whose key is missing from server.properties renders an unchecked checkbox. The server treats a missing `online-mode` as `true`. A user who ticks it on and off again (or saves after touching it) writes `online-mode=false`, which turns off player authentication. The same applies to `white-list` and other booleans whose server default is `true`.
 - Trigger: a fresh server.properties without `online-mode` (for example the motd-only file `initialize_server` writes). The Online mode checkbox shows off.
-- How to confirm: not run. Found while fixing BUG-002. Follows from the code: the checkbox compares against `'true'` and ignores the definition's `defaultValue`.
+- How to confirm: Confirmed 2026-12-15: rendered the server.properties editor on a file without `online-mode` (Advanced level). The checkbox was unchecked although the server treats the missing key as on. Ticking it on and off and clicking Save wrote `online-mode=false`. Only `online-mode` is affected: it is the one featured server.properties boolean whose default is `true`. `white-list` defaults to off, so its unchecked box is right. The field is hidden below the Advanced level, and a save that never touches it leaves the key out.
 - Suggested test: render a boolean property with value `''` and a `defaultValue` of `true`; assert the checkbox shows checked, and that saving without a real change never writes `online-mode=false`.
 - Status: open
 
-## BUG-035 [low] [likely] Sleeping-server MOTD formatting carries from line 1 into line 2
+## BUG-035 [low] [confirmed] Sleeping-server MOTD formatting carries from line 1 into line 2
 - Where: src/lib/motd-format.ts:299 (getStoredLiteralMotdValue adds no `§r`); src-tauri/src/app/support/mc_protocol.rs:161 (build_status_response_json sends `sleep_motd` as one legacy string)
 - What happens: the same carry-over as BUG-018, for the MOTD shown while a server sleeps. `sleep_motd` from mserve.json is joined with `\n` and nothing resets line 1's color or decoration, so it carries into line 2 in the client's server list while the preview shows line 2 unstyled.
 - Trigger: set a two-line sleeping MOTD whose first line ends in a color, let the server go to sleep, view it in the client's server list.
-- How to confirm: not run. Found while fixing BUG-018.
+- How to confirm: Confirmed 2026-12-15: scratch Vitest test. `getStoredLiteralMotdValue('§aHello\nWorld')` returns the text with no `§r`, while the preview of the same value shows line 2 without a color. `build_status_response_json` sends it as one `text` string. The carry-over in the client was not checked, as with BUG-018.
 - Suggested test: `getStoredLiteralMotdValue('§aHello\nWorld')` emits `§r` before `\n` (mirroring the BUG-018 tests).
 - Status: open
 
-## BUG-036 [low] [likely] MiniMessage (Velocity) MOTD preview resets tags at each line, but the game keeps them open
+## BUG-036 [low] [confirmed] MiniMessage (Velocity) MOTD preview resets tags at each line, but the game keeps them open
 - Where: src/lib/motd-format.ts:510 (parseMiniMessagePreviewLine parses each line from the default style)
 - What happens: tags left open at the end of line 1 still apply to line 2 in game. `<red>Hello\nWorld` should show "World" in red, but the preview shows it in the default color.
 - Trigger: a Velocity server with a MiniMessage MOTD whose first line opens a tag it doesn't close.
-- How to confirm: not run. Found while fixing BUG-018. Not checked against a real client.
+- How to confirm: Confirmed 2026-12-15: the preview half by scratch test. `parseMotdPreviewLines('<red>Hello\nWorld', 'minimessage')` gives line 1 `#ff5555` and line 2 no color. That the game keeps the tag open rests on MiniMessage treating a newline as plain text inside the tag; it was not checked with a client.
 - Suggested test: preview `<red>Hello\nWorld` and assert line 2 is red; or, if the game does reset at newlines, document that and close this as not a bug.
 - Status: open
 
-## BUG-037 [low] [likely] A garbage collector set in an @argfile or JAVA_TOOL_OPTIONS still gets auto RAM's G1 flags
+## BUG-037 [low] [confirmed] A garbage collector set in an @argfile or JAVA_TOOL_OPTIONS still gets auto RAM's G1 flags
 - Where: src-tauri/src/app/commands/runtime.rs:196 (selects_non_g1_collector only inspects the custom JVM flags as typed), :209 (resolve_server_start_args)
 - What happens: the BUG-004 fix drops the G1 flags only when a custom flag itself picks another collector. A collector chosen inside a user-supplied argfile (`@user_jvm_args.txt` containing `-XX:+UseZGC`) or in the `JAVA_TOOL_OPTIONS` environment variable is not seen, so the JVM again gets two collectors and refuses to start.
 - Trigger: auto RAM on Java 12+, custom flags `@user_jvm_args.txt` where that file contains `-XX:+UseZGC`.
-- How to confirm: not run. Raised by the code review of the BUG-004 fix. mserve never adds such an argfile itself (resolve_launch_argfile only adds Forge's win_args/unix_args), so it needs the user to pass one.
+- How to confirm: Confirmed 2026-12-15: with `@user_jvm_args.txt` holding `-XX:+UseZGC`, `resolve_server_start_args` gave `-Xmx3G -Xms768M -XX:+UseG1GC -XX:G1PeriodicGCInterval=60000 @user_jvm_args.txt -jar server.jar`. A real `java` run with those GC args and that argfile exits with "Multiple garbage collectors selected". `JAVA_TOOL_OPTIONS` was not tried.
 - Suggested test: with a temp argfile containing `-XX:+UseZGC` passed as a custom flag, the start args contain no `-XX:+UseG1GC`.
 - Status: open
 
@@ -317,151 +317,151 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Where: src-tauri/src/app/support/server_properties.rs:183 (read_property), :252 (apply_properties, which since BUG-003 refuses non-UTF-8 files)
 - What happens: Minecraft accepts a server.properties in ISO-8859-1, but mserve reads only UTF-8. Since the BUG-003 fix the file is no longer wiped, but every start now skips RCON setup (a `system` console line says so), so live stats and console commands stay off until the user re-saves the file as UTF-8. `read_property` also treats the unreadable file as "no value", so `server-port` falls back to 25565 and `server-ip` is ignored by telemetry, the sleep listener and the auto port detection.
 - Trigger: a server.properties containing a non-ASCII character saved as ISO-8859-1 (for example a MOTD with `é` written by an older tool), then Start.
-- How to confirm: not run. Found while fixing BUG-003.
+- How to confirm: Does not reproduce, checked 2026-12-15. The final BUG-003 fix reads a non-UTF-8 file as ISO-8859-1. A scratch test on a Latin-1 file (`motd=Café`, `server-port=25570`, `server-ip=10.0.0.5`) read both values back, and `ensure_rcon_enabled` added the RCON keys and kept the `0xE9` byte.
 - Suggested test: a Latin-1 file with `server-port=25570` reads back `25570`, and ensure_rcon_enabled writes the RCON keys while keeping every other byte and the file's encoding. One shared reader for read_property and apply_properties that falls back to ISO-8859-1 and writes back in the same encoding.
-- Status: open
+- Status: fixed in fix/bug-003 (tests: `ensure_rcon_enabled_keeps_every_byte_of_a_latin1_file` and `the_editor_round_trips_a_latin1_server_properties`)
 
-## BUG-039 [low] [likely] server.properties is rewritten in place, so a crash or full disk mid-write can leave it partial or empty
+## BUG-039 [low] [confirmed] server.properties is rewritten in place, so a crash or full disk mid-write can leave it partial or empty
 - Where: src-tauri/src/app/support/server_properties.rs:269 (apply_properties `fs::write`)
 - What happens: `fs::write` truncates the file and then writes the new contents. If the app is killed, the machine loses power or the disk fills during that write, server.properties is left empty or cut off, with the same effect BUG-003 had (the server regenerates defaults on next start).
 - Trigger: interrupt the write, or a disk with no free space when mserve updates the RCON keys on start.
-- How to confirm: not run. Found while fixing BUG-003.
+- How to confirm: Confirmed 2026-12-15: a thread reading server.properties while `apply_properties` rewrote it 2000 times saw an empty or partial file in 718 of 26,795 reads. A crash inside that window leaves the file that way. The crash itself was not staged. mserve.json already avoids this with a temp file and rename (mserve_config.rs). The editor save in config_files.rs (`write_managed_server_config_file_blocking`) also uses a plain `fs::write`.
 - Suggested test: write through a temp file in the same directory and rename it over the original; assert that a failed write leaves the original byte-for-byte intact.
 - Status: open
 
-## BUG-040 [low] [likely] The free-port search treats a port as taken on any host, but the claim check compares per host
+## BUG-040 [low] [confirmed] The free-port search treats a port as taken on any host, but the claim check compares per host
 - Where: src-tauri/src/app/commands/runtime.rs:413 (find_next_available_port), :431 (is_port_claimed)
 - What happens: `is_port_claimed` decides whether a reassignment is needed by comparing host and port, while `find_next_available_port` skips a port if any managed server on any host uses it. A port that is free on this server's host can be skipped, and near 65535 the search can report "No free port is available" when one is.
 - Trigger: two managed servers pinned to different `server-ip` values, one of them holding the port the other's search would pick.
-- How to confirm: not run. Raised by the code review of the BUG-031 fix.
+- How to confirm: Confirmed 2026-12-15: with servers active on 127.0.0.1:25565 and 10.0.0.2:25566, the search returned 25567 although `is_port_claimed` says 25566 is free on 127.0.0.1. With only 10.0.0.2:65535 active, a search from 65535 returned None. Take care with the fix: a server with no `server-ip` listens on every interface but is tracked as 127.0.0.1, so skipping the port on every host is the safer of the two rules, and `is_port_claimed` can miss a real conflict.
 - Suggested test: with a server active on 10.0.0.2:25566, a search for host 10.0.0.3 starting at 25566 returns 25566.
 - Status: open
 
-## BUG-041 [medium] [likely] A reassigned port is only checked against other managed servers, never against the OS
+## BUG-041 [medium] [confirmed] A reassigned port is only checked against other managed servers, never against the OS
 - Where: src-tauri/src/app/commands/runtime.rs:413 (find_next_available_port), start path port reassignment
 - What happens: when mserve moves a server to the next free port, "free" means "not used by another mserve server". A port held by an unmanaged process (another Minecraft server, a game, a dev server) can be handed out, and the JVM then fails with "Address already in use".
 - Trigger: something outside mserve listening on 25566, and two mserve servers both configured for 25565.
-- How to confirm: not run. Raised by the code review of the BUG-031 fix.
+- How to confirm: Confirmed 2026-12-15: with a plain TCP listener bound to 25566 and a managed server on 25565, `resolve_start_port` for a second server on 25565 returned 25566.
 - Suggested test: bind a TCP listener on the candidate port in the test, and assert the search skips it.
 - Status: open
 
-## BUG-042 [medium] [likely] The backend writes config files while the server runs; only the editor's lock prevents it
+## BUG-042 [medium] [confirmed] The backend writes config files while the server runs; only the editor's lock prevents it
 - Where: src-tauri/src/app/commands/config_files.rs:121 (write_managed_server_config_file)
 - What happens: `write_managed_server_config_file` never checks the server's lifecycle state. The only protection against writing server.properties (or another managed file) under a running server is the frontend lock, which BUG-010 showed can be bypassed. A running server ignores or overwrites the change.
 - Trigger: any caller of the command while the server is `online`, `starting` or `stopping`.
-- How to confirm: not run. Found while fixing BUG-010.
+- How to confirm: Confirmed 2026-12-15: with the runtime entry `online`, `starting` and `stopping`, `write_managed_server_config_file_blocking` replaced server.properties and returned Ok each time. ops.json saved the same way while `online`.
 - Suggested test: calling the write command for a directory with a running runtime entry returns an error and leaves the file unchanged. Mind the files that are meant to be editable while running (BUG-009).
 - Status: open
 
-## BUG-043 [low] [likely] The config editor's Save can still write in the frame the server starts
+## BUG-043 [low] [confirmed] The config editor's Save can still write in the frame the server starts
 - Where: src/components/server-config-file-editor/use-managed-config-file.ts:43 (`isLocked`), :75 (`save` reads `isLocked` from the last render)
 - What happens: `save` closes over `isLocked` from the render it was created in. A Save click in the same frame the server starts, before the re-render locks the editor and dismisses the toast, still writes.
 - Trigger: click Save at the moment the server starts (for example started from the tray or another window).
-- How to confirm: not run. Found while fixing BUG-010. Very narrow window. BUG-042's backend guard would close it too.
+- How to confirm: Confirmed 2026-12-15: rendered `useManagedConfigFile`, kept its `save`, then locked the editor. The new `save` did nothing, but the kept one still called `write_managed_server_config_file`. The one-frame timing itself was not staged.
 - Suggested test: read the lock from a ref, and assert a save issued after the lock flips but before re-render does not invoke the write command.
 - Status: open
 
-## BUG-044 [low] [likely] A firewall setup that fails partway leaves the rules it already added
+## BUG-044 [low] [confirmed] A firewall setup that fails partway leaves the rules it already added
 - Where: src-tauri/src/app/support/windows_firewall.rs:91 (forward_port_windows_firewall_elevated); src-tauri/src/app/commands/network.rs:121 (non-admin loop, `add_windows_firewall_rule(...)?`)
 - What happens: since BUG-025 a failed rule makes the command return an error, but the rules added before it stay in Windows Firewall. mserve does not record them, so unless the user retries (which deletes and re-adds rules by name), those ports stay open in the firewall with nothing in mserve showing it.
 - Trigger: a firewall setup where the third or fourth rule fails (policy restriction, or a security product blocking netsh).
-- How to confirm: not run. Found while fixing BUG-025.
+- How to confirm: Confirmed 2026-12-15: ran the real command chain from `elevated_firewall_cmd_chain` with stand-in commands, the third add failing. It exited 1, the results of adds 1 and 2 stayed, and add 4 never ran. Nothing in the chain or in the admin loop in network.rs removes earlier rules. Not run with real `netsh` rules.
 - Suggested test: with a stand-in that fails on the third add, the rules created so far are deleted before the error is returned.
 - Status: open
 
-## BUG-045 [low] [likely] Servers broken by a Java re-download before the BUG-015 fix are not repaired
+## BUG-045 [low] [confirmed] Servers broken by a Java re-download before the BUG-015 fix are not repaired
 - Where: src-tauri/src/app/commands/java_download.rs:265 (replace_install_dir), :303 (keep_runtime_folder_name)
 - What happens: BUG-015 keeps pinned paths working for future re-downloads. A server whose pin already points at the old folder name (for example `temurin-21/jdk-21.0.5+11-jre/bin/java` when the folder is now `jdk-21.0.8+9-jre`) still fails to start, and nothing rewrites the pin.
 - Trigger: a server pinned to a Temurin runtime that was re-downloaded with an older mserve build.
-- How to confirm: not run. Found while fixing BUG-015.
+- How to confirm: Confirmed 2026-12-15: with only `temurin-21/jdk-21.0.8+9-jre` on disk and the pin at `jdk-21.0.5+11-jre`, `resolve_java_executable` returned the missing path. The frontend does the same: `resolveServerJavaExecutable` returns a pin without checking that it exists.
 - Suggested test: a missing managed pin under `temurin-<major>/` that holds exactly one runtime resolves to that runtime (and the pin is rewritten), while an unmanaged missing pin still errors.
 - Status: open
 
-## BUG-046 [low] [likely] read_property doesn't parse server.properties the way Java does
+## BUG-046 [low] [confirmed] read_property doesn't parse server.properties the way Java does
 - Where: src-tauri/src/app/support/server_properties.rs:183 (read_property)
 - What happens: Java's `Properties` treats keys as case-sensitive, lets the last duplicate win, and supports line continuations. `read_property` matches keys case-insensitively, returns the first match, trims trailing whitespace and ignores continuations. A hand-edited file with two `level-name` or `server-port` lines, or a value with a trailing space, resolves differently in mserve than in the server. Since BUG-012, `level-name` decides where datapacks go.
 - Trigger: a server.properties with two `server-port` lines.
-- How to confirm: not run. Found while fixing BUG-012.
+- How to confirm: Confirmed 2026-12-15: compared `read_property` with a real `java.util.Properties`. Two `server-port` lines: mserve 25565, Java 25570. `Server-Port=1` read as `server-port`: mserve 1, Java null. `level-name=world ` (trailing space): mserve trims it, Java keeps it. `level-name=my\` continued by `world`: mserve `my\`, Java `myworld`. The repeated-key part is the same cause as BUG-070, so fix them together.
 - Suggested test: a file with `server-port=25565` then `server-port=25570` reads `25570`; `Server-Port=1` is not read as `server-port`.
 - Status: open
 
-## BUG-047 [low] [likely] Paper/Bukkit `world-container` is ignored, so datapacks and worlds are looked for in the wrong folder
+## BUG-047 [low] [confirmed] Paper/Bukkit `world-container` is ignored, so datapacks and worlds are looked for in the wrong folder
 - Where: src-tauri/src/app/support/items.rs:25 (level_directory); world scan in src-tauri/src/app/support/scan.rs
 - What happens: Bukkit-based servers can keep worlds in a subfolder via `world-container` in bukkit.yml or the `--universe` / `-W` launch flag. mserve resolves `level-name` relative to the server root only, so datapacks are installed into a folder the server never loads, and worlds aren't listed.
 - Trigger: a Paper server with `world-container: worlds` in bukkit.yml.
-- How to confirm: not run. Found while fixing BUG-012.
+- How to confirm: Confirmed 2026-12-15: with `settings: world-container: worlds` in bukkit.yml, `level_directory` returned `<server>/world`. `world-container` and `--universe` appear nowhere in the backend. Not run against a real Paper server.
 - Suggested test: with bukkit.yml setting `world-container: worlds` and `level-name=world`, `level_directory` returns `worlds/world`.
 - Status: open
 
-## BUG-048 [medium] [likely] Crash recovery and externally started servers still see an empty Java list during the startup scan
+## BUG-048 [medium] [confirmed] Crash recovery and externally started servers still see an empty Java list during the startup scan
 - Where: src/pages/server/hooks/use-server-runtime.ts:101 (recoveryEnvRef holds `javaRuntimes` from the last render), :312 and :385 (boot-crash recovery and starts mserve didn't trigger read it)
 - What happens: BUG-013 made Start wait for the startup Java scan (`waitForRuntimes`), but these two paths still read the runtime list as it was when the page rendered. A boot crash or a supervisor-driven start in the first seconds after launch sees no Java and can offer a download or fail recovery although Java is installed.
 - Trigger: open a server page right after launching mserve while a server with auto-restart crashes on boot.
-- How to confirm: not run. Raised by the code review of the BUG-013 fix.
+- How to confirm: Confirmed 2026-12-15: drove the server page hook and the app-wide monitor (src/components/server-runtime-monitor.tsx, which has the same flaw) through starting, `UnsupportedClassVersionError` and crashed with an empty Java list. Both called `ensureJava(21)`, the download offer, and never waited for the scan. With the list loaded, both restarted on an installed Java instead. A realistic trigger: "run in background" destroys the window, so reopening it repeats the scan while servers keep running.
 - Suggested test: with detection pending, a boot-crash recovery that needs Java waits for `waitForRuntimes()` instead of reading the empty list.
 - Status: open
 
-## BUG-049 [medium] [likely] The create-server wizard can run a loader or modpack installer with no Java during the startup scan
+## BUG-049 [medium] [confirmed] The create-server wizard can run a loader or modpack installer with no Java during the startup scan
 - Where: src/pages/create-server/CreateServerContext.tsx:187 (`runtimes` from useJavaRuntimes), :425 (modpack Forge/NeoForge installer picks the newest runtime from the list), :508 (Forge installer path)
 - What happens: the wizard reads the Java list directly instead of waiting for detection. Submitting during the startup scan passes an empty list, so the Forge/NeoForge or modpack installer runs with no Java (or the wrong one) and fails.
 - Trigger: launch mserve and create a Forge or modpack server within the first seconds.
-- How to confirm: not run. Raised by the code review of the BUG-013 fix.
+- How to confirm: Confirmed 2026-12-15: rendered `CreateServerProvider` with detection pending and submitted a Forge server. `install_loader_server` was called with no `javaExecutable`, and `waitForRuntimes` was never called. The modpack path reads the same list (by reading, not run). A set global default Java hides the Forge case.
 - Suggested test: with detection pending, submitting a Forge server waits for `waitForRuntimes()` before invoking the installer.
 - Status: open
 
-## BUG-050 [low] [likely] An older Java scan can overwrite a newer rescan, and a failed startup scan is never retried
+## BUG-050 [low] [confirmed] An older Java scan can overwrite a newer rescan, and a failed startup scan is never retried
 - Where: src/data/java-runtimes.tsx:39 (rescan), :62 (waitForRuntimes)
 - What happens: `rescan` never cancels or ignores an older detection, so a slow startup scan that finishes after a newer rescan overwrites `runtimes` with stale results. If the startup scan fails, `waitForRuntimes` keeps returning `[]` until the user rescans by hand. Starts that wait on it also show no feedback while waiting (only `isBusy` is set).
 - Trigger: click Rescan in the Java settings while the startup scan is still running on a slow machine.
-- How to confirm: not run. Raised by the code review of the BUG-013 fix.
+- How to confirm: Confirmed 2026-12-15: scratch Vitest tests. A startup scan that resolved after a newer rescan replaced its result. After a failed startup scan, `waitForRuntimes` returned `[]` without calling detection again.
 - Suggested test: start detection A, then B; resolve B, then A; assert `runtimes` holds B's result.
 - Status: open
 
-## BUG-051 [low] [likely] Force Kill on a server that already exited skips its on-close backup
+## BUG-051 [low] [confirmed] Force Kill on a server that already exited skips its on-close backup
 - Where: src-tauri/src/app/commands/runtime.rs:1324 (force_kill_server_blocking sets `force_killed = true` at :1356 without checking the child)
 - What happens: if the JVM has already exited on its own but the supervisor hasn't polled yet, Force Kill still marks the runtime `force_killed`. The supervisor then skips the on-close backup of a world that saved cleanly.
 - Trigger: the server stops by itself (console `stop`), and Force Kill is clicked within the poll interval.
-- How to confirm: not run. Found while fixing BUG-008.
+- How to confirm: Confirmed 2026-12-15: ran `force_kill_server_blocking` against a headless Tauri app with a child that had already exited with code 0. It set `force_killed = true`, which makes `backs_up_on_close` skip the on-close backup.
 - Suggested test: when `child.try_wait()` returns `Some`, force kill leaves `force_killed` false.
 - Status: open
 
-## BUG-052 [low] [likely] Clicking Stop repeatedly keeps restarting the force-kill grace period
+## BUG-052 [low] [confirmed] Clicking Stop repeatedly keeps restarting the force-kill grace period
 - Where: src-tauri/src/app/commands/runtime.rs:1093 (mark_stopping sets `stop_requested_at = Some(Instant::now())` at :1096 on every call)
 - What happens: each Stop click, restart or console `stop` resets the ~10s grace period, so a hung server is never force-killed while someone keeps clicking Stop.
 - Trigger: a server that hangs on shutdown, and Stop clicked every few seconds.
-- How to confirm: not run. Found while fixing BUG-008.
+- How to confirm: Confirmed 2026-12-15: a second `mark_stopping` 50 ms after the first moved `stop_requested_at` by 50 ms, and the supervisor measures the grace period from that value. **The trigger above is not reachable from the UI, though:** once a server is stopping, Stop and Restart are hidden (`canStopStatus`, `canRestartStatus`) and console input is blocked (`closing`). Only a direct IPC call, or a click before the first state event arrives, resets it. Treat this as a hardening item.
 - Suggested test: calling `mark_stopping` twice keeps the first `stop_requested_at`.
 - Status: open
 
-## BUG-053 [low] [likely] Imported Velocity servers are never offered an update
+## BUG-053 [low] [confirmed] Imported Velocity servers are never offered an update
 - Where: src/lib/server-update-service.ts:52 (Velocity expects `<family>-<build>` such as `3.3.0-SNAPSHOT-451`); src-tauri/src/app/support/mserve_config.rs (default_provider_for_file stores `3.4.0` on import)
 - What happens: import stores `3.4.0` from `velocity-3.4.0-SNAPSHOT-500.jar`, but the version list uses `3.4.0-SNAPSHOT` as the family. The families never match, so the check always reports "Up to date."
 - Trigger: import a Velocity server and run the update check after a newer build is out.
-- How to confirm: not run. Found while fixing BUG-019.
+- How to confirm: Confirmed 2026-12-15: scratch Vitest test. With `provider_version: '3.4.0'` (what `infer_version_from_jar_file` takes from `velocity-3.4.0-SNAPSHOT-500.jar`) and build 520 of `3.4.0-SNAPSHOT` as the latest, `checkServerJarUpdate` returned `up-to-date`. A newer version family (3.5.0) would still be offered.
 - Suggested test: an imported Velocity server with `provider_version: '3.4.0'` and a newer `3.4.0-SNAPSHOT` build available is not reported as up to date.
 - Status: open
 
-## BUG-054 [low] [likely] A server is reported "Up to date" when the latest build can't be looked up
+## BUG-054 [low] [confirmed] A server is reported "Up to date" when the latest build can't be looked up
 - Where: src/lib/server-update-service.ts:197–209 (same-family branch), :228 (`latest.build == null` returns false)
 - What happens: if the provider API returns no build number for the newest release, a server on that same Minecraft version is reported as up to date instead of "can't compare".
 - Trigger: the provider API returns a version with no builds (for example right after a new Minecraft release).
-- How to confirm: not run. Found while fixing BUG-019.
+- How to confirm: Confirmed 2026-12-15: scratch Vitest test, but **with a different trigger than the one above.** A version with no builds makes `resolve_provider_version` fail, which shows as an error, not "Up to date". The case that does happen is Fabric: its `provider_version` is the loader version (`0.16.10`), which is never a build number. A Fabric server on loader 0.15.0 with 0.16.10 available, on the same Minecraft version, returned `up-to-date`, so loader updates are never offered.
 - Suggested test: a same-family check where the latest build is null returns an "unknown" status, not `up-to-date`.
 - Status: open
 
-## BUG-055 [low] [likely] The jar update section shows "Checking" as the current version when a check can't compare
+## BUG-055 [low] [confirmed] The jar update section shows "Checking" as the current version when a check can't compare
 - Where: src/components/server-jar-update-section.tsx:194 (`currentLabel ?? 'Checking'`)
 - What happens: when the update check returns an "unknown" or "can't compare" result without a `currentLabel`, the current-version field reads "Checking" forever.
 - Trigger: an imported server whose build is unknown (see BUG-019's fix), then open its update section.
-- How to confirm: not run. Found while fixing BUG-019.
+- How to confirm: Confirmed 2026-12-15: rendered `ServerJarUpdateSection` with a finished "unsupported" result, a failed check and an idle entry. All three showed "Checking" as the current version.
 - Suggested test: render the section with an unknown-status entry and assert the current version shows the stored version or a dash, not "Checking".
 - Status: open
 
-## BUG-056 [medium] [likely] A normal sync adopts the id from mserve.json, orphaning network membership
+## BUG-056 [medium] [confirmed] A normal sync adopts the id from mserve.json, orphaning network membership
 - Where: src/data/servers.tsx:458 (the `changed` check compares `server.id !== config.id`), :488 (`mapSyncedConfigToServer(config)` overwrites the id); src/pages/server/server-settings-panel.tsx (~433, same merge after a settings save)
 - What happens: when the `id` in a server's mserve.json differs from mserve's own id for it, a routine sync replaces the stored id with the file's. Networks still reference the old id, so the server drops out of its network, the same outcome BUG-016 fixed for the repair path.
 - Trigger: copy a server folder (or restore an old mserve.json) so the file's id differs, then open the server page.
-- How to confirm: not run. Found while fixing BUG-016.
+- How to confirm: Confirmed 2026-12-15: rendered `ServersProvider` with stored id `stored-id` and a synced mserve.json holding `file-id`. The store switched to `file-id`. The settings-panel merge was not run.
 - Suggested test: syncing a config whose id differs keeps the stored id and the network membership.
 - Status: open
 
@@ -473,114 +473,115 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Suggested test: when the rename fails, the original world is still in place (rename the old world aside first and roll back on failure), and a stale `.mserve-upload` folder is removed on the next upload or scan.
 - Status: fixed in fix/bug-017 (PR #90): uploads now move the old items aside and roll back on failure (`a_failed_install_puts_every_replaced_item_back`)
 
-## BUG-058 [low] [likely] All servers share one storage-limit toast, so one server's failure replaces another's
+## BUG-058 [low] [confirmed] All servers share one storage-limit toast, so one server's failure replaces another's
 - Where: src/components/server-runtime-monitor.tsx:311, src/pages/server/hooks/use-server-backup-actions.ts:83 and :246, src/pages/server/server-backups-tab.tsx:328 (all use the fixed id `backup-storage-limit`)
 - What happens: the toast id is not per server, so when two servers hit their storage limit, the second toast replaces the first and the first server's problem disappears from view.
 - Trigger: two servers over their storage limit whose automatic backups fail close together.
-- How to confirm: not run. Found while fixing the restore storage-limit message (#91).
+- How to confirm: Confirmed 2026-12-15: sent storage-limit failures for two servers through the app-wide monitor with a real sonner `Toaster`. The second toast replaced the first. Other backup failures use a per-server id, and both stayed. Two places use the shared id: server-runtime-monitor.tsx and use-server-backup-actions.ts (manual backup). The restore toast now has its own id (`restore-storage-limit`), also shared between servers. The id in server-backups-tab.tsx is a form field, not a toast.
 - Suggested test: storage-limit toasts for two different servers use different ids.
 - Status: open
 
-## BUG-059 [medium] [likely] A proxy's real port is never read from velocity.toml or config.yml
+## BUG-059 [medium] [confirmed] A proxy's real port is never read from velocity.toml or config.yml
 - Where: src-tauri/src/app/support/mserve_config.rs:330 (detect_default_telemetry_port reads only `server-port` from server.properties, falling back to 25565)
 - What happens: proxies keep their bind address in `velocity.toml` (`bind`) or BungeeCord's `config.yml` (`host`). mserve never reads either, so a proxy's port is assumed to be 25565. BungeeCord's default of 25577 is treated as 25565, which breaks telemetry, port conflict checks and status probing for that proxy.
 - Trigger: import or create a BungeeCord or Velocity proxy listening on a port other than 25565.
-- How to confirm: not run. Found while fixing BUG-014.
+- How to confirm: Confirmed 2026-12-15: `detect_default_telemetry_port` returned 25565 for a directory with `bind = "0.0.0.0:25577"` in velocity.toml, and for one with `host: 0.0.0.0:25577` in config.yml.
 - Suggested test: a directory with `velocity.toml` `bind = "0.0.0.0:25577"` (and a BungeeCord `config.yml` with `host: 0.0.0.0:25577`) detects port 25577.
 - Status: open
 
-## BUG-060 [low] [likely] The telemetry test probe_is_false_for_a_closed_port is flaky
+## BUG-060 [low] [confirmed] The telemetry test probe_is_false_for_a_closed_port is flaky
 - Where: src-tauri/src/app/support/telemetry.rs:684
 - What happens: the test binds an ephemeral port, drops the listener, then asserts nothing is listening. Another test running in parallel (the fake servers also bind port 0) can be handed the same port in between, so the probe succeeds and the test fails. This is the likely cause of an unexplained pre-push failure seen while fixing earlier bugs.
 - Trigger: `cargo test` with many tests running in parallel.
-- How to confirm: not run. Seen once as an intermittent pre-push failure.
+- How to confirm: Confirmed 2026-12-15: repeated the test's bind, drop, probe steps while eight threads opened and closed listeners on port 0. The probe hit a listener in 4 of 1500 and 5 of 1500 runs. With no other listeners it was 0 of 3000. The earlier pre-push failure itself was not traced to this test.
 - Suggested test: probe a port that is reserved but not listening (for example a bound socket that never calls listen), or retry with a fresh port before failing.
 - Status: open
 
-## BUG-061 [medium] [likely] Some Velocity defaults shown in the velocity.toml editor are wrong
+## BUG-061 [medium] [confirmed] Some Velocity defaults shown in the velocity.toml editor are wrong
 - Where: src/lib/server-config-files.ts:177 (VELOCITY_FEATURED_PROPERTIES: `bind` default `0.0.0.0:25577` at :214, `log-player-connections` default `false` at :196, the motd default)
 - What happens: `bind` defaults to `0.0.0.0:25577`, which is BungeeCord's port, while Velocity's own default is `0.0.0.0:25565`. `log-player-connections` is shown as off, though Velocity defaults it to on, and the motd default lacks Velocity's colour (`<#09add3>`). Before BUG-032's fix, saving any edit to a velocity.toml without `bind` silently moved the proxy to port 25577. Since that fix, a missing key keeps Velocity's real default, but the editor still shows the wrong value for it.
 - Trigger: open a velocity.toml that lacks `bind` or `log-player-connections` in the editor.
-- How to confirm: not run. Found while fixing BUG-032; the Velocity defaults were recalled, not checked against Velocity's source.
+- How to confirm: Confirmed 2026-12-15: checked against Velocity's own default-velocity.toml (config-version 2.8, dev/3.0.0 branch): `bind = "0.0.0.0:25565"`, `log-player-connections = true`, `motd = "<#09add3>A Velocity Server"`. The editor shows `0.0.0.0:25577` and off.
+  **Worse than described:** `log-player-connections` and `log-command-executions` live under `[advanced]` in that file, but the editor reads and writes them at the top level. On the stock file, `log-player-connections = true` shows as off, and turning on `log-command-executions` adds a top-level key and leaves `[advanced]` at `false`, so neither checkbox does anything.
 - Suggested test: the Velocity featured definitions' defaults match Velocity's generated velocity.toml.
 - Status: open
 
-## BUG-062 [low] [likely] Clearing a number field in velocity.toml saves 0
+## BUG-062 [low] [confirmed] Clearing a number field in velocity.toml saves 0
 - Where: src/components/server-config-file-editor/toml-config.ts (number branch of the featured-property save), src/components/server-config-file-editor/utils.ts (parsePropertyNumber turns `''` into `0`)
 - What happens: the Velocity version of BUG-033. Clearing a number field whose key is in the file (for example `show-max-players = 500`) saves `show-max-players = 0` with no error.
 - Trigger: clear a featured number field in the velocity.toml editor and save.
-- How to confirm: not run. Found while fixing BUG-032.
+- How to confirm: Confirmed 2026-12-15: scratch Vitest test. Clearing `show-max-players = 500` and building the file gave `show-max-players = 0` with no error.
 - Suggested test: clearing a present number key either keeps the old value or refuses the save with a message; it is never written as `0`.
 - Status: open
 
-## BUG-063 [low] [likely] Fabric modpack server jars are downloaded without a checksum
+## BUG-063 [low] [confirmed] Fabric modpack server jars are downloaded without a checksum
 - Where: src-tauri/src/app/commands/modpack.rs:190 (install_fabric_loader passes `None` to download_to_file)
 - What happens: the Fabric server launcher jar for a modpack is downloaded unverified. src-tauri/CLAUDE.md asks for the provider's published hash whenever there is one.
 - Trigger: install any Fabric modpack.
-- How to confirm: not run. Found while fixing BUG-024. First check whether Fabric's meta API publishes a hash for the generated server jar; if it doesn't, close this as won't-fix.
+- How to confirm: Checked 2026-12-15: the jar is downloaded unverified, but Fabric publishes nothing to verify it against. The meta API generates the jar on request; its API index lists no checksum route, the loader and installer listings showed no hash for it, and the jar response has no hash header.
 - Suggested test: if a hash is published, the Fabric server jar download passes it as a `Checksum`.
-- Status: open
+- Status: closed (won't fix, 2026-12-15): there is no published hash to check.
 
-## BUG-064 [low] [likely] nogui boot recovery silently does nothing when no Java executable resolves
+## BUG-064 [low] [confirmed] nogui boot recovery silently does nothing when no Java executable resolves
 - Where: src/lib/server-start-recovery.ts:145–174 (the nogui step marks itself attempted and clears its error flag before checking `executablePath`)
 - What happens: if no Java executable resolves, the nogui step is used up and its error flag cleared, but no retry happens and nothing is reported. The server stays crashed with no explanation of the nogui problem.
 - Trigger: a nogui "unrecognized option" boot failure on a server whose Java path no longer resolves.
-- How to confirm: not run. Found while fixing BUG-027.
+- How to confirm: Confirmed 2026-12-15: scratch Vitest test. With the nogui error flagged, no recorded executable and no Java runtimes, `recoverFromBootCrash` returned `none`, reported nothing, and marked the bare-`nogui` step as used. The user still sees the normal crash, just not the cause. This needs a start mserve didn't record, such as a wake or auto-restart, so the empty list in BUG-048 is the likely way in.
 - Suggested test: a nogui failure with no resolvable Java reports a message (or leaves the step available) instead of returning silently.
 - Status: open
 
-## BUG-065 [medium] [likely] A backup can be deleted while it is being restored from or written to
+## BUG-065 [medium] [confirmed] A backup can be deleted while it is being restored from or written to
 - Where: src-tauri/src/app/commands/backups.rs:137 (delete_server_backup takes no restore claim and doesn't check for a running automatic backup)
 - What happens: deleting a backup in the middle of a restore from it, or while an automatic backup is still writing it, trashes the folder under the running operation. The restore can then fail halfway or bring back a partial world.
 - Trigger: start a restore (or let an automatic backup start), then delete that backup from the list before it finishes.
-- How to confirm: not run. Found while fixing BUG-026.
+- How to confirm: Confirmed 2026-12-15: with an active restore claim on the server, `delete_server_backup` returned Ok and the backup was gone. It doesn't check `is_auto_backup_running` either (by reading). In the UI, Delete is disabled during a restore and while the server is online, so the reachable case is the on-close backup, which runs after the server has stopped.
 - Suggested test: delete_server_backup on a backup with an active restore claim (or an in-progress automatic backup) returns an error and leaves the folder in place.
 - Status: open
 
-## BUG-066 [low] [likely] A symlink or junction inside .backups passes the backup path guard and acts on its target
+## BUG-066 [low] [confirmed] A symlink or junction inside .backups passes the backup path guard and acts on its target
 - Where: src-tauri/src/app/commands/backups.rs:16 (resolve_backup_inside_root canonicalizes before checking)
 - What happens: a link inside `.backups` that points at another backup canonicalizes to that backup, so it passes the guard. Delete or lock then acts on the target, which may be a locked backup, instead of the link.
 - Trigger: a symlink or junction created by hand inside `.backups`.
-- How to confirm: not run. Found while fixing BUG-026.
+- How to confirm: Confirmed 2026-12-15: made a junction in `.backups` pointing at another backup. `resolve_backup_inside_root` returned the target, and locking through the link wrote the target's `.mserve-backup.json`. Delete passes through the same guard but was not run on the link.
 - Suggested test: delete or lock on a link inside `.backups` either refuses or acts on the link only, never on its target.
 - Status: open
 
-## BUG-067 [low] [likely] Deleting or locking a backup skips the proxy check that create and restore have
+## BUG-067 [low] [confirmed] Deleting or locking a backup skips the proxy check that create and restore have
 - Where: src-tauri/src/app/commands/backups.rs:137 (delete_server_backup) and :156 (set_server_backup_locked); create and restore call `ensure_not_proxy` at :46 and :116
 - What happens: proxies have no backups in the UI, but these two commands accept a proxy's directory over IPC, unlike create and restore.
 - Trigger: an IPC call to either command with a proxy server's directory.
-- How to confirm: not run. Found while fixing BUG-026.
+- How to confirm: Confirmed 2026-12-15: in a Velocity server's directory, where `ensure_not_proxy` refuses, both `set_server_backup_locked` and `delete_server_backup` returned Ok.
 - Suggested test: both commands return the proxy error for a proxy directory.
 - Status: open
 
-## BUG-068 [low] [likely] A failed loader install can hide the real error behind stderr warnings
+## BUG-068 [low] [confirmed] A failed loader install can hide the real error behind stderr warnings
 - Where: src-tauri/src/app/commands/loader_install.rs:88 (the error shows the last 5 lines of stdout followed by all of stderr)
 - What happens: when the Forge or NeoForge installer fails, the message joins stdout's tail and stderr. Many stderr warnings can push the real error, which the installer prints last on stdout, out of view.
 - Trigger: an installer run that prints many warnings to stderr and then fails.
-- How to confirm: not run. Found while fixing BUG-023.
+- How to confirm: Confirmed 2026-12-15: an installer stand-in that printed its error on stdout and six warnings on stderr gave a message holding only the last five warnings. The code keeps the last 5 lines of stdout followed by stderr, so five stderr lines are enough to hide the cause.
 - Suggested test: with noisy stderr and a final stdout error line, the reported message includes that stdout line.
 - Status: open
 
-## BUG-069 [low] [likely] Saving server settings can drop a runtime entry whose exited child isn't reaped yet
+## BUG-069 [low] [not a bug] Saving server settings can drop a runtime entry whose exited child isn't reaped yet
 - Where: src-tauri/src/app/commands/settings.rs:140 (liveness check `try_wait() == Ok(None)`, the same pattern BUG-021 fixed in the start path)
 - What happens: a child that exited but wasn't reaped by its supervisor looks gone, so update_server_settings can remove its entry. The supervisor then skips its terminal handling (event, on-close backup, `release_child_from_app_lifetime` on Linux). Mostly masked, because the state stays Online/Stopping until the supervisor reaps.
 - Trigger: save settings in the moment between a server's exit and its supervisor's next poll.
-- How to confirm: not run. Found while fixing BUG-021.
+- How to confirm: Does not happen, checked 2026-12-15. Ran `update_server_settings` against a headless Tauri app with an exited, unreaped child in each state a child can have (`starting`, `online`, `stopping`). Every save was refused with "Server must be offline before editing settings." and the entry kept its child.
 - Suggested test: with an exited but unreaped child, saving settings leaves the entry in place.
-- Status: open
+- Status: closed (not a bug, 2026-12-15). The supervisor clears the child and sets the final state under one lock, so an unreaped child always has a state the settings save refuses.
 
-## BUG-070 [medium] [likely] mserve reads the first value of a repeated server.properties key, but Minecraft uses the last
+## BUG-070 [medium] [confirmed] mserve reads the first value of a repeated server.properties key, but Minecraft uses the last
 - Where: src-tauri/src/app/support/server_properties.rs:183 (read_property returns the first non-empty value); used by ensure_rcon_enabled, read_rcon_config and the rcon.port / rcon.password reads
 - What happens: with `enable-rcon=true` followed later by `enable-rcon=false`, mserve sees RCON as on and skips its write, but the server reads `false` and starts with RCON off, so the console and live stats don't work. The same applies to the RCON port and password.
 - Trigger: a server.properties with a key repeated (hand-edited, or merged by a tool).
-- How to confirm: not run. Found while fixing BUG-028.
+- How to confirm: Confirmed 2026-12-15: with `enable-rcon=true` followed later by `enable-rcon=false`, `ensure_rcon_enabled` left the file unchanged, and a real `java.util.Properties` reads `false`. With `rcon.port` repeated (40000, then 40005), mserve used 40000. `last_property_value` in the same file already does it the right way.
 - Suggested test: read_property on a file with a repeated key returns the last value.
 - Status: open
 
-## BUG-071 [low] [likely] An editor opened before a start can write back the old RCON port and password
+## BUG-071 [low] [confirmed] An editor opened before a start can write back the old RCON port and password
 - Where: src-tauri/src/app/commands/config_files.rs (whole-file save of server.properties); src-tauri/src/app/support/server_properties.rs (ensure_rcon_enabled sets rcon.port / rcon.password on start)
 - What happens: if the server.properties editor loaded the file before a start provisioned RCON, saving it afterwards writes the old (or missing) port and password back. mserve's stored RCON settings then no longer match the file until the next start.
 - Trigger: open the server.properties editor, start the server, then save the editor.
-- How to confirm: not run. Found while fixing BUG-028.
+- How to confirm: Confirmed 2026-12-15: the save half. With RCON provisioned on disk, saving text loaded earlier (`motd` only) dropped `rcon.port` and `rcon.password`, and text holding older values wrote those back. `keep_managed_properties` only protects `enable-rcon` and `broadcast-rcon-to-ops`. The impact is small: the editor is locked while the server runs, and the next start provisions missing values again. It only matters if the save gets past the lock (BUG-042, BUG-043).
 - Suggested test: a whole-file save keeps the on-disk rcon.port / rcon.password when the edited text still has the values it loaded.
 - Status: open
