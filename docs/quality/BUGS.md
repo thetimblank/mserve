@@ -585,3 +585,43 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: Confirmed 2026-12-15: the save half. With RCON provisioned on disk, saving text loaded earlier (`motd` only) dropped `rcon.port` and `rcon.password`, and text holding older values wrote those back. `keep_managed_properties` only protects `enable-rcon` and `broadcast-rcon-to-ops`. The impact is small: the editor is locked while the server runs, and the next start provisions missing values again. It only matters if the save gets past the lock (BUG-042, BUG-043).
 - Suggested test: a whole-file save keeps the on-disk rcon.port / rcon.password when the edited text still has the values it loaded.
 - Status: open
+
+## BUG-072 [medium] [likely] A manual backup can be deleted while it is being written, or overlap a restore or start
+- Where: src-tauri/src/app/commands/backups.rs:67 (create_server_backup takes neither the server's backup slot nor a restore claim)
+- What happens: automatic backups, restores and deletes hold a claim that keeps them apart (BUG-065), but a manual backup holds none. Nothing in the backend stops a delete, a restore, an automatic backup or a server start while a manual backup is copying, so the backup can end up partial or be trashed half-written.
+- Trigger: start a manual backup of a large world, then delete it, restore another backup or start the server before it finishes.
+- How to confirm: not run. Found by reading while fixing BUG-065. Check which of these the UI already blocks while it is busy.
+- Suggested test: with a manual backup in progress, delete_server_backup returns the "backup slot taken" error and leaves the folder in place.
+- Status: open
+
+## BUG-073 [medium] [likely] Saving backup settings during a restore can delete the backup being restored
+- Where: src-tauri/src/app/commands/backups.rs:91 (apply_server_backup_retention takes no claim and protects no backup); called after a settings save in src/pages/server/hooks/use-server-backup-actions.ts:179
+- What happens: saving backup settings applies retention right away. If a restore is running, the backup it reads from is not protected, so a lower limit can delete it halfway through and leave a partial world.
+- Trigger: start a restore of an old backup, then save a lower backup count or age limit before it finishes.
+- How to confirm: not run. Found by reading while fixing BUG-065.
+- Suggested test: apply_server_backup_retention during an active restore claim deletes nothing and returns an error.
+- Status: open
+
+## BUG-074 [low] [likely] A server whose port is held by another program can briefly show as online
+- Where: src-tauri/src/app/support/supervisor.rs:327 (next_state turns `starting` into `online` as soon as anything accepts on the port)
+- What happens: if another program already listens on the server's own port, mserve takes that program's answer as the server being up. The JVM then fails to bind and exits, so the server goes from online to crashed, and auto-restart can treat a boot that never worked as a crash worth retrying.
+- Trigger: a program that accepts connections on the server's configured port but doesn't answer the status check, then Start.
+- How to confirm: not run. Found by reading while fixing BUG-041.
+- Suggested test: with a foreign listener on the server's port, a start never reports `online`.
+- Status: open
+
+## BUG-075 [low] [likely] A UTF-8 BOM hides the first server.properties key from the server, but not from mserve
+- Where: src-tauri/src/app/support/server_properties.rs:168 (the BOM is stripped before the first line is parsed)
+- What happens: Java doesn't skip a UTF-8 byte order mark, so it reads the first key with the mark attached and the server doesn't see that setting. mserve strips the mark, so it shows and uses a value the server ignores.
+- Trigger: a server.properties saved as "UTF-8 with BOM" (for example by an older Notepad) whose first line is `server-port=25570`.
+- How to confirm: partly checked while fixing BUG-046: a real `java.util.Properties` returned null for the first key of such a file. The test `a_utf8_bom_is_kept_and_the_first_key_still_matches` encodes mserve's current behaviour.
+- Suggested test: after mserve sets a key that is on the first line of a file with a BOM, Java's parsing rules find that key.
+- Status: open
+
+## BUG-076 [low] [likely] The server.properties editor drops trailing spaces from values on save
+- Where: src/components/server-config-file-editor/properties-config.ts:66 (parsePropertiesMap trims each value)
+- What happens: Java keeps trailing spaces in a value, but the editor trims them on load, so it doesn't show them and a save can remove them from settings the user didn't touch.
+- Trigger: a value with a deliberate trailing space (for example in `motd`), then save any other edit.
+- How to confirm: not run. Found by reading while fixing BUG-046. Check whether an untouched line is rewritten at all. Reading `server-port=25570 ` as 25570 is intended and should stay.
+- Suggested test: saving an unrelated edit leaves a line with a trailing space byte-for-byte unchanged.
+- Status: open
