@@ -239,6 +239,18 @@ pub(in crate::app) fn list_mods(directory: &Path, explicit: bool) -> Vec<Scanned
     list_jar_items(directory, explicit, "mods", "mod")
 }
 
+/// Whether a directory named `name` counts as a world: a default world folder
+/// name, or any folder holding a level.dat. The world scan (and so the backup
+/// snapshot) and the backup restore both test folders with this rule, so a
+/// world a backup copies is also restored.
+pub(in crate::app) fn is_world_folder(path: &Path, name: &str) -> bool {
+    path.is_dir()
+        && (["world", "world_nether", "world_the_end"]
+            .iter()
+            .any(|default| name.eq_ignore_ascii_case(default))
+            || path.join("level.dat").exists())
+}
+
 pub(in crate::app) fn list_worlds(directory: &Path) -> Vec<ScannedWorld> {
     let mut worlds = vec![];
     let read =
@@ -247,12 +259,7 @@ pub(in crate::app) fn list_worlds(directory: &Path) -> Vec<ScannedWorld> {
                 if !path.is_dir() {
                     return None;
                 }
-                let looks_like_world = !use_detection
-                    || name.eq_ignore_ascii_case("world")
-                    || name.eq_ignore_ascii_case("world_nether")
-                    || name.eq_ignore_ascii_case("world_the_end")
-                    || path.join("level.dat").exists();
-                if !looks_like_world {
+                if use_detection && !is_world_folder(path, name) {
                     return None;
                 }
                 Some(ScannedWorld {
