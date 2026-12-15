@@ -439,7 +439,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: import a Velocity server and run the update check after a newer build is out.
 - How to confirm: Confirmed 2026-12-15: scratch Vitest test. With `provider_version: '3.4.0'` (what `infer_version_from_jar_file` takes from `velocity-3.4.0-SNAPSHOT-500.jar`) and build 520 of `3.4.0-SNAPSHOT` as the latest, `checkServerJarUpdate` returned `up-to-date`. A newer version family (3.5.0) would still be offered.
 - Suggested test: an imported Velocity server with `provider_version: '3.4.0'` and a newer `3.4.0-SNAPSHOT` build available is not reported as up to date.
-- Status: open
+- Status: fixed in fix/bug-053-054-055 (tests: "a_velocity_jar_keeps_its_snapshot_and_build" and "an_already_imported_velocity_server_gets_its_build_back" in src-tauri/src/app/support/mserve_config.rs; "can't compare an import whose snapshot and build were lost", "offers a newer build of the snapshot an import runs" and "offers the release to a server on its snapshot, and never another snapshot" in src/lib/server-update-service.test.ts)
 
 ## BUG-054 [low] [confirmed] A server is reported "Up to date" when the latest build can't be looked up
 - Where: src/lib/server-update-service.ts:197–209 (same-family branch), :228 (`latest.build == null` returns false)
@@ -447,7 +447,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: the provider API returns a version with no builds (for example right after a new Minecraft release).
 - How to confirm: Confirmed 2026-12-15: scratch Vitest test, but **with a different trigger than the one above.** A version with no builds makes `resolve_provider_version` fail, which shows as an error, not "Up to date". The case that does happen is Fabric: its `provider_version` is the loader version (`0.16.10`), which is never a build number. A Fabric server on loader 0.15.0 with 0.16.10 available, on the same Minecraft version, returned `up-to-date`, so loader updates are never offered.
 - Suggested test: a same-family check where the latest build is null returns an "unknown" status, not `up-to-date`.
-- Status: open
+- Status: fixed in fix/bug-053-054-055 (tests: "can't compare a different loader version", "is up to date on exactly the latest loader version" and "can't compare when the latest build is unknown" in src/lib/server-update-service.test.ts)
 
 ## BUG-055 [low] [confirmed] The jar update section shows "Checking" as the current version when a check can't compare
 - Where: src/components/server-jar-update-section.tsx:194 (`currentLabel ?? 'Checking'`)
@@ -455,7 +455,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: an imported server whose build is unknown (see BUG-019's fix), then open its update section.
 - How to confirm: Confirmed 2026-12-15: rendered `ServerJarUpdateSection` with a finished "unsupported" result, a failed check and an idle entry. All three showed "Checking" as the current version.
 - Suggested test: render the section with an unknown-status entry and assert the current version shows the stored version or a dash, not "Checking".
-- Status: open
+- Status: fixed in fix/bug-053-054-055 (tests: "shows the stored version after ...", "shows a dash when no version is stored" and "shows 'Checking' only while a check is running" in src/components/server-jar-update-section.test.tsx)
 
 ## BUG-056 [medium] [confirmed] A normal sync adopts the id from mserve.json, orphaning network membership
 - Where: src/data/servers.tsx:458 (the `changed` check compares `server.id !== config.id`), :488 (`mapSyncedConfigToServer(config)` overwrites the id); src/pages/server/server-settings-panel.tsx (~433, same merge after a settings save)

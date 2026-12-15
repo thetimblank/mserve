@@ -1,9 +1,8 @@
 import { type Provider, type ProviderName } from '@/lib/mserve-schema';
-import { getProviderDescriptor, getProviderDisplayName } from '@/lib/server-provider';
+import { getProviderDescriptor, getProviderDisplayName, isProxyProvider } from '@/lib/server-provider';
 import {
 	fetchJarRows,
 	resolveJarRow,
-	type JarStability,
 	type JarTab,
 	type JarVersionRow,
 } from '@/lib/jar-download-service';
@@ -30,8 +29,10 @@ type VersionParts = {
 	/** The version family that matches a picker row's `version` (MC version for
 	 *  plugin/vanilla, the proxy version for Velocity). */
 	family: string;
-	/** Numeric build number when the provider has one; `null` for vanilla. */
+	/** Numeric build number, or `null` when it's unknown or the provider has none. */
 	build: number | null;
+	/** What names the exact jar where a build number can't: vanilla's version, Fabric's loader. */
+	exact?: string;
 };
 
 /** A build number, or null unless the value is all digits. An imported server's
@@ -66,7 +67,11 @@ const parseVersionParts = (
 
 	if (id === 'vanilla') {
 		// Vanilla has no build; `provider_version` is just the channel kind.
-		return { family: minecraftVersion.trim(), build: null };
+		return { family: minecraftVersion.trim(), build: null, exact: minecraftVersion.trim() };
+	}
+
+	if (id === 'fabric') {
+		return { family: minecraftVersion.trim(), build: null, exact: rawProviderVersion };
 	}
 
 	// Paper / Folia: `provider_version` is the numeric build, family is the MC version.
@@ -118,13 +123,22 @@ const isMajorMinecraftChange = (
 	return (current[0] ?? 0) !== (latest[0] ?? 0) || (current[1] ?? 0) !== (latest[1] ?? 0);
 };
 
-const stabilityMatchesChannel = (stability: JarStability, wantStable: boolean): boolean =>
-	wantStable
-		? stability === 'stable' || stability === 'release'
-		: stability === 'unstable' || stability === 'snapshot';
+const isStableRow = (row: JarVersionRow): boolean =>
+	row.stability === 'stable' || row.stability === 'release';
 
 const formatVersionLabel = (parts: VersionParts): string =>
 	parts.build != null ? `${parts.family} (build ${parts.build})` : parts.family;
+
+/** The version stored for a server, or `null` when none is recorded. */
+export const getStoredVersionLabel = (provider: Provider): string | null => {
+	const parts = parseVersionParts(provider.name, provider.provider_version, provider.minecraft_version);
+	// Without a build a proxy's family can be a placeholder, so show what is stored.
+	const label =
+		!parts.family || (isProxyProvider(provider) && parts.build == null)
+			? provider.provider_version.trim()
+			: formatVersionLabel(parts);
+	return label || null;
+};
 
 /**
  * Determines whether a newer build exists for a server's provider. Targets the
@@ -151,10 +165,16 @@ export const checkServerJarUpdate = async (provider: Provider): Promise<ServerUp
 	const tab: JarTab = descriptor.tab;
 	const providerId = descriptor.name;
 	const wantStable = provider.stable;
-	const rows = await fetchJarRows(tab, !wantStable);
+	const current = parseVersionParts(providerId, provider.provider_version, provider.minecraft_version);
+	// A Velocity SNAPSHOT is listed as unstable, but the server can still be marked
+	// stable: imports always are. Its own version then counts as part of the channel.
+	const ownSnapshot = wantStable && current.family.endsWith('-SNAPSHOT') ? current.family : null;
+	const rows = await fetchJarRows(tab, !wantStable || ownSnapshot !== null);
 
 	const channelRows = rows.filter(
-		(row) => row.providerId === providerId && stabilityMatchesChannel(row.stability, wantStable),
+		(row) =>
+			row.providerId === providerId &&
+			(isStableRow(row) === wantStable || row.version === ownSnapshot),
 	);
 	if (channelRows.length === 0) {
 		return { status: 'unsupported', reason: 'No published versions were found for this provider.' };
@@ -163,7 +183,6 @@ export const checkServerJarUpdate = async (provider: Provider): Promise<ServerUp
 	// The backend returns versions newest-first, so the latest is the head.
 	const latestRow = channelRows[0];
 
-	const current = parseVersionParts(providerId, provider.provider_version, provider.minecraft_version);
 	// Imported servers can have no recorded version; comparing '' against the
 	// list would otherwise report a blank "up to date".
 	if (!current.family) {
@@ -173,38 +192,29 @@ export const checkServerJarUpdate = async (provider: Provider): Promise<ServerUp
 		};
 	}
 
-	// Vanilla has no build to resolve, so a version comparison is enough; other
-	// providers need the resolved build number to detect same-version bumps.
-	let latest: VersionParts;
-	let resolvedTarget: Provider;
-	if (tab === 'vanilla') {
-		latest = { family: latestRow.version, build: null };
-		const { provider: resolved } = await resolveJarRow(latestRow);
-		resolvedTarget = resolved;
-	} else {
-		const { provider: resolved } = await resolveJarRow(latestRow);
-		resolvedTarget = resolved;
-		const resolvedParts = parseVersionParts(
+	const { provider: resolvedTarget } = await resolveJarRow(latestRow);
+	const latest: VersionParts = {
+		...parseVersionParts(
 			providerId,
-			resolved.provider_version,
-			resolved.minecraft_version,
-		);
-		latest = { family: latestRow.version, build: resolvedParts.build };
-	}
+			resolvedTarget.provider_version,
+			resolvedTarget.minecraft_version,
+		),
+		family: latestRow.version,
+	};
 
-	// Same version but no known build (an imported jar): it may already be the
-	// latest build, or an old one, so neither "update" nor "up to date" is true.
-	if (current.family === latest.family && current.build == null && latest.build != null) {
+	const available = isUpdateAvailable(current, latest, channelRows);
+	// The server may run the latest build already, or an old one, so neither
+	// "update" nor "up to date" is true.
+	if (available === null) {
 		return {
 			status: 'unsupported',
-			reason: "This server's build is unknown, so updates can't be compared.",
+			reason: "This server's build is unknown or can't be compared with the latest one.",
 		};
 	}
 
 	const currentLabel = formatVersionLabel(current);
 	const latestLabel = formatVersionLabel(latest);
 
-	const available = isUpdateAvailable(current, latest, channelRows);
 	if (!available) {
 		return { status: 'up-to-date', currentLabel, latestLabel };
 	}
@@ -218,27 +228,28 @@ export const checkServerJarUpdate = async (provider: Provider): Promise<ServerUp
 	};
 };
 
+/** Whether `latest` is newer than `current`, or `null` when they can't be compared. */
 const isUpdateAvailable = (
 	current: VersionParts,
 	latest: VersionParts,
 	channelRows: JarVersionRow[],
-): boolean => {
+): boolean | null => {
 	if (current.family === latest.family) {
 		// Same family: only a higher build number counts as an update.
-		if (latest.build == null || current.build == null) return false;
-		return latest.build > current.build;
+		if (latest.build != null && current.build != null) return latest.build > current.build;
+		// Without builds, only the very same jar is known to be up to date.
+		return current.exact && current.exact === latest.exact ? false : null;
 	}
 
 	const comparison = compareVersionFamilies(latest.family, current.family);
 	if (comparison !== null && comparison !== 0) {
-		return comparison > 0;
+		// A server ahead of the newest listed version runs something the list lacks
+		// (a snapshot), which can have newer builds of its own.
+		return comparison > 0 ? true : null;
 	}
 
 	// Families differ but aren't numerically comparable (e.g. vanilla snapshots).
 	// Fall back to list order: the current version sitting below the head means a
-	// newer one exists. If it isn't in the channel at all, stay quiet rather than
-	// nag with a possibly-bogus update.
-	const currentIndex = channelRows.findIndex((row) => row.version === current.family);
-	if (currentIndex === -1) return false;
-	return currentIndex > 0;
+	// newer one exists. If it isn't in the channel at all, nothing can be said.
+	return channelRows.some((row) => row.version === current.family) ? true : null;
 };
