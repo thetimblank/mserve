@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { getServerNameFromDirectory, buildCreatedServer, mapSyncedConfigToServer } from './mserve-server-mapper';
+import {
+	getServerNameFromDirectory,
+	buildCreatedServer,
+	buildImportedServer,
+	mapSyncedConfigToServer,
+} from './mserve-server-mapper';
 import type { SyncedMserveConfig } from './mserve-sync';
 import { createDefaultServerSetupForm } from './mserve-sync';
 import { createProvider } from './server-provider';
@@ -47,6 +52,23 @@ describe('buildCreatedServer', () => {
 		const server = buildCreatedServer(form, result);
 		expect(server.ram).toBeGreaterThanOrEqual(1);
 		expect(server.storage_limit).toBeGreaterThanOrEqual(1);
+	});
+});
+
+describe('server id in a synced config', () => {
+	const config = {
+		id: 'file-id',
+		file: 'server.jar',
+		provider: createProvider('paper'),
+	} as unknown as SyncedMserveConfig;
+
+	it('is left out of the update for a server mserve already knows', () => {
+		expect(mapSyncedConfigToServer(config)).not.toHaveProperty('id');
+	});
+
+	it('is used for a newly imported server', () => {
+		const result = { id: 'file-id', file: 'server.jar', directory: 'C:\\servers\\survival' };
+		expect(buildImportedServer(result, config).id).toBe('file-id');
 	});
 });
 

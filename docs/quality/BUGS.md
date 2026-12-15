@@ -463,7 +463,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: copy a server folder (or restore an old mserve.json) so the file's id differs, then open the server page.
 - How to confirm: Confirmed 2026-12-15: rendered `ServersProvider` with stored id `stored-id` and a synced mserve.json holding `file-id`. The store switched to `file-id`. The settings-panel merge was not run.
 - Suggested test: syncing a config whose id differs keeps the stored id and the network membership.
-- Status: open
+- Status: fixed in fix/bug-056 (tests: "keeps the stored ids when mserve.json files hold other ones, while applying their settings" and "changes nothing when only the id in mserve.json differs" in src/data/servers-disk-sync.test.tsx, "is left out of the update for a server mserve already knows" in src/lib/mserve-server-mapper.test.ts, `sync_writes_the_supplied_id_over_a_different_one_only_once` in src-tauri/src/app/commands/setup.rs)
 
 ## BUG-057 [medium] [likely] Replacing a world trashes the old world before the swap, so a failed swap leaves no world
 - Where: src-tauri/src/app/commands/items.rs:138–149 (`trash::delete(&destination)` runs before `fs::rename(&staging, &destination)`)
