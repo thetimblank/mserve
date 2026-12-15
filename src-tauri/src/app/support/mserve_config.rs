@@ -1,8 +1,8 @@
 use super::super::{MserveProvider, SyncedMserveConfig};
-use super::copy_jar_to_server_directory;
 use super::proxy_config::ProxyKind;
 use super::server_properties::read_property;
 use super::{RAM_MODE_AUTO, RAM_MODE_MANUAL, normalize_ram_mode};
+use super::{copy_jar_to_server_directory, replace_file};
 use serde::Deserialize;
 use serde::de::{self, MapAccess, Visitor};
 use serde_json::{Map, Value};
@@ -15,18 +15,6 @@ use std::sync::Mutex;
 /// critical section: a whole-file writer that read mserve.json before a
 /// concurrent `patch_mserve_json` can still overwrite the patched fields.
 static MSERVE_JSON_WRITE_LOCK: Mutex<()> = Mutex::new(());
-
-/// Writes `bytes` to `<directory>/mserve.json` via a temp file + rename, so a
-/// crash mid-write can never leave a truncated config behind.
-fn write_mserve_json_atomically(directory: &Path, bytes: &[u8]) -> Result<(), String> {
-    let path = directory.join("mserve.json");
-    let temp_path = directory.join("mserve.json.tmp");
-    fs::write(&temp_path, bytes).map_err(|err| err.to_string())?;
-    fs::rename(&temp_path, &path).map_err(|err| {
-        let _ = fs::remove_file(&temp_path);
-        err.to_string()
-    })
-}
 
 /// Sets individual top-level fields in an existing `mserve.json`, leaving every
 /// other field untouched (read → patch → atomic write, under the write lock).
@@ -46,7 +34,7 @@ pub(in crate::app) fn patch_mserve_json(
         object.insert((*key).to_string(), update.clone());
     }
     let out = serde_json::to_vec_pretty(&value).map_err(|err| err.to_string())?;
-    write_mserve_json_atomically(directory, &out)
+    replace_file(&directory.join("mserve.json"), &out).map_err(|err| err.to_string())
 }
 
 struct TopLevelObject(Map<String, Value>);
@@ -911,7 +899,7 @@ pub(in crate::app) fn write_synced_mserve_json(
         .unwrap_or_default();
     let bytes = serde_json::to_vec_pretty(&mserve_json_value_with_unknown(config, &unknown))
         .map_err(|err| err.to_string())?;
-    write_mserve_json_atomically(directory, &bytes)
+    replace_file(&directory.join("mserve.json"), &bytes).map_err(|err| err.to_string())
 }
 
 pub(in crate::app) fn has_required_mserve_json_fields(
@@ -1051,7 +1039,7 @@ mod tests {
         assert_eq!(value["telemetry_port"], 25566);
         assert_eq!(value["tunnel_id"], "t-1");
         assert_eq!(value["tunnel_enabled"], false);
-        assert!(!dir.join("mserve.json.tmp").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 

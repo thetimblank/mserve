@@ -1,7 +1,7 @@
 use super::super::support::{
     apply_properties, check_managed_property, decode_properties, encode_properties_like_file,
     file_read_error, file_write_error, is_rcon_managed, keep_managed_properties,
-    keep_rcon_credentials, not_utf8_text_error, server_key,
+    keep_rcon_credentials, not_utf8_text_error, replace_file, server_key,
 };
 use super::super::{Deserialize, RuntimeState, Serialize, ServerRuntime};
 use super::{reload_whitelist_blocking, run_blocking};
@@ -189,7 +189,7 @@ fn write_managed_server_config_file_blocking(
     } else {
         content.as_bytes().to_vec()
     };
-    fs::write(&file_path, bytes).map_err(|err| file_write_error(file_name, &err))?;
+    replace_file(&file_path, &bytes).map_err(|err| file_write_error(file_name, &err))?;
     // A running server only picks up a saved whitelist when told to reload it,
     // and would otherwise write its old list back over the edit. The file is
     // saved either way, so a failed reload is a warning, not a failed save.
@@ -812,6 +812,23 @@ mod tests {
                 let processes = tracked(dir.path(), state, None, None);
                 save_empty_list(dir.path(), file_name, &processes).unwrap();
             }
+        }
+    }
+
+    #[test]
+    fn a_save_never_writes_into_the_existing_file() {
+        for file_name in MANAGED_CONFIG_FILE_NAMES {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(file_name);
+            std::fs::write(&path, "before").unwrap();
+            // A second name for the same file shows what happens to its contents:
+            // an in-place write, which a crash can cut off, would change it too.
+            std::fs::hard_link(&path, dir.path().join("original")).unwrap();
+
+            save_empty_list(dir.path(), file_name, &Processes::default()).unwrap();
+
+            assert_eq!(read_saved(dir.path(), file_name), "[]");
+            assert_eq!(read_saved(dir.path(), "original"), "before", "{file_name}");
         }
     }
 
