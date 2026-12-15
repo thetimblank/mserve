@@ -2,6 +2,7 @@
 //! builder, a per-user scratch directory, and a streaming download that verifies
 //! its checksum and never leaves a partial file behind.
 
+use md5::Md5;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 use std::fs;
@@ -46,6 +47,9 @@ pub(in crate::app) fn scratch_dir(name: &str) -> Result<PathBuf, String> {
 
 /// A hash the downloaded bytes must match (hex, case-insensitive).
 pub(in crate::app) enum Checksum {
+    /// Only an integrity check (catches corrupt or truncated downloads), not a
+    /// security guarantee. Use it only when a provider publishes nothing stronger.
+    Md5(String),
     Sha1(String),
     Sha256(String),
     Sha512(String),
@@ -62,6 +66,7 @@ impl Checksum {
 }
 
 enum Hasher {
+    Md5(Md5),
     Sha1(Sha1),
     Sha256(Sha256),
     Sha512(Sha512),
@@ -70,6 +75,7 @@ enum Hasher {
 impl Hasher {
     fn for_checksum(checksum: &Checksum) -> (Self, &str) {
         match checksum {
+            Checksum::Md5(hex) => (Self::Md5(Md5::new()), hex),
             Checksum::Sha1(hex) => (Self::Sha1(Sha1::new()), hex),
             Checksum::Sha256(hex) => (Self::Sha256(Sha256::new()), hex),
             Checksum::Sha512(hex) => (Self::Sha512(Sha512::new()), hex),
@@ -78,6 +84,7 @@ impl Hasher {
 
     fn update(&mut self, bytes: &[u8]) {
         match self {
+            Self::Md5(hasher) => hasher.update(bytes),
             Self::Sha1(hasher) => hasher.update(bytes),
             Self::Sha256(hasher) => hasher.update(bytes),
             Self::Sha512(hasher) => hasher.update(bytes),
@@ -86,6 +93,7 @@ impl Hasher {
 
     fn finalize_hex(self) -> String {
         match self {
+            Self::Md5(hasher) => format!("{:x}", hasher.finalize()),
             Self::Sha1(hasher) => format!("{:x}", hasher.finalize()),
             Self::Sha256(hasher) => format!("{:x}", hasher.finalize()),
             Self::Sha512(hasher) => format!("{:x}", hasher.finalize()),
@@ -194,6 +202,10 @@ mod tests {
             hasher.finalize_hex(),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+
+        let (mut hasher, _) = Hasher::for_checksum(&Checksum::Md5(String::new()));
+        hasher.update(b"abc");
+        assert_eq!(hasher.finalize_hex(), "900150983cd24fb0d6963f7d28e17f72");
     }
 
     #[test]

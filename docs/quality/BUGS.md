@@ -206,7 +206,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: any NeoForge modpack or Purpur server creation.
 - How to confirm: Confirmed 2026-12-12: modpack.rs:218 passes `None` for the NeoForge installer, and `resolve_purpur` sets `sha256: None, sha1: None`. Both sources publish hashes: `…/neoforge-21.1.77-installer.jar.sha1` returns 200, and the Purpur API returns `"md5"` per build. Note that `Checksum` has no Md5 variant yet.
 - Suggested test: the resolved Purpur provider carries a checksum, and the NeoForge installer download passes one.
-- Status: open
+- Status: fixed in fix/bug-024 (tests: providers::tests::resolved_purpur_build_carries_the_published_md5, resolved_purpur_build_skips_a_missing_or_malformed_md5, neoforge_installer_carries_the_published_sha1, neoforge_installer_without_a_published_sha1_has_none; network::tests::jar_download_verifies_an_md5_when_it_is_the_only_hash, jar_download_prefers_the_strongest_published_hash; download::tests::hashers_produce_lowercase_hex; jar-download-service.test.ts "passes the md5 Purpur publishes on to the verified download")
 
 ## BUG-025 [low] [confirmed] Elevated Windows firewall setup reports success when earlier rules failed
 - Where: src-tauri/src/app/support/windows_firewall.rs:110 (forward_port_windows_firewall_elevated)
