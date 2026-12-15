@@ -1,5 +1,5 @@
 use super::super::{ItemActionPayload, ToggleItemPayload};
-use super::server_properties::{read_property, unescape_property_value};
+use super::server_properties::read_property;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -23,8 +23,8 @@ pub(in crate::app) fn is_simple_relative_name(name: &str) -> bool {
 /// folder (absolute, too many `..`) also falls back to `world`, so item paths
 /// always stay under `directory`.
 pub(in crate::app) fn level_directory(directory: &Path) -> PathBuf {
-    let level_name = read_property(directory, "level-name")
-        .and_then(|raw| relative_level_path(&unescape_property_value(&raw)));
+    let level_name =
+        read_property(directory, "level-name").and_then(|name| relative_level_path(&name));
     directory.join(level_name.unwrap_or_else(|| PathBuf::from("world")))
 }
 

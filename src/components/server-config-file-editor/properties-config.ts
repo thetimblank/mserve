@@ -15,7 +15,7 @@ import { defaultValueToString, parsePropertyNumber } from './utils';
  */
 const MSERVE_MANAGED_PROPERTY_KEYS: ReadonlySet<string> = new Set(['enable-rcon', 'broadcast-rcon-to-ops']);
 
-/** Matched without case, like the backend (`apply_properties`) does. */
+/** Matched without case, so a misspelled `Enable-RCON` (which the server ignores) is read-only too. */
 export const isMserveManagedPropertyKey = (key: string) => MSERVE_MANAGED_PROPERTY_KEYS.has(key.toLowerCase());
 
 const isPropertiesSpace = (char: string | undefined) => char === ' ' || char === '\t' || char === '\f';

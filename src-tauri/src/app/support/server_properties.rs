@@ -116,99 +116,153 @@ fn java_unicode_escape(ch: char) -> String {
         .collect()
 }
 
-/// Splits the start of a property entry into `(key, value)` the way Java's
-/// `Properties` does: leading whitespace is skipped, `#` and `!` start a
-/// comment, and the key ends at the first `=`, `:` or whitespace. Escapes are
-/// not decoded; the keys mserve touches never contain any.
-fn split_property(line: &[u8]) -> Option<(&[u8], &[u8])> {
-    let line = line.trim_ascii_start();
-    if line.is_empty() || line[0] == b'#' || line[0] == b'!' {
-        return None;
-    }
-    let key_end = line
+/// Splits a logical line into its raw `(key, value)`: the key ends at the first
+/// unescaped `=`, `:` or whitespace.
+fn split_entry(text: &[u8]) -> (&[u8], &[u8]) {
+    let mut escaped = false;
+    let key_end = text
         .iter()
-        .position(|byte| matches!(byte, b'=' | b':' | b' ' | b'\t' | b'\x0c'))
-        .unwrap_or(line.len());
-    let mut rest = line[key_end..].trim_ascii_start();
-    if let Some((first, tail)) = rest.split_first()
-        && (*first == b'=' || *first == b':')
-    {
-        rest = tail;
-    }
-    Some((&line[..key_end], rest.trim_ascii()))
+        .position(|&byte| {
+            let ends_key = !escaped && matches!(byte, b'=' | b':' | b' ' | b'\t' | b'\x0c');
+            escaped = byte == b'\\' && !escaped;
+            ends_key
+        })
+        .unwrap_or(text.len());
+    let rest = text[key_end..].trim_ascii_start();
+    let value = match rest.split_first() {
+        Some((b'=' | b':', tail)) => tail.trim_ascii_start(),
+        _ => rest,
+    };
+    (&text[..key_end], value)
 }
 
 /// A line ending in an odd number of backslashes continues on the next one.
-fn continues_on_next_line(body: &[u8]) -> bool {
-    body.iter().rev().take_while(|byte| **byte == b'\\').count() % 2 == 1
+fn continues_on_next_line(line: &[u8]) -> bool {
+    line.iter().rev().take_while(|byte| **byte == b'\\').count() % 2 == 1
 }
 
-/// One physical line of a `server.properties`.
-struct PhysicalLine<'a> {
-    /// The line including its `\n` or `\r\n` ending (none on a last line without one).
+/// Splits off the first physical line, as `(content, line ending, rest)`. Java
+/// ends a line at `\n`, `\r\n` or a lone `\r`.
+fn split_physical_line(bytes: &[u8]) -> (&[u8], &[u8], &[u8]) {
+    let content_end = bytes
+        .iter()
+        .position(|byte| matches!(byte, b'\n' | b'\r'))
+        .unwrap_or(bytes.len());
+    let (content, rest) = bytes.split_at(content_end);
+    let ending_len = if rest.starts_with(b"\r\n") {
+        2
+    } else {
+        rest.len().min(1)
+    };
+    let (ending, rest) = rest.split_at(ending_len);
+    (content, ending, rest)
+}
+
+/// One logical line of a `server.properties`: a comment, a blank line, or a
+/// property entry with the lines it continues on.
+struct LogicalLine<'a> {
+    /// The exact bytes of all its physical lines, including their endings.
     full: &'a [u8],
-    /// The line without its ending.
-    body: &'a [u8],
-    /// Part of the previous line's value (that line ended in a backslash).
-    is_continuation: bool,
-    /// Key and value when this line starts a property entry.
-    entry: Option<(&'a [u8], &'a [u8])>,
+    /// The ending of its last physical line (empty at the end of the file).
+    ending: &'a [u8],
+    /// The entry's text with its continuation lines joined, still escaped.
+    /// Empty for a comment or a blank line.
+    text: Vec<u8>,
 }
 
-fn physical_lines(bytes: &[u8]) -> impl Iterator<Item = PhysicalLine<'_>> {
-    let mut continues = false;
-    bytes
-        .split_inclusive(|byte| *byte == b'\n')
-        .enumerate()
-        .map(move |(index, full)| {
-            let without_lf = full.strip_suffix(b"\n").unwrap_or(full);
-            let body = without_lf.strip_suffix(b"\r").unwrap_or(without_lf);
-            let is_continuation = continues;
-            let logical = match index {
-                0 => body.strip_prefix(UTF8_BOM).unwrap_or(body),
-                _ => body,
-            };
-            let entry = if is_continuation {
-                None
-            } else {
-                split_property(logical)
-            };
-            // Comments and blank lines never continue; values do.
-            continues = (is_continuation || entry.is_some()) && continues_on_next_line(body);
-            PhysicalLine {
-                full,
-                body,
-                is_continuation,
-                entry,
+impl LogicalLine<'_> {
+    /// The decoded key and value, when this line is a property entry.
+    fn entry(&self) -> Option<(String, String)> {
+        if self.text.is_empty() {
+            return None;
+        }
+        let decode = |raw: &[u8]| unescape_property_value(&String::from_utf8_lossy(raw));
+        let (key, value) = split_entry(&self.text);
+        Some((decode(key), decode(value)))
+    }
+}
+
+/// Splits a `server.properties` into the lines Java's `Properties.load` sees.
+/// Every reader and the writer go through this, so they agree with the server.
+fn logical_lines(bytes: &[u8]) -> impl Iterator<Item = LogicalLine<'_>> {
+    let mut remaining = bytes;
+    std::iter::from_fn(move || {
+        if remaining.is_empty() {
+            return None;
+        }
+        let start = remaining;
+        let mut text = Vec::new();
+        loop {
+            let (content, ending, rest) = split_physical_line(remaining);
+            remaining = rest;
+            let content = content.trim_ascii_start();
+            let is_comment = text.is_empty() && matches!(content.first(), Some(b'#' | b'!'));
+            let continues = !is_comment && continues_on_next_line(content);
+            if !is_comment {
+                text.extend_from_slice(&content[..content.len() - usize::from(continues)]);
             }
-        })
+            // A line with only a backslash is blank, it doesn't start an entry.
+            if !continues || text.is_empty() || remaining.is_empty() {
+                return Some(LogicalLine {
+                    full: &start[..start.len() - remaining.len()],
+                    ending,
+                    text,
+                });
+            }
+        }
+    })
 }
 
-/// Reads a single non-empty property value (trimmed) from `server.properties`.
+/// `bytes` split after a UTF-8 byte order mark, if there is one.
+fn split_bom(bytes: &[u8]) -> (&[u8], &[u8]) {
+    let bom_len = if bytes.starts_with(UTF8_BOM) {
+        UTF8_BOM.len()
+    } else {
+        0
+    };
+    bytes.split_at(bom_len)
+}
+
+/// The value (possibly empty) the server reads for `key` from
+/// `server.properties` text: keys are case-sensitive, the last entry of a
+/// repeated key wins, escapes are decoded and trailing whitespace is kept.
+fn property_value(text: &str, key: &str) -> Option<String> {
+    logical_lines(split_bom(text.as_bytes()).1)
+        .filter_map(|line| line.entry())
+        .filter(|(found_key, _)| found_key == key)
+        .last()
+        .map(|(_, value)| value)
+}
+
+/// Reads a single non-empty property value from `server.properties`, without
+/// the whitespace around it. Minecraft does keep that whitespace (`25570 ` is no
+/// number to it), but mserve deliberately tolerates it.
 pub(in crate::app) fn read_property(directory: &Path, key: &str) -> Option<String> {
+    let value = read_untrimmed_property(directory, key)?;
+    Some(value.trim().to_string()).filter(|value| !value.is_empty())
+}
+
+/// Like [`read_property`], but exactly the value the server sees. For the keys
+/// mserve itself sets, where it has to notice a value the server would reject.
+fn read_untrimmed_property(directory: &Path, key: &str) -> Option<String> {
     let bytes = fs::read(properties_path(directory)).ok()?;
     let (text, _) = decode_properties(&bytes).ok()?;
-    physical_lines(text.as_bytes())
-        .filter_map(|line| line.entry)
-        .find(|(found_key, value)| {
-            found_key.eq_ignore_ascii_case(key.as_bytes()) && !value.is_empty()
-        })
-        // Split at ASCII bytes of valid UTF-8, so the value is valid UTF-8 too.
-        .and_then(|(_, value)| std::str::from_utf8(value).ok().map(str::to_string))
+    property_value(&text, key).filter(|value| !value.is_empty())
 }
 
 /// Reads an already-provisioned RCON config from `server.properties` without
 /// modifying anything. Used to adopt servers we did not start.
 pub(in crate::app) fn read_rcon_config(directory: &Path) -> Option<RconConfig> {
-    let enabled = read_property(directory, "enable-rcon")
+    let enabled = read_untrimmed_property(directory, "enable-rcon")
         .is_some_and(|value| value.eq_ignore_ascii_case("true"));
     if !enabled {
         return None;
     }
-    let port = read_property(directory, "rcon.port")
+    let port = read_untrimmed_property(directory, "rcon.port")
         .and_then(|value| value.parse::<u16>().ok())
         .filter(|port| *port > 0)?;
-    let password = read_property(directory, "rcon.password").filter(|value| !value.is_empty())?;
+    let password =
+        read_untrimmed_property(directory, "rcon.password").filter(|value| !value.is_empty())?;
     Some(RconConfig { port, password })
 }
 
@@ -253,16 +307,6 @@ pub(in crate::app) fn check_managed_property(key: &str, value: &str) -> Result<(
     }
 }
 
-/// The value (trimmed, possibly empty) of the last `key` entry in
-/// `server.properties` text: the one Minecraft uses when a key repeats.
-fn last_property_value(text: &str, key: &str) -> Option<String> {
-    physical_lines(text.as_bytes())
-        .filter_map(|line| line.entry)
-        .filter(|(found_key, _)| found_key.eq_ignore_ascii_case(key.as_bytes()))
-        .last()
-        .map(|(_, value)| String::from_utf8_lossy(value).into_owned())
-}
-
 /// Prepares a whole-file `server.properties` save: a key mserve manages that
 /// `next` would change to anything but the value mserve sets keeps its value
 /// from `current` (or mserve's, when the file has none). Returns the text to
@@ -274,8 +318,8 @@ pub(in crate::app) fn keep_managed_properties(
 ) -> (String, Option<String>) {
     let mut kept: Vec<(&str, String)> = Vec::new();
     for (key, forced) in MSERVE_MANAGED_PROPERTIES {
-        let current_value = last_property_value(current, key);
-        let next_value = last_property_value(&next, key);
+        let current_value = property_value(current, key);
+        let next_value = property_value(&next, key);
         if next_value == current_value
             || next_value.is_some_and(|value| value.eq_ignore_ascii_case(forced))
         {
@@ -283,7 +327,7 @@ pub(in crate::app) fn keep_managed_properties(
         }
         let value = current_value
             .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| forced.to_string());
+            .map_or_else(|| forced.to_string(), |value| escape_property_value(&value));
         kept.push((key, value));
     }
     if kept.is_empty() {
@@ -306,14 +350,14 @@ pub(in crate::app) fn keep_managed_properties(
 /// effective config. The file is created if it does not exist yet (the server
 /// fills in the remaining defaults on first launch).
 pub(in crate::app) fn ensure_rcon_enabled(directory: &Path) -> Result<RconConfig, String> {
-    let existing_port = read_property(directory, "rcon.port")
+    let existing_port = read_untrimmed_property(directory, "rcon.port")
         .and_then(|value| value.parse::<u16>().ok())
         .filter(|port| *port > 0);
     let existing_password =
-        read_property(directory, "rcon.password").filter(|value| !value.is_empty());
-    let enabled = read_property(directory, "enable-rcon")
+        read_untrimmed_property(directory, "rcon.password").filter(|value| !value.is_empty());
+    let enabled = read_untrimmed_property(directory, "enable-rcon")
         .is_some_and(|value| value.eq_ignore_ascii_case("true"));
-    let broadcast_silenced = read_property(directory, "broadcast-rcon-to-ops")
+    let broadcast_silenced = read_untrimmed_property(directory, "broadcast-rcon-to-ops")
         .is_some_and(|value| value.eq_ignore_ascii_case("false"));
 
     let port = existing_port.unwrap_or_else(free_loopback_port);
@@ -326,7 +370,7 @@ pub(in crate::app) fn ensure_rcon_enabled(directory: &Path) -> Result<RconConfig
         let updates = [
             ("enable-rcon", "true".to_string()),
             ("rcon.port", port.to_string()),
-            ("rcon.password", password.clone()),
+            ("rcon.password", escape_property_value(&password)),
             ("broadcast-rcon-to-ops", "false".to_string()),
         ];
         apply_properties(directory, &updates)?;
@@ -335,8 +379,9 @@ pub(in crate::app) fn ensure_rcon_enabled(directory: &Path) -> Result<RconConfig
     Ok(RconConfig { port, password })
 }
 
-/// Sets each `(key, value)` in `server.properties` exactly once, appending
-/// missing keys. Values are given in `.properties` form (`\u00A7`, `\\`).
+/// Sets each `(key, value)` in `server.properties`, in every entry of a repeated
+/// key, and appends missing keys. Values are given in `.properties` form
+/// (`\u00A7`, `\\`).
 ///
 /// The file is edited as raw bytes, not decoded and re-encoded: every line
 /// mserve doesn't change keeps its exact bytes, encoding, comments, order and
@@ -369,42 +414,38 @@ fn apply_updates(existing: &[u8], updates: &[(&str, String)]) -> Vec<u8> {
     } else {
         b"\n"
     };
+    let (bom, lines) = split_bom(existing);
     let mut out = Vec::with_capacity(existing.len() + 128);
-    let mut written: HashSet<String> = HashSet::new();
-    // The continuation lines of a replaced value belong to the old value.
-    let mut dropping_continuation = false;
+    out.extend_from_slice(bom);
+    let mut written: HashSet<&str> = HashSet::new();
+    let mut last_line_continues = false;
 
-    for line in physical_lines(existing) {
-        if line.is_continuation {
-            if !dropping_continuation {
-                out.extend_from_slice(line.full);
-            }
-            continue;
-        }
-        dropping_continuation = false;
-        let update = line.entry.and_then(|(key, _)| {
-            updates
-                .iter()
-                .find(|(update_key, _)| update_key.as_bytes().eq_ignore_ascii_case(key))
-        });
-        let Some((key, value)) = update else {
+    for line in logical_lines(lines) {
+        let update = line
+            .entry()
+            .and_then(|(key, _)| updates.iter().find(|(update_key, _)| *update_key == key));
+        if let Some((key, value)) = update {
+            out.extend_from_slice(property_line(key, value).as_bytes());
+            out.extend_from_slice(line.ending);
+            written.insert(key);
+            last_line_continues = false;
+        } else {
             out.extend_from_slice(line.full);
-            continue;
-        };
-        if line.body.starts_with(UTF8_BOM) {
-            out.extend_from_slice(UTF8_BOM);
+            let content = line.full.strip_suffix(line.ending).unwrap_or(line.full);
+            last_line_continues = !line.text.is_empty() && continues_on_next_line(content);
         }
-        out.extend_from_slice(property_line(key, value).as_bytes());
-        out.extend_from_slice(&line.full[line.body.len()..]);
-        dropping_continuation = continues_on_next_line(line.body);
-        written.insert(key.to_ascii_lowercase());
     }
 
     for (key, value) in updates {
-        if !written.insert(key.to_ascii_lowercase()) {
+        if !written.insert(key) {
             continue;
         }
         if !out.is_empty() && !out.ends_with(b"\n") {
+            out.extend_from_slice(newline);
+        }
+        // A blank line ends a value the file leaves continued, so it can't
+        // swallow the new entry.
+        if std::mem::take(&mut last_line_continues) {
             out.extend_from_slice(newline);
         }
         out.extend_from_slice(property_line(key, value).as_bytes());
@@ -414,9 +455,10 @@ fn apply_updates(existing: &[u8], updates: &[(&str, String)]) -> Vec<u8> {
 }
 
 /// `key=value` as one plain-ASCII line. Backslashes are left alone (the value
-/// is already in `.properties` form); a raw line break, which would otherwise
-/// start a new property, and anything outside printable ASCII, whose bytes
-/// would depend on the file's encoding, become escapes.
+/// is already in `.properties` form), except that a lone one at the end is
+/// doubled so it can't continue the value on the next line. A raw line break,
+/// which would otherwise start a new property, and anything outside printable
+/// ASCII, whose bytes would depend on the file's encoding, become escapes.
 fn property_line(key: &str, value: &str) -> String {
     let mut line = format!("{key}=");
     for ch in value.chars() {
@@ -426,6 +468,9 @@ fn property_line(key: &str, value: &str) -> String {
             '\t' | ' '..='~' => line.push(ch),
             _ => line.push_str(&java_unicode_escape(ch)),
         }
+    }
+    if continues_on_next_line(line.as_bytes()) {
+        line.push('\\');
     }
     line
 }
@@ -480,7 +525,7 @@ pub(in crate::app) fn escape_property_value(value: &str) -> String {
 /// `\uXXXX` becomes that UTF-16 unit, `\t`, `\n`, `\r` and `\f` become their
 /// control characters, and any other escaped character stands for itself. The
 /// inverse of `escape_property_value`.
-pub(in crate::app) fn unescape_property_value(raw: &str) -> String {
+fn unescape_property_value(raw: &str) -> String {
     let mut units: Vec<u16> = Vec::with_capacity(raw.len());
     let mut chars = raw.chars();
     while let Some(ch) = chars.next() {
@@ -533,7 +578,7 @@ pub(in crate::app) fn ensure_default_motd(directory: &Path, motd: &str) -> Resul
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
         Err(_) => return Ok(false),
     }
-    if read_property(directory, "motd").is_some() {
+    if read_untrimmed_property(directory, "motd").is_some() {
         return Ok(false);
     }
     apply_properties(directory, &[("motd", escape_property_value(motd))])?;
@@ -870,6 +915,197 @@ mod tests {
         // A UTF-16 file is refused.
         fs::write(&path, utf16_le_with_bom("motd=x\n")).unwrap();
         assert!(encode_properties_like_file(&path, "motd=y\n").is_err());
+    }
+
+    /// What `read_property` returns for `key` in a server.properties with `content`.
+    fn read_from(content: &[u8], key: &str) -> Option<String> {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(properties_path(dir.path()), content).unwrap();
+        read_property(dir.path(), key)
+    }
+
+    // The expected values in the parsing tests below are what a real
+    // `java.util.Properties` returns for the same text, except that mserve
+    // ignores whitespace around a value.
+
+    #[test]
+    fn the_last_value_of_a_repeated_key_wins() {
+        let content = b"server-port=25565\nmotd=x\nserver-port=25570\n";
+        assert_eq!(read_from(content, "server-port").unwrap(), "25570");
+        // Also when the last one is empty: the server sees an empty value.
+        assert_eq!(read_from(b"motd=x\nmotd=\n", "motd"), None);
+    }
+
+    #[test]
+    fn keys_are_case_sensitive() {
+        assert_eq!(read_from(b"Server-Port=1\n", "server-port"), None);
+        assert_eq!(
+            apply_to(b"Server-Port=1\n", &[("server-port", "2")]),
+            b"Server-Port=1\nserver-port=2\n"
+        );
+    }
+
+    #[test]
+    fn whitespace_around_a_value_is_ignored_on_read() {
+        for content in [
+            &b"level-name = world \t\r\n"[..],
+            b"level-name=\\ world\\ \n",
+        ] {
+            assert_eq!(read_from(content, "level-name").unwrap(), "world");
+        }
+    }
+
+    #[test]
+    fn a_deliberately_blank_motd_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = properties_path(dir.path());
+        fs::write(&path, "motd=\\ \n").unwrap();
+        assert!(!ensure_default_motd(dir.path(), "Survival").unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "motd=\\ \n");
+    }
+
+    #[test]
+    fn a_continued_line_is_one_entry() {
+        for content in [
+            &b"level-name=my\\\n  world\nmotd=x\n"[..],
+            b"level-name=my\\\r\n\tworld\r\n",
+            b"level-\\\n  name=myworld\n",
+            // A comment or a blank line doesn't continue, an escaped backslash neither.
+            b"# note \\\nlevel-name=myworld\n",
+            b"\\\nlevel-name=myworld\n",
+            b"motd=x\\\\\nlevel-name=myworld\n",
+            // Nothing left to continue with.
+            b"level-name=myworld\\",
+            b"level-name=myworld\\\n\n",
+        ] {
+            assert_eq!(
+                read_from(content, "level-name").as_deref(),
+                Some("myworld"),
+                "{}",
+                String::from_utf8_lossy(content)
+            );
+        }
+        // The continuation isn't an entry of its own.
+        assert_eq!(
+            read_from(b"motd=x \\\nserver-port=7\n", "server-port"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_lone_carriage_return_ends_a_line() {
+        let content = b"motd=x\rserver-port=1\rpvp=true\r";
+        assert_eq!(read_from(content, "server-port").unwrap(), "1");
+        assert_eq!(
+            apply_to(content, &[("server-port", "2")]),
+            b"motd=x\rserver-port=2\rpvp=true\r"
+        );
+    }
+
+    #[test]
+    fn escapes_in_keys_and_values_are_decoded() {
+        assert_eq!(
+            read_from(b"server-ip=\\:\\:1\n", "server-ip").unwrap(),
+            "::1"
+        );
+        assert_eq!(read_from(b"server\\-port=1\n", "server-port").unwrap(), "1");
+        assert_eq!(read_from(b"a\\=b=1\n", "a=b").unwrap(), "1");
+        assert_eq!(
+            apply_to(b"server\\-port=1\n", &[("server-port", "2")]),
+            b"server-port=2\n"
+        );
+    }
+
+    #[test]
+    fn a_written_value_is_the_one_read_back() {
+        for content in [
+            &b"server-port=1\nmotd=x\nserver-port=3\n"[..],
+            b"server-port=\\\n  1\nserver-port=3\\\n4\n",
+            b"server-\\\nport=1\n",
+            // Without a guard the new line would continue the last value.
+            b"motd=x\\",
+            b"motd=x\\\n",
+            b"motd=x\\\r\n",
+            b"# note\\",
+            b"",
+        ] {
+            let written = apply_to(content, &[("server-port", "2")]);
+            let shown = String::from_utf8_lossy(&written).into_owned();
+            assert_eq!(
+                read_from(&written, "server-port").as_deref(),
+                Some("2"),
+                "{shown}"
+            );
+            assert_eq!(read_from(&written, "motd"), read_from(content, "motd"));
+            // Setting the same value again changes nothing.
+            assert_eq!(apply_to(&written, &[("server-port", "2")]), written);
+        }
+    }
+
+    #[test]
+    fn a_value_ending_in_a_backslash_does_not_swallow_the_next_key() {
+        let written = apply_to(b"motd=x\nserver-port=1\n", &[("motd", r"hi\")]);
+        assert_eq!(written, b"motd=hi\\\\\nserver-port=1\n");
+    }
+
+    #[test]
+    fn a_later_enable_rcon_false_is_fixed_on_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = properties_path(dir.path());
+        fs::write(
+            &path,
+            "enable-rcon=true\nrcon.port=40000\nrcon.password=old\nbroadcast-rcon-to-ops=false\n\
+             enable-rcon=false\nrcon.port=40005\nrcon.password=new\n",
+        )
+        .unwrap();
+        assert!(read_rcon_config(dir.path()).is_none());
+
+        let config = ensure_rcon_enabled(dir.path()).unwrap();
+        assert_eq!((config.port, config.password.as_str()), (40005, "new"));
+        assert_eq!(
+            read_property(dir.path(), "enable-rcon").as_deref(),
+            Some("true")
+        );
+        assert!(
+            !fs::read_to_string(&path)
+                .unwrap()
+                .contains("enable-rcon=false")
+        );
+    }
+
+    #[test]
+    fn rcon_values_the_server_rejects_for_a_trailing_space_are_rewritten() {
+        // Minecraft doesn't trim: `true ` is not true and `25580 ` is no number.
+        let dir = tempfile::tempdir().unwrap();
+        let path = properties_path(dir.path());
+        fs::write(
+            &path,
+            "enable-rcon=true \nrcon.port=25580 \nrcon.password=pw \nbroadcast-rcon-to-ops=false\n",
+        )
+        .unwrap();
+        assert!(read_rcon_config(dir.path()).is_none());
+        let config = ensure_rcon_enabled(dir.path()).unwrap();
+        // The space is part of the password the server checks.
+        assert_eq!(config.password, "pw ");
+        let written = fs::read_to_string(&path).unwrap();
+        assert!(written.starts_with(&format!(
+            "enable-rcon=true\nrcon.port={}\nrcon.password=pw \n",
+            config.port
+        )));
+    }
+
+    #[test]
+    fn an_rcon_password_with_escapes_is_the_one_the_server_uses() {
+        // Minecraft rewrites the file on start and escapes `!`, `:`, `=` and `\`.
+        let dir = tempfile::tempdir().unwrap();
+        let path = properties_path(dir.path());
+        fs::write(
+            &path,
+            "enable-rcon=false\nrcon.port=25580\nrcon.password=a\\!b\\\\c\n",
+        )
+        .unwrap();
+        assert_eq!(ensure_rcon_enabled(dir.path()).unwrap().password, r"a!b\c");
+        assert_eq!(read_rcon_config(dir.path()).unwrap().password, r"a!b\c");
     }
 
     #[test]
