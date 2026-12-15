@@ -181,7 +181,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: read the code. A supervisor test with the fake server can interleave the exit and a start. Re-checked 2026-12-12 by reading, not run: on `try_wait() == Some(_)` the start path falls through to `guard.insert` with a new generation. The old supervisor then hits `Phase1::Stop => return` (supervisor.rs:505), so no terminal event, no on-close backup, and no `release_child_from_app_lifetime`.
   Traced again 2026-12-12, still not run (no mock `AppHandle` available). In the force-kill path the missing event and backup do no harm: the UI is already `offline`, and `force_killed` skips the backup anyway. The real effect is on Linux: the old pgid stays in the exit-hook list, and on app exit it is SIGKILLed even though that PID may have been reused. Restart is not affected: restart_server waits for `child.is_none()`, which only the supervisor sets.
 - Suggested test: when `try_wait` returns `Some`, the start returns "still shutting down" instead of replacing the entry.
-- Status: open
+- Status: fixed in fix/bug-021 (tests: start_refuses_an_exited_child_its_supervisor_has_not_reaped, start_waits_for_the_supervisor_to_reap_an_exited_child)
 
 ## BUG-022 [low] [confirmed] Forge argfile selection takes the first directory entry, not the installed version
 - Where: src-tauri/src/app/commands/runtime.rs:61 (resolve_launch_argfile)
