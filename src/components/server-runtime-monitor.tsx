@@ -38,7 +38,8 @@ import { setServerJavaInstallation } from '@/lib/java-runtime-service';
 import { scanServerContents } from '@/lib/server-contents';
 import { noteServerTelemetry, resetTelemetryTracker } from '@/lib/telemetry-alert-store';
 import {
-	createResolvedStartRecovery,
+	cancelBootRecovery,
+	createStartRecovery,
 	hasFlaggedBootFailure,
 	noteRecoveryOnline,
 	noteRecoveryOutput,
@@ -57,15 +58,15 @@ import { BACKUP_STORAGE_LIMIT_ERROR_PREFIX, notifyDeletedBackups } from '@/pages
 export const ServerRuntimeMonitor: React.FC = () => {
 	const { servers, setServerStatus, updateServer, updateServerStats } = useServers();
 	const { user } = useUser();
-	const { runtimes } = useJavaRuntimes();
+	const { waitForRuntimes } = useJavaRuntimes();
 	const { ensureJava } = useJavaDownload();
 
 	// Latest values kept in refs so the event listeners don't re-subscribe on
 	// every stats update.
 	const serversRef = React.useRef(servers);
 	serversRef.current = servers;
-	const envRef = React.useRef({ globalDefault: user.java_installation_default, runtimes, ensureJava });
-	envRef.current = { globalDefault: user.java_installation_default, runtimes, ensureJava };
+	const envRef = React.useRef({ globalDefault: user.java_installation_default, waitForRuntimes, ensureJava });
+	envRef.current = { globalDefault: user.java_installation_default, waitForRuntimes, ensureJava };
 
 	// Start-failure recovery per server, for the current start cycle.
 	const recoveriesRef = React.useRef<Map<string, StartRecovery>>(new Map());
@@ -76,7 +77,7 @@ export const ServerRuntimeMonitor: React.FC = () => {
 	const getRecovery = React.useCallback((server: Server): StartRecovery => {
 		let recovery = recoveriesRef.current.get(server.id);
 		if (!recovery) {
-			recovery = createResolvedStartRecovery(server, envRef.current);
+			recovery = createStartRecovery();
 			recoveriesRef.current.set(server.id, recovery);
 		}
 		return recovery;
@@ -128,16 +129,16 @@ export const ServerRuntimeMonitor: React.FC = () => {
 
 		const handleCrash = async (server: Server, exitCode: number | null) => {
 			const recovery = getRecovery(server);
-			const env = envRef.current;
+			// Only a retry continues this cycle; any other start begins a new one.
+			recoveriesRef.current.delete(server.id);
 			const outcome = await recoverFromBootCrash(recovery, server, {
-				globalDefault: env.globalDefault,
-				runtimes: env.runtimes,
-				ensureJava: env.ensureJava,
+				...envRef.current,
 				updateServer,
 				report: (message) => toast.info(`${server.name}: ${message}`),
 			});
-			if (!active) return;
+			if (!active || outcome.kind === 'cancelled') return;
 			if (outcome.kind === 'retry') {
+				recoveriesRef.current.set(server.id, recovery);
 				startWith(server, outcome.executablePath);
 				return;
 			}
@@ -162,6 +163,7 @@ export const ServerRuntimeMonitor: React.FC = () => {
 			if (isServerRuntimeClaimed(server.id)) return;
 			// Newer than any snapshot still in flight for this server.
 			stateEventSeenRef.current.add(server.id);
+			cancelBootRecovery(server.id);
 
 			// The supervisor knows the port the server is actually bound to (it may
 			// have been reassigned on start when the configured one was taken).
@@ -186,7 +188,6 @@ export const ServerRuntimeMonitor: React.FC = () => {
 			}
 
 			if (state === 'starting') {
-				getRecovery(server);
 				setServerStatus(server.id, 'starting');
 				return;
 			}

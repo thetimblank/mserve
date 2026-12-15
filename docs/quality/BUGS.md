@@ -399,7 +399,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: open a server page right after launching mserve while a server with auto-restart crashes on boot.
 - How to confirm: Confirmed 2026-12-15: drove the server page hook and the app-wide monitor (src/components/server-runtime-monitor.tsx, which has the same flaw) through starting, `UnsupportedClassVersionError` and crashed with an empty Java list. Both called `ensureJava(21)`, the download offer, and never waited for the scan. With the list loaded, both restarted on an installed Java instead. A realistic trigger: "run in background" destroys the window, so reopening it repeats the scan while servers keep running.
 - Suggested test: with detection pending, a boot-crash recovery that needs Java waits for `waitForRuntimes()` instead of reading the empty list.
-- Status: open
+- Status: fixed in fix/bug-048-064 (tests: `boot crash during the startup Java scan` in src/pages/server/hooks/use-server-runtime.test.tsx and src/components/server-runtime-monitor.test.tsx, `assumes the Java a caller would resolve when nobody recorded the start` and `does nothing more once cancelled while waiting for the Java scan` in src/lib/server-start-recovery.test.ts)
 
 ## BUG-049 [medium] [confirmed] The create-server wizard can run a loader or modpack installer with no Java during the startup scan
 - Where: src/pages/create-server/CreateServerContext.tsx:187 (`runtimes` from useJavaRuntimes), :425 (modpack Forge/NeoForge installer picks the newest runtime from the list), :508 (Forge installer path)
@@ -528,7 +528,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a nogui "unrecognized option" boot failure on a server whose Java path no longer resolves.
 - How to confirm: Confirmed 2026-12-15: scratch Vitest test. With the nogui error flagged, no recorded executable and no Java runtimes, `recoverFromBootCrash` returned `none`, reported nothing, and marked the bare-`nogui` step as used. The user still sees the normal crash, just not the cause. This needs a start mserve didn't record, such as a wake or auto-restart, so the empty list in BUG-048 is the likely way in.
 - Suggested test: a nogui failure with no resolvable Java reports a message (or leaves the step available) instead of returning silently.
-- Status: open
+- Status: fixed in fix/bug-048-064 (tests: `explains why it cannot retry without nogui when no Java resolves, and keeps the step` in src/lib/server-start-recovery.test.ts)
 
 ## BUG-065 [medium] [confirmed] A backup can be deleted while it is being restored from or written to
 - Where: src-tauri/src/app/commands/backups.rs:137 (delete_server_backup takes no restore claim and doesn't check for a running automatic backup)

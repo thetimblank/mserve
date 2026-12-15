@@ -11,7 +11,9 @@
  *
  * Console lines only flag the cause ({@link noteRecoveryOutput}); recovery acts
  * on the authoritative `crashed` state ({@link recoverFromBootCrash}), so a
- * server that merely warns and keeps running is left alone.
+ * server that merely warns and keeps running is left alone. It can wait (for the
+ * startup Java scan or a download), so anything that makes the retry moot, such
+ * as a stop or a newer start, must call {@link cancelBootRecovery}.
  */
 import type { Server, ServerUpdate } from '@/data/servers';
 import { planJavaFallback, resolveServerJavaExecutable } from '@/lib/java-resolution';
@@ -35,7 +37,7 @@ export type StartRecovery = {
 	javaDownloadOffered: boolean;
 	attemptedMajors: number[];
 	didFallback: boolean;
-	/** The Java executable the current attempt was started with. */
+	/** The Java executable the current attempt was started with; `null` for a start nobody recorded (e.g. a wake). */
 	executable: string | null;
 };
 
@@ -43,7 +45,8 @@ type RecoveryServer = Pick<Server, 'id' | 'directory' | 'provider' | 'java_insta
 
 export type RecoveryEnvironment = {
 	globalDefault: string;
-	runtimes: JavaRuntimeInfo[];
+	/** The installed runtimes, once a detection in flight is done. */
+	waitForRuntimes: () => Promise<JavaRuntimeInfo[]>;
 	/** Offers to download a Java major; resolves `null` when the user declines. */
 	ensureJava: (majorVersion: number) => Promise<JavaRuntimeInfo | null>;
 	updateServer: (id: string, update: ServerUpdate) => void;
@@ -54,6 +57,7 @@ export type RecoveryEnvironment = {
 export type RecoveryOutcome =
 	| { kind: 'retry'; executablePath: string }
 	| { kind: 'none' }
+	| { kind: 'cancelled' }
 	| { kind: 'failed'; message: string };
 
 export const createStartRecovery = (
@@ -70,22 +74,6 @@ export const createStartRecovery = (
 	didFallback: false,
 	executable,
 });
-
-/** A start nobody recorded (e.g. a backend wake): assume the Java a caller would resolve. */
-export const createResolvedStartRecovery = (
-	server: RecoveryServer,
-	env: Pick<RecoveryEnvironment, 'globalDefault' | 'runtimes'>,
-): StartRecovery => {
-	const resolution = resolveServerJavaExecutable({
-		provider: server.provider,
-		javaInstallation: server.java_installation,
-		globalDefault: env.globalDefault,
-		runtimes: env.runtimes,
-	});
-	return resolution.status === 'resolved'
-		? createStartRecovery(resolution.executablePath, resolution.majorVersion)
-		: createStartRecovery();
-};
 
 const hasPinnedJava = (server: RecoveryServer) => (server.java_installation ?? '').trim() !== '';
 
@@ -119,15 +107,45 @@ export const noteRecoveryOnline = (recovery: StartRecovery, server: RecoveryServ
 	return pin;
 };
 
+/** Recoveries still deciding, by server id. */
+const pendingRecoveries = new Map<string, AbortController>();
+
+/**
+ * Drops a recovery that hasn't retried yet. Returns whether there was one, in
+ * which case the server has no process: it crashed and wasn't started again.
+ */
+export const cancelBootRecovery = (serverId: string): boolean => {
+	pendingRecoveries.get(serverId)?.abort();
+	return pendingRecoveries.delete(serverId);
+};
+
 /**
  * Decides how to recover a run that ended in `crashed`. `retry` means start
  * again with `executablePath`; `none` means surface the crash; `failed` means
- * recovery was attempted but can't continue (show `message`).
+ * recovery was attempted but can't continue (show `message`); `cancelled` means
+ * {@link cancelBootRecovery} was called meanwhile, so leave the server alone.
  */
 export const recoverFromBootCrash = async (
 	recovery: StartRecovery,
 	server: RecoveryServer,
 	env: RecoveryEnvironment,
+): Promise<RecoveryOutcome> => {
+	cancelBootRecovery(server.id);
+	const pending = new AbortController();
+	pendingRecoveries.set(server.id, pending);
+	try {
+		const outcome = await decideRecovery(recovery, server, env, pending.signal);
+		return pending.signal.aborted ? { kind: 'cancelled' } : outcome;
+	} finally {
+		if (!pending.signal.aborted) pendingRecoveries.delete(server.id);
+	}
+};
+
+const decideRecovery = async (
+	recovery: StartRecovery,
+	server: RecoveryServer,
+	env: RecoveryEnvironment,
+	signal: AbortSignal,
 ): Promise<RecoveryOutcome> => {
 	if (recovery.everRunning) return { kind: 'none' };
 
@@ -142,44 +160,60 @@ export const recoverFromBootCrash = async (
 				: !recovery.noguiStripAttempted
 					? 'strip'
 					: null;
-	if (noguiStep) {
-		recovery.noguiErrorFlagged = false;
-		if (noguiStep === 'bare') recovery.noguiBareAttempted = true;
-		else recovery.noguiStripAttempted = true;
-		const retry = createResolvedStartRecovery(server, env);
-		const executablePath = recovery.executable ?? retry.executable;
-		if (executablePath) {
-			const nextFlags = noguiStep === 'bare' ? toBareNoguiFlags(flags) : stripNoguiFlags(flags);
-			try {
-				await setServerCustomFlags(server.directory, nextFlags);
-			} catch (err) {
-				return {
-					kind: 'failed',
-					message: getErrorMessage(
-						err,
-						noguiStep === 'bare'
-							? "Failed to switch '--nogui' to 'nogui' in the server config."
-							: "Failed to remove 'nogui' from the server config.",
-					),
-				};
-			}
-			env.updateServer(server.id, { custom_flags: nextFlags });
-			recovery.executable = executablePath;
-			env.report(
-				noguiStep === 'bare'
-					? "This server doesn't support '--nogui'. Trying 'nogui' instead..."
-					: "This server doesn't support 'nogui'. Removed it and trying again...",
-			);
-			return { kind: 'retry', executablePath };
+	const javaStep = recovery.javaErrorFlagged && !hasPinnedJava(server);
+	if (!noguiStep && !javaStep) return { kind: 'none' };
+
+	const runtimes = await env.waitForRuntimes();
+	if (signal.aborted) return { kind: 'cancelled' };
+
+	if (!recovery.executable) {
+		// Nobody recorded this start: assume the Java a caller would resolve.
+		const resolution = resolveServerJavaExecutable({
+			provider: server.provider,
+			javaInstallation: server.java_installation,
+			globalDefault: env.globalDefault,
+			runtimes,
+		});
+		if (resolution.status === 'resolved') {
+			recovery.executable = resolution.executablePath;
+			if (resolution.majorVersion != null) recovery.attemptedMajors.push(resolution.majorVersion);
 		}
 	}
 
-	if (recovery.javaErrorFlagged && !hasPinnedJava(server)) {
+	if (noguiStep && recovery.executable) {
+		recovery.noguiErrorFlagged = false;
+		if (noguiStep === 'bare') recovery.noguiBareAttempted = true;
+		else recovery.noguiStripAttempted = true;
+		const nextFlags = noguiStep === 'bare' ? toBareNoguiFlags(flags) : stripNoguiFlags(flags);
+		try {
+			await setServerCustomFlags(server.directory, nextFlags);
+		} catch (err) {
+			return {
+				kind: 'failed',
+				message: getErrorMessage(
+					err,
+					noguiStep === 'bare'
+						? "Failed to switch '--nogui' to 'nogui' in the server config."
+						: "Failed to remove 'nogui' from the server config.",
+				),
+			};
+		}
+		env.updateServer(server.id, { custom_flags: nextFlags });
+		if (signal.aborted) return { kind: 'cancelled' };
+		env.report(
+			noguiStep === 'bare'
+				? "This server doesn't support '--nogui'. Trying 'nogui' instead..."
+				: "This server doesn't support 'nogui'. Removed it and trying again...",
+		);
+		return { kind: 'retry', executablePath: recovery.executable };
+	}
+
+	if (javaStep) {
 		recovery.javaErrorFlagged = false;
 		const plan = planJavaFallback({
 			provider: server.provider,
 			globalDefault: env.globalDefault,
-			runtimes: env.runtimes,
+			runtimes,
 			attemptedMajors: recovery.attemptedMajors,
 		});
 		if (plan.kind === 'retry') {
@@ -208,5 +242,8 @@ export const recoverFromBootCrash = async (
 		};
 	}
 
-	return { kind: 'none' };
+	return {
+		kind: 'failed',
+		message: `This server doesn't support '${noguiStep === 'bare' ? '--nogui' : 'nogui'}', but mserve found no Java to try again with. Install Java or choose one in the server's settings, then start the server.`,
+	};
 };
