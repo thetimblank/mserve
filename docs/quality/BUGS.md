@@ -495,7 +495,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: `cargo test` with many tests running in parallel.
 - How to confirm: Confirmed 2026-12-15: repeated the test's bind, drop, probe steps while eight threads opened and closed listeners on port 0. The probe hit a listener in 4 of 1500 and 5 of 1500 runs. With no other listeners it was 0 of 3000. The earlier pre-push failure itself was not traced to this test.
 - Suggested test: probe a port that is reserved but not listening (for example a bound socket that never calls listen), or retry with a fresh port before failing.
-- Status: open
+- Status: fixed in fix/bug-060 (tests: `probe_is_false_for_a_closed_port`, `slp_against_dead_port_is_offline_default` in src-tauri/src/app/support/telemetry.rs)
 
 ## BUG-061 [medium] [confirmed] Some Velocity defaults shown in the velocity.toml editor are wrong
 - Where: src/lib/server-config-files.ts:177 (VELOCITY_FEATURED_PROPERTIES: `bind` default `0.0.0.0:25577` at :214, `log-player-connections` default `false` at :196, the motd default)

@@ -8,9 +8,10 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use tokio::net::TcpSocket;
 
 /// How the fake server should behave for a single test.
 #[derive(Clone)]
@@ -95,6 +96,27 @@ impl FakeMinecraftServer {
             game_port,
             rcon_port,
             rcon_commands,
+        }
+    }
+}
+
+/// A loopback port that refuses connections for as long as this value lives. The
+/// socket is bound but never listens, so the OS cannot hand the port to another
+/// test in the meantime.
+pub(in crate::app) struct ClosedPort {
+    pub port: u16,
+    _socket: TcpSocket,
+}
+
+impl ClosedPort {
+    pub(in crate::app) fn reserve() -> Self {
+        let socket = TcpSocket::new_v4().expect("create socket");
+        socket
+            .bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .expect("bind closed port");
+        ClosedPort {
+            port: socket.local_addr().unwrap().port(),
+            _socket: socket,
         }
     }
 }
