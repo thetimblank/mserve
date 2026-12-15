@@ -81,8 +81,10 @@ export const createPropertyValues = (
 };
 
 export const parsePropertyNumber = (property: ManagedConfigPropertyDefinition, value: string) => {
-	const parsed = Number(value.trim());
-	if (!Number.isInteger(parsed)) {
+	const trimmed = value.trim();
+	const parsed = Number(trimmed);
+	// Number('') is 0, so a cleared field has to be caught separately.
+	if (!trimmed || !Number.isInteger(parsed)) {
 		throw new Error(`${property.label} must be a whole number.`);
 	}
 

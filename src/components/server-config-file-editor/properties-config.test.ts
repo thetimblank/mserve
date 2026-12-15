@@ -302,6 +302,38 @@ describe('createServerPropertiesContent (characterization)', () => {
 		expect(lines).toContain('online-mode=');
 	});
 
+	it('refuses to save a cleared number or enum that had a value (BUG-033)', () => {
+		const { sourceValues, values } = parseServerPropertiesEditorState(
+			FULL_FILE,
+			serverProperties().featuredProperties,
+		);
+		const save = (patch: Record<string, string>) =>
+			createServerPropertiesContent(sourceValues, { ...values, ...patch }, serverProperties());
+
+		expect(() => save({ 'server-port': '' })).toThrow('Server port must be a whole number.');
+		expect(() => save({ 'max-players': '  ' })).toThrow('Max players must be a whole number.');
+		expect(() => save({ 'view-distance': '' })).toThrow('View distance must be a whole number.');
+		expect(() => save({ 'spawn-protection': '' })).toThrow('Spawn protection must be a whole number.');
+		expect(() => save({ gamemode: '' })).toThrow('Gamemode must be one of the supported options.');
+	});
+
+	it('still saves cleared text fields as blank (BUG-033)', () => {
+		const { sourceValues, values } = parseServerPropertiesEditorState(
+			FULL_FILE.replace('server-ip=', 'server-ip=10.0.0.5'),
+			serverProperties().featuredProperties,
+		);
+		const lines = linesOf(
+			createServerPropertiesContent(
+				sourceValues,
+				{ ...values, motd: '', 'server-ip': '', 'level-name': '' },
+				serverProperties(),
+			),
+		);
+		expect(lines).toContain('motd=');
+		expect(lines).toContain('server-ip=');
+		expect(lines).toContain('level-name=');
+	});
+
 	it('still validates a featured key the user fills in on a file that lacked it (BUG-001)', () => {
 		const { sourceValues, values } = parseServerPropertiesEditorState(
 			'motd=x',
@@ -403,9 +435,9 @@ describe('parsePropertyNumber (characterization)', () => {
 			type: 'number' as const,
 		};
 
-	it('treats an empty value as 0 (current behaviour, possible bug: BUG-001)', () => {
-		expect(parsePropertyNumber(property('max-players'), '')).toBe('0');
-		expect(parsePropertyNumber(property('max-players'), '   ')).toBe('0');
+	it('rejects an empty value instead of reading it as 0 (BUG-033, BUG-062)', () => {
+		expect(() => parsePropertyNumber(property('max-players'), '')).toThrow('Max players must be a whole number.');
+		expect(() => parsePropertyNumber(property('max-players'), '   ')).toThrow('Max players must be a whole number.');
 	});
 
 	it('accepts any JS integer literal and writes it in decimal', () => {

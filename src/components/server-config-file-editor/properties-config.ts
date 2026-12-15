@@ -159,16 +159,16 @@ export const createServerPropertiesContent = (
 			continue;
 		}
 
-		// A blank field is "not set" (the file has no such line, or an empty one).
-		// Keep it that way rather than invent 0, false or an invalid option, so the
-		// server falls back to its own default. Strings may legitimately be blank,
-		// so only a key the file lacks is left out for them.
+		// A field that is blank because the file has no such line, or an empty one,
+		// is "not set". Keep it that way rather than invent 0, false or an invalid
+		// option, so the server falls back to its own default. A field the user
+		// cleared is validated below like any other edit.
 		if (currentValue === '') {
 			if (!sourceValues.has(property.key)) {
 				nextValues.delete(property.key);
 				continue;
 			}
-			if (property.type !== 'string') {
+			if (sourceValues.get(property.key) === '') {
 				nextValues.set(property.key, '');
 				continue;
 			}
