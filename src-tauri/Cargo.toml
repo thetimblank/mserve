@@ -34,6 +34,8 @@ sysinfo = "0.33"
 rusqlite = { version = "0.32", features = ["bundled"] }
 rand = "0.8"
 dunce = "1"
+# Reads velocity.toml. Already in the tree through tauri-utils.
+toml = "1"
 # Pinned to playit's Git release tag. The crates.io versions (agent-core 0.20.1 /
 # api-client 0.1.2) are frozen on an old protocol the live playit API now rejects
 # with `AgentVersionTooOld` (the agent registration + version structs changed shape).

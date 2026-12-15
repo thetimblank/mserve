@@ -289,6 +289,13 @@ struct RuntimeServerConfig {
 }
 
 impl RuntimeServerConfig {
+    /// Empty when mserve.json has no provider.
+    fn provider_name(&self) -> &str {
+        self.provider
+            .as_ref()
+            .map_or("", |provider| provider.name.as_str())
+    }
+
     /// Whether mserve manages RCON for this server (mserve.json `rcon_enabled`,
     /// on unless the user turned it off).
     fn rcon_enabled(&self) -> bool {

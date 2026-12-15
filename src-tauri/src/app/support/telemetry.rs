@@ -1,5 +1,6 @@
 use super::super::{RconConfig, RuntimeServerConfig, TpsCommandState};
-use super::mserve_config::{default_telemetry_host, detect_default_telemetry_port};
+use super::mserve_config::{default_telemetry_host, default_telemetry_port};
+use super::proxy_config::ProxyKind;
 use super::rcon::RconClient;
 use super::server_properties::read_property;
 use serde_json::Value;
@@ -54,11 +55,15 @@ fn ram_percent_from_bytes(memory_bytes: u64, configured_ram_gb: Option<f64>) -> 
     Some(clamp_percentage(percentage))
 }
 
-/// The specific address a server is pinned to via `server-ip`, if any. A
-/// wildcard (or empty) value means "all interfaces", which loopback reaches.
-fn pinned_server_ip(directory: &std::path::Path) -> Option<String> {
-    read_property(directory, "server-ip")
-        .filter(|value| !matches!(value.as_str(), "0.0.0.0" | "::" | "[::]"))
+/// The specific address a server is pinned to via `server-ip` (for a proxy, via
+/// its own config file), if any. A wildcard (or empty) value means "all
+/// interfaces", which loopback reaches.
+fn pinned_address(directory: &std::path::Path, provider_name: &str) -> Option<String> {
+    let address = match ProxyKind::from_provider_name(provider_name) {
+        Some(proxy) => proxy.read_bind(directory).map(|bind| bind.host),
+        None => read_property(directory, "server-ip"),
+    };
+    address.filter(|value| !matches!(value.as_str(), "0.0.0.0" | "::" | "[::]"))
 }
 
 pub(in crate::app) fn resolve_telemetry_target(
@@ -74,15 +79,17 @@ pub(in crate::app) fn resolve_telemetry_target(
         // A deliberately customized telemetry host always wins.
         Some(host) if host != default_telemetry_host() => host.to_string(),
         // The default loopback target can't reach a server pinned to a specific
-        // `server-ip` (it only listens there), so follow the pin — otherwise the
+        // address (it only listens there), so follow the pin — otherwise the
         // readiness probe never succeeds and the server sits in `starting`.
-        _ => pinned_server_ip(directory).unwrap_or_else(default_telemetry_host),
+        _ => {
+            pinned_address(directory, config.provider_name()).unwrap_or_else(default_telemetry_host)
+        }
     };
 
     let port = config
         .telemetry_port
         .filter(|value| *value > 0)
-        .unwrap_or_else(|| detect_default_telemetry_port(directory));
+        .unwrap_or_else(|| default_telemetry_port(directory, config.provider_name()));
 
     (host, port)
 }
@@ -634,6 +641,30 @@ mod tests {
             resolve_telemetry_target(&config, &dir),
             ("192.168.1.10".to_string(), 25570)
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_proxys_default_target_follows_its_own_bind() {
+        // BUG-059: a proxy pinned to another address doesn't conflict with a
+        // server on 127.0.0.1, so probing loopback would take that server for it.
+        let dir = temp_server_dir("server-ip=192.168.1.10\nserver-port=25570\n");
+        let mut config = RuntimeServerConfig {
+            provider: Some(crate::app::support::default_provider_for_file(
+                "velocity.jar",
+            )),
+            ..RuntimeServerConfig::default()
+        };
+        let mut target = |bind: &str, telemetry_host: &str| {
+            std::fs::write(dir.join("velocity.toml"), format!("bind = \"{bind}\"\n")).unwrap();
+            config.telemetry_host = Some(telemetry_host.to_string());
+            resolve_telemetry_target(&config, &dir)
+        };
+        let at = |host: &str, port: u16| (host.to_string(), port);
+        assert_eq!(target("10.0.0.5:25580", "127.0.0.1"), at("10.0.0.5", 25580));
+        assert_eq!(target("0.0.0.0:25580", "127.0.0.1"), at("127.0.0.1", 25580));
+        assert_eq!(target("[::]:25580", "127.0.0.1"), at("127.0.0.1", 25580));
+        assert_eq!(target("10.0.0.5:25580", "10.0.0.9"), at("10.0.0.9", 25580));
         let _ = std::fs::remove_dir_all(dir);
     }
 

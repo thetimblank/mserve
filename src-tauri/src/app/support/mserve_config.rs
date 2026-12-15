@@ -1,5 +1,6 @@
 use super::super::{MserveProvider, SyncedMserveConfig};
 use super::copy_jar_to_server_directory;
+use super::proxy_config::ProxyKind;
 use super::server_properties::read_property;
 use super::{RAM_MODE_AUTO, RAM_MODE_MANUAL, normalize_ram_mode};
 use serde::Deserialize;
@@ -334,6 +335,17 @@ pub(in crate::app) fn detect_default_telemetry_port(directory: &Path) -> u16 {
         .unwrap_or(25565)
 }
 
+/// The port a server from `provider_name` listens on according to its own files.
+/// Only for a config without a `telemetry_port`: a saved one always wins.
+pub(in crate::app) fn default_telemetry_port(directory: &Path, provider_name: &str) -> u16 {
+    match ProxyKind::from_provider_name(provider_name) {
+        Some(proxy) => proxy
+            .read_bind(directory)
+            .map_or_else(|| proxy.default_port(), |bind| bind.port),
+        None => detect_default_telemetry_port(directory),
+    }
+}
+
 pub(in crate::app) fn sanitize_telemetry_host(raw: Option<&serde_json::Value>) -> String {
     raw.and_then(|value| value.as_str())
         .map(str::trim)
@@ -343,6 +355,7 @@ pub(in crate::app) fn sanitize_telemetry_host(raw: Option<&serde_json::Value>) -
 
 pub(in crate::app) fn sanitize_telemetry_port(
     directory: &Path,
+    provider_name: &str,
     raw: Option<&serde_json::Value>,
 ) -> u16 {
     let parsed = raw
@@ -350,7 +363,7 @@ pub(in crate::app) fn sanitize_telemetry_port(
         .and_then(|value| u16::try_from(value).ok())
         .filter(|value| *value > 0);
 
-    parsed.unwrap_or_else(|| detect_default_telemetry_port(directory))
+    parsed.unwrap_or_else(|| default_telemetry_port(directory, provider_name))
 }
 
 pub(in crate::app) fn generate_server_id() -> String {
@@ -464,9 +477,10 @@ pub(in crate::app) const DEFAULT_SLEEP_IDLE_MINUTES: u32 = 15;
 pub(in crate::app) fn default_synced_config(directory: &Path) -> SyncedMserveConfig {
     let fallback_file =
         find_first_jar_file_name(directory).unwrap_or_else(|| "server.jar".to_string());
+    let provider = default_provider_for_file(&fallback_file);
     SyncedMserveConfig {
         id: generate_server_id(),
-        file: fallback_file.clone(),
+        file: fallback_file,
         ram: 4.0,
         // A config mserve creates from scratch (import without mserve.json) sizes
         // itself; an existing file without the key keeps its fixed heap (below).
@@ -484,9 +498,9 @@ pub(in crate::app) fn default_synced_config(directory: &Path) -> SyncedMserveCon
         sleep_motd: DEFAULT_SLEEP_MOTD.to_string(),
         custom_flags: default_custom_flags(),
         java_installation: None,
-        provider: default_provider_for_file(&fallback_file),
         telemetry_host: default_telemetry_host(),
-        telemetry_port: detect_default_telemetry_port(directory),
+        telemetry_port: default_telemetry_port(directory, &provider.name),
+        provider,
         created_at: chrono::Local::now().to_rfc3339(),
         tunnel_enabled: false,
         tunnel_id: None,
@@ -704,8 +718,11 @@ pub(in crate::app) fn sanitize_mserve_value_config(
 
     let normalized_telemetry_host = sanitize_telemetry_host(object.get("telemetry_host"));
 
-    let normalized_telemetry_port =
-        sanitize_telemetry_port(directory, object.get("telemetry_port"));
+    let normalized_telemetry_port = sanitize_telemetry_port(
+        directory,
+        &normalized_provider.name,
+        object.get("telemetry_port"),
+    );
 
     let normalized_created_at = object
         .get("created_at")
@@ -1431,5 +1448,51 @@ mod tests {
         assert_eq!(normalized.minecraft_version, "1.20.1");
         // Zero filtered out, sorted, de-duped.
         assert_eq!(normalized.jdk_versions, vec![16, 17, 21]);
+    }
+
+    #[test]
+    fn a_proxy_port_comes_from_its_own_config_file() {
+        // BUG-059: the port was read from server.properties, which proxies never
+        // read, so every proxy was taken to listen on 25565.
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("velocity.jar"), b"").unwrap();
+        fs::write(dir.path().join("server.properties"), "server-port=25570\n").unwrap();
+        fs::write(
+            dir.path().join("velocity.toml"),
+            "bind = \"0.0.0.0:25580\"\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("config.yml"),
+            "listeners:\n- host: 0.0.0.0:25581\n",
+        )
+        .unwrap();
+
+        assert_eq!(default_telemetry_port(dir.path(), "velocity"), 25580);
+        assert_eq!(default_telemetry_port(dir.path(), "bungeecord"), 25581);
+        assert_eq!(default_telemetry_port(dir.path(), "waterfall"), 25581);
+        assert_eq!(default_telemetry_port(dir.path(), "paper"), 25570);
+        // Import without an mserve.json, where the jar names the provider.
+        assert_eq!(default_synced_config(dir.path()).telemetry_port, 25580);
+
+        // mserve.json without a port, then with one the user chose.
+        let mut object = json!({ "provider": { "name": "bungeecord" } });
+        let port = |object: &Value| {
+            sanitize_mserve_value_config(dir.path(), object.as_object().unwrap()).telemetry_port
+        };
+        assert_eq!(port(&object), 25581);
+        object["telemetry_port"] = json!(25590);
+        assert_eq!(port(&object), 25590);
+    }
+
+    #[test]
+    fn a_proxy_without_a_bind_uses_its_own_default_port() {
+        // BUG-059
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(default_telemetry_port(dir.path(), "velocity"), 25565);
+        assert_eq!(default_telemetry_port(dir.path(), "bungeecord"), 25577);
+        assert_eq!(default_telemetry_port(dir.path(), "paper"), 25565);
+        fs::write(dir.path().join("config.yml"), "listeners: [\n").unwrap();
+        assert_eq!(default_telemetry_port(dir.path(), "waterfall"), 25577);
     }
 }

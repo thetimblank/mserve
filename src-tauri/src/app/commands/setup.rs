@@ -1,11 +1,11 @@
 use super::super::support::{
     DEFAULT_SLEEP_IDLE_MINUTES, DEFAULT_SLEEP_MOTD, RAM_MODE_AUTO, copy_jar_to_server_directory,
     default_backup_policy, default_backup_scope, default_provider_for_file, default_synced_config,
-    default_telemetry_host, detect_default_telemetry_port, ensure_default_motd,
-    find_first_jar_file_name, generate_server_id, has_required_mserve_json_fields,
-    normalize_auto_backup_modes, normalize_custom_flags, normalize_provider, normalize_ram_mode,
-    parse_mserve_top_level_object, resolve_repair_file, sanitize_mserve_value_config,
-    synced_mserve_json_string, write_eula, write_synced_mserve_json,
+    default_telemetry_host, default_telemetry_port, ensure_default_motd, find_first_jar_file_name,
+    generate_server_id, has_required_mserve_json_fields, normalize_auto_backup_modes,
+    normalize_custom_flags, normalize_provider, normalize_ram_mode, parse_mserve_top_level_object,
+    resolve_repair_file, sanitize_mserve_value_config, synced_mserve_json_string, write_eula,
+    write_synced_mserve_json,
 };
 use super::super::{
     InitServerPayload, InitServerResult, RepairMserveJsonPayload, SyncMserveJsonResult,
@@ -133,9 +133,9 @@ pub(in crate::app) fn initialize_server(
             .as_deref()
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty()),
-        provider,
         telemetry_host: default_telemetry_host(),
-        telemetry_port: detect_default_telemetry_port(&directory),
+        telemetry_port: default_telemetry_port(&directory, &provider.name),
+        provider,
         created_at: chrono::Local::now().to_rfc3339(),
         tunnel_enabled: false,
         tunnel_id: None,
@@ -406,7 +406,6 @@ pub(in crate::app) fn repair_server_mserve_json(
             .as_deref()
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty()),
-        provider,
         telemetry_host: payload
             .telemetry_host
             .as_deref()
@@ -416,7 +415,8 @@ pub(in crate::app) fn repair_server_mserve_json(
         telemetry_port: payload
             .telemetry_port
             .filter(|value| *value > 0)
-            .unwrap_or_else(|| detect_default_telemetry_port(&directory_path)),
+            .unwrap_or_else(|| default_telemetry_port(&directory_path, &provider.name)),
+        provider,
         created_at: existing.as_ref().map_or_else(
             || chrono::Local::now().to_rfc3339(),
             |config| config.created_at.clone(),
