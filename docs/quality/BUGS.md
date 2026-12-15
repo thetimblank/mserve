@@ -287,7 +287,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a fresh server.properties without `online-mode` (for example the motd-only file `initialize_server` writes). The Online mode checkbox shows off.
 - How to confirm: Confirmed 2026-12-15: rendered the server.properties editor on a file without `online-mode` (Advanced level). The checkbox was unchecked although the server treats the missing key as on. Ticking it on and off and clicking Save wrote `online-mode=false`. Only `online-mode` is affected: it is the one featured server.properties boolean whose default is `true`. `white-list` defaults to off, so its unchecked box is right. The field is hidden below the Advanced level, and a save that never touches it leaves the key out.
 - Suggested test: render a boolean property with value `''` and a `defaultValue` of `true`; assert the checkbox shows checked, and that saving without a real change never writes `online-mode=false`.
-- Status: open
+- Status: fixed in fix/bug-034 (tests: "shows a missing boolean as the server default", "leaves a missing boolean out when it is toggled back to the default", "saves a missing boolean the user turned off" in src/components/server-config-file-editor/server-properties-editor.test.tsx)
 
 ## BUG-035 [low] [confirmed] Sleeping-server MOTD formatting carries from line 1 into line 2
 - Where: src/lib/motd-format.ts:299 (getStoredLiteralMotdValue adds no `§r`); src-tauri/src/app/support/mc_protocol.rs:161 (build_status_response_json sends `sleep_motd` as one legacy string)
@@ -335,7 +335,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: two managed servers pinned to different `server-ip` values, one of them holding the port the other's search would pick.
 - How to confirm: Confirmed 2026-12-15: with servers active on 127.0.0.1:25565 and 10.0.0.2:25566, the search returned 25567 although `is_port_claimed` says 25566 is free on 127.0.0.1. With only 10.0.0.2:65535 active, a search from 65535 returned None. Take care with the fix: a server with no `server-ip` listens on every interface but is tracked as 127.0.0.1, so skipping the port on every host is the safer of the two rules, and `is_port_claimed` can miss a real conflict.
 - Suggested test: with a server active on 10.0.0.2:25566, a search for host 10.0.0.3 starting at 25566 returns 25566.
-- Status: open
+- Status: fixed in fix/bug-040-041 (tests: `an_unpinned_server_conflicts_with_its_port_on_every_address`, `next_available_port_keeps_a_port_used_on_another_pinned_address` in src-tauri/src/app/commands/runtime/characterization_tests.rs; `a_server_listens_on_server_ip_not_on_its_telemetry_host`, `a_proxy_listens_everywhere_unless_its_telemetry_host_says_otherwise` in src-tauri/src/app/support/ports.rs)
 
 ## BUG-041 [medium] [confirmed] A reassigned port is only checked against other managed servers, never against the OS
 - Where: src-tauri/src/app/commands/runtime.rs:413 (find_next_available_port), start path port reassignment
@@ -343,7 +343,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: something outside mserve listening on 25566, and two mserve servers both configured for 25565.
 - How to confirm: Confirmed 2026-12-15: with a plain TCP listener bound to 25566 and a managed server on 25565, `resolve_start_port` for a second server on 25565 returned 25566.
 - Suggested test: bind a TCP listener on the candidate port in the test, and assert the search skips it.
-- Status: open
+- Status: fixed in fix/bug-040-041 (tests: `a_reassigned_port_skips_ports_the_os_will_not_give_out`, `a_waking_server_can_be_moved_to_the_port_its_own_listener_holds` in src-tauri/src/app/commands/runtime/characterization_tests.rs; `a_port_held_by_another_process_cannot_be_bound` in src-tauri/src/app/support/ports.rs)
 
 ## BUG-042 [medium] [confirmed] The backend writes config files while the server runs; only the editor's lock prevents it
 - Where: src-tauri/src/app/commands/config_files.rs:121 (write_managed_server_config_file)
@@ -495,7 +495,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: `cargo test` with many tests running in parallel.
 - How to confirm: Confirmed 2026-12-15: repeated the test's bind, drop, probe steps while eight threads opened and closed listeners on port 0. The probe hit a listener in 4 of 1500 and 5 of 1500 runs. With no other listeners it was 0 of 3000. The earlier pre-push failure itself was not traced to this test.
 - Suggested test: probe a port that is reserved but not listening (for example a bound socket that never calls listen), or retry with a fresh port before failing.
-- Status: open
+- Status: fixed in fix/bug-060 (tests: `probe_is_false_for_a_closed_port`, `slp_against_dead_port_is_offline_default` in src-tauri/src/app/support/telemetry.rs)
 
 ## BUG-061 [medium] [confirmed] Some Velocity defaults shown in the velocity.toml editor are wrong
 - Where: src/lib/server-config-files.ts:177 (VELOCITY_FEATURED_PROPERTIES: `bind` default `0.0.0.0:25577` at :214, `log-player-connections` default `false` at :196, the motd default)
@@ -536,7 +536,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: start a restore (or let an automatic backup start), then delete that backup from the list before it finishes.
 - How to confirm: Confirmed 2026-12-15: with an active restore claim on the server, `delete_server_backup` returned Ok and the backup was gone. It doesn't check `is_auto_backup_running` either (by reading). In the UI, Delete is disabled during a restore and while the server is online, so the reachable case is the on-close backup, which runs after the server has stopped.
 - Suggested test: delete_server_backup on a backup with an active restore claim (or an in-progress automatic backup) returns an error and leaves the folder in place.
-- Status: open
+- Status: fixed in fix/bug-065-066-067 (tests: `delete_is_refused_while_a_restore_runs`, `delete_is_refused_while_an_automatic_backup_runs`, `a_restore_is_refused_while_a_delete_works` in src-tauri/src/app/commands/backups.rs)
 
 ## BUG-066 [low] [confirmed] A symlink or junction inside .backups passes the backup path guard and acts on its target
 - Where: src-tauri/src/app/commands/backups.rs:16 (resolve_backup_inside_root canonicalizes before checking)
@@ -544,7 +544,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a symlink or junction created by hand inside `.backups`.
 - How to confirm: Confirmed 2026-12-15: made a junction in `.backups` pointing at another backup. `resolve_backup_inside_root` returned the target, and locking through the link wrote the target's `.mserve-backup.json`. Delete passes through the same guard but was not run on the link.
 - Suggested test: delete or lock on a link inside `.backups` either refuses or acts on the link only, never on its target.
-- Status: open
+- Status: fixed in fix/bug-065-066-067 (tests: `lock_refuses_a_link_and_leaves_its_target_alone`, `delete_refuses_a_link_and_leaves_its_target_alone` in src-tauri/src/app/commands/backups.rs)
 
 ## BUG-067 [low] [confirmed] Deleting or locking a backup skips the proxy check that create and restore have
 - Where: src-tauri/src/app/commands/backups.rs:137 (delete_server_backup) and :156 (set_server_backup_locked); create and restore call `ensure_not_proxy` at :46 and :116
@@ -552,7 +552,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: an IPC call to either command with a proxy server's directory.
 - How to confirm: Confirmed 2026-12-15: in a Velocity server's directory, where `ensure_not_proxy` refuses, both `set_server_backup_locked` and `delete_server_backup` returned Ok.
 - Suggested test: both commands return the proxy error for a proxy directory.
-- Status: open
+- Status: fixed in fix/bug-065-066-067 (tests: `lock_refuses_a_proxy`, `delete_refuses_a_proxy` in src-tauri/src/app/commands/backups.rs)
 
 ## BUG-068 [low] [confirmed] A failed loader install can hide the real error behind stderr warnings
 - Where: src-tauri/src/app/commands/loader_install.rs:88 (the error shows the last 5 lines of stdout followed by all of stderr)

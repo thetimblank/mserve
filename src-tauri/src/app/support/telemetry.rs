@@ -670,8 +670,7 @@ mod pipeline_tests {
     use super::{collect_status_ping, collect_tps_via_rcon, probe_port};
     use crate::app::RconConfig;
     use crate::app::TpsCommandState;
-    use crate::app::support::testkit::{FakeMinecraftServer, FakeServerConfig};
-    use std::net::TcpListener;
+    use crate::app::support::testkit::{ClosedPort, FakeMinecraftServer, FakeServerConfig};
     use std::time::Duration;
 
     const TIMEOUT: Duration = Duration::from_millis(800);
@@ -684,13 +683,12 @@ mod pipeline_tests {
 
     #[test]
     fn probe_is_false_for_a_closed_port() {
-        // Bind then immediately drop to obtain a port nothing is listening on.
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        assert!(!probe_port("127.0.0.1", port, Duration::from_millis(300)));
+        let closed = ClosedPort::reserve();
+        assert!(!probe_port(
+            "127.0.0.1",
+            closed.port,
+            Duration::from_millis(300)
+        ));
     }
 
     #[test]
@@ -709,12 +707,8 @@ mod pipeline_tests {
 
     #[test]
     fn slp_against_dead_port_is_offline_default() {
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let status = collect_status_ping("127.0.0.1", port, Duration::from_millis(300));
+        let closed = ClosedPort::reserve();
+        let status = collect_status_ping("127.0.0.1", closed.port, Duration::from_millis(300));
         assert_eq!(status.server_version, None);
         assert_eq!(status.players_online, None);
     }
