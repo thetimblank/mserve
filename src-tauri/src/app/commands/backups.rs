@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use tauri::State;
 
 /// Validates that `backup_directory` really is a backup of `server_directory`
-/// (i.e. lives under its `.backups` root) and returns the canonical path.
+/// (i.e. a folder directly inside its `.backups` root, like the ones
+/// `scan_backup_dirs` lists) and returns the canonical path. The root itself
+/// and folders nested inside a backup are rejected.
 fn resolve_backup_inside_root(
     server_directory: &Path,
     backup_directory: &str,
@@ -25,8 +27,8 @@ fn resolve_backup_inside_root(
 
     let backup_root_canonical = dunce::canonicalize(&backup_root).map_err(|err| err.to_string())?;
     let selected_canonical = dunce::canonicalize(&backup_path).map_err(|err| err.to_string())?;
-    if !selected_canonical.starts_with(&backup_root_canonical) {
-        return Err("Backup path is outside the server backup directory.".to_string());
+    if selected_canonical.parent() != Some(backup_root_canonical.as_path()) {
+        return Err("Backup path is not a backup in the server backup directory.".to_string());
     }
 
     Ok(selected_canonical)
@@ -167,4 +169,53 @@ pub(in crate::app) async fn set_server_backup_locked(
         set_backup_locked(&selected_backup, payload.locked)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn server_with_backup(name: &str) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let backup = dir.path().join(".backups").join(name);
+        fs::create_dir_all(&backup).unwrap();
+        (dir, backup)
+    }
+
+    #[test]
+    fn accepts_a_backup_folder_directly_under_the_backup_root() {
+        let (dir, backup) = server_with_backup("2026-12-12_10.00.00");
+        let resolved = resolve_backup_inside_root(dir.path(), backup.to_str().unwrap()).unwrap();
+        assert_eq!(resolved, dunce::canonicalize(&backup).unwrap());
+    }
+
+    #[test]
+    fn rejects_the_backup_root_itself() {
+        let (dir, _backup) = server_with_backup("2026-12-12_10.00.00");
+        let root = dir.path().join(".backups");
+        assert!(resolve_backup_inside_root(dir.path(), root.to_str().unwrap()).is_err());
+        // A trailing separator or `.` segment must not slip past the check.
+        let trailing = format!("{}{}", root.display(), std::path::MAIN_SEPARATOR);
+        assert!(resolve_backup_inside_root(dir.path(), &trailing).is_err());
+        let dotted = root.join(".");
+        assert!(resolve_backup_inside_root(dir.path(), dotted.to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn rejects_a_folder_nested_inside_a_backup() {
+        let (dir, backup) = server_with_backup("2026-12-12_10.00.00");
+        let nested = backup.join("world");
+        fs::create_dir_all(&nested).unwrap();
+        assert!(resolve_backup_inside_root(dir.path(), nested.to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn rejects_a_folder_outside_the_backup_root() {
+        let (dir, _backup) = server_with_backup("2026-12-12_10.00.00");
+        let world = dir.path().join("world");
+        fs::create_dir_all(&world).unwrap();
+        assert!(resolve_backup_inside_root(dir.path(), world.to_str().unwrap()).is_err());
+        assert!(resolve_backup_inside_root(dir.path(), dir.path().to_str().unwrap()).is_err());
+    }
 }
