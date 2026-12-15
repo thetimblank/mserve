@@ -925,6 +925,21 @@ fn mark_sleeping_stops_with_the_sleep_request_set() {
 }
 
 #[test]
+fn a_repeated_stop_request_keeps_the_first_grace_period() {
+    // BUG-052: every further stop moved `stop_requested_at`, so a hung server
+    // was not force-killed while the requests kept coming. A stop that cancels
+    // a sleep counts too: the shutdown command went out with the sleep.
+    for first in [mark_stopping, mark_sleeping] {
+        let (_, mut runtime) = runtime_with("a", "h", 1, LifecycleState::Online);
+        first(&mut runtime);
+        let requested_at = runtime.stop_requested_at;
+        std::thread::sleep(Duration::from_millis(20));
+        mark_stopping(&mut runtime);
+        assert_eq!(runtime.stop_requested_at, requested_at);
+    }
+}
+
+#[test]
 fn release_sleeping_signals_the_listener_and_reports_offline() {
     let (_, mut runtime) = runtime_with("a", "h", 25590, LifecycleState::Sleeping);
     let flag = Arc::new(AtomicBool::new(false));

@@ -1193,11 +1193,12 @@ pub(in crate::app) fn emit_offline(app: &tauri::AppHandle, event: ServerRuntimeS
 /// Flags a runtime as gracefully stopping (idempotent). Already-terminal
 /// (offline/crashed) runtimes are left as-is so their state isn't resurrected.
 /// A stop overrides a pending sleep request, so the exit lands Offline instead
-/// of parking in Sleeping (use `mark_sleeping` to stop into sleep).
+/// of parking in Sleeping (use `mark_sleeping` to stop into sleep). Repeated
+/// requests keep the first one's grace period.
 fn mark_stopping(runtime: &mut ServerRuntime) {
     runtime.sleep_requested = false;
     runtime.stop_requested = true;
-    runtime.stop_requested_at = Some(Instant::now());
+    runtime.stop_requested_at.get_or_insert_with(Instant::now);
     if !matches!(
         runtime.state,
         LifecycleState::Offline | LifecycleState::Crashed
@@ -1425,6 +1426,20 @@ fn restart_server_blocking(
     Ok("Restarting server.".to_string())
 }
 
+/// Kills the process mserve owns and returns the message to show; `None` when
+/// there is no owned process. One that already exited had its chance to save, so
+/// it isn't marked force-killed and the supervisor finishes it as usual.
+fn force_kill_child(runtime: &mut ServerRuntime) -> Option<&'static str> {
+    let child = runtime.child.as_mut()?;
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return Some("Server process had already exited.");
+    }
+    runtime.force_killed = true;
+    kill_child_process_group(child);
+    let _ = child.kill();
+    Some("Server process was force killed.")
+}
+
 fn force_kill_server_blocking(
     directory: &str,
     processes: &Processes,
@@ -1456,13 +1471,10 @@ fn force_kill_server_blocking(
             let _ = app.emit("server-runtime-state", event);
             return Ok("Start cancelled.".to_string());
         }
-        if let Some(child) = runtime.child.as_mut() {
-            runtime.force_killed = true;
-            kill_child_process_group(child);
-            let _ = child.kill();
+        if let Some(message) = force_kill_child(runtime) {
             drop(guard);
             let _ = app.emit("server-runtime-state", event);
-            return Ok("Server process was force killed.".to_string());
+            return Ok(message.to_string());
         }
         (
             runtime.directory.clone(),
@@ -2321,5 +2333,47 @@ mod tests {
             .insert("a".to_string(), runtime_with_exited_child());
         wait_for_supervisor_reap(&processes, "a", Duration::from_millis(200));
         assert!(processes.lock().unwrap()["a"].child.is_some());
+    }
+
+    #[test]
+    fn force_kill_leaves_an_already_exited_child_to_its_supervisor() {
+        // Regression (BUG-051): an exit the supervisor hadn't polled yet was
+        // marked as a force-kill, which skipped the on-close backup.
+        let mut runtime = runtime_with_exited_child();
+        let message = force_kill_child(&mut runtime).unwrap();
+        assert!(!runtime.force_killed);
+        assert!(message.contains("already exited"), "{message}");
+        // Left for its supervisor to finish.
+        assert!(runtime.child.is_some());
+        assert!(runtime.pid.is_some());
+
+        // A second Force Kill doesn't undo a real one.
+        runtime.force_killed = true;
+        force_kill_child(&mut runtime);
+        assert!(runtime.force_killed);
+    }
+
+    #[test]
+    fn force_kill_ends_a_running_child_and_marks_the_runtime() {
+        #[cfg(windows)]
+        let mut command = std::process::Command::new("ping");
+        #[cfg(windows)]
+        command.args(["-n", "60", "127.0.0.1"]);
+        #[cfg(not(windows))]
+        let mut command = std::process::Command::new("sleep");
+        #[cfg(not(windows))]
+        command.arg("60");
+        command.stdout(Stdio::null());
+        isolate_in_own_process_group(&mut command);
+
+        let mut runtime = runtime_with_exited_child();
+        runtime.child = Some(command.spawn().expect("spawn a long-lived process"));
+        force_kill_child(&mut runtime);
+        assert!(runtime.force_killed);
+        let status = runtime.child.as_mut().unwrap().wait().unwrap();
+        assert!(!status.success());
+
+        runtime.child = None;
+        assert!(force_kill_child(&mut runtime).is_none());
     }
 }
