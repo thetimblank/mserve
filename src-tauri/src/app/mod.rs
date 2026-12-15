@@ -541,6 +541,8 @@ struct DownloadServerJarPayload {
     sha256: Option<String>,
     #[serde(default)]
     sha1: Option<String>,
+    #[serde(default)]
+    md5: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -596,6 +598,10 @@ struct ResolvedProvider {
     /// Mojang publishes only a SHA-1 for vanilla server jars.
     #[serde(skip_serializing_if = "Option::is_none")]
     sha1: Option<String>,
+    /// Purpur publishes only an MD5 per build (an integrity check, not a
+    /// security guarantee).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    md5: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

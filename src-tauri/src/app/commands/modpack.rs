@@ -1,6 +1,8 @@
 use super::super::support::{Checksum, download_to_file, http_client, scratch_dir};
 use super::loader_install::{LoaderInstall, install_into_fresh_directory, run_loader_installer};
-use super::providers::{fabric_server_jar, forge_installer, latest_fabric_installer};
+use super::providers::{
+    fabric_server_jar, forge_installer, latest_fabric_installer, neoforge_installer,
+};
 use super::run_blocking;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -208,15 +210,15 @@ fn install_loader(
     }
 
     if let Some(loader_version) = dependencies.get("neoforge") {
-        let url =
-            format!("{NEOFORGE_MAVEN}/{loader_version}/neoforge-{loader_version}-installer.jar");
+        let installer = neoforge_installer(client, NEOFORGE_MAVEN, loader_version);
+        let checksum = Checksum::from_hex(Checksum::Sha1, installer.sha1.as_deref());
         return run_loader_installer(
             client,
             directory,
             java_executable,
             "neoforge",
-            &url,
-            None,
+            &installer.url,
+            checksum.as_ref(),
             loader_version,
         );
     }
