@@ -935,7 +935,7 @@ fn extract_zip_writes_files_and_directories() {
 #[test]
 fn extract_zip_keeps_a_top_level_folder() {
     // The extractor stays literal; world upload unwraps a single `MyWorld/`
-    // folder itself (BUG-017, see `wrapped_world_folder` in commands/items.rs).
+    // folder itself (BUG-017, see `world_zip_items` in commands/items.rs).
     let dir = tempfile::tempdir().unwrap();
     let archive = dir.path().join("MyWorld.zip");
     write_zip(&archive, &[("MyWorld/level.dat", Some("nbt"))]);

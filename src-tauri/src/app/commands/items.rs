@@ -153,53 +153,233 @@ fn upload_server_item_blocking(payload: &UploadItemPayload) -> Result<(), String
         remove_path(&staging);
         return Err(err);
     }
-    let new_item = if is_world_zip {
-        wrapped_world_folder(&staging).unwrap_or_else(|| staging.clone())
+    let items = if is_world_zip {
+        world_zip_items(&staging, target_name)
     } else {
-        staging.clone()
+        Ok(vec![(staging.clone(), target_name.to_string())])
     };
-
-    let destination = target_root.join(target_name);
-    if destination.exists()
-        && let Err(err) = trash::delete(&destination)
-    {
-        remove_path(&staging);
-        return Err(format!(
-            "Could not replace the existing \"{target_name}\": {err}"
-        ));
-    }
-    if let Err(err) = fs::rename(&new_item, &destination) {
-        remove_path(&staging);
-        return Err(err.to_string());
-    }
-    // Whatever the wrapper folder left behind (such as `__MACOSX`).
+    let installed = items.and_then(|items| install_staged(&target_root, &items));
+    // Whatever was not installed: a wrapper folder, `__MACOSX`, loose files.
     remove_path(&staging);
+    let (names, warning) = installed?;
 
-    // Any catalog provenance recorded for the old file no longer applies.
-    forget_content_meta(&server_directory, item_type, target_name);
-    Ok(())
+    // Any catalog provenance recorded for the old files no longer applies.
+    for name in &names {
+        forget_content_meta(&server_directory, item_type, name);
+    }
+    warning.map_or(Ok(()), Err)
 }
 
-/// Downloaded maps are usually zipped with the world inside one folder
-/// (`MyMap/level.dat`), sometimes next to a README. Returns that folder when it
-/// is the only folder at the root of the extracted zip (macOS `__MACOSX`
-/// metadata aside) and holds `level.dat`, so the upload installs the world
-/// itself instead of a folder around it. Loose files at the root are dropped.
-fn wrapped_world_folder(extracted: &Path) -> Option<PathBuf> {
-    if extracted.join("level.dat").exists() {
-        return None;
+const UNRECOGNIZED_WORLD_ZIP: &str = "This zip does not look like a Minecraft world. Expected a level.dat at the top of the zip, or world folders such as world, world_nether and world_the_end (each with a level.dat, or a DIM-1 or DIM1 folder), optionally inside one folder.";
+
+/// Works out which folders of an extracted world zip to install, and under
+/// which name at the server root:
+/// - `level.dat` at the top: the whole zip is one world, named after the zip;
+/// - one folder holding `level.dat` (`MyMap/level.dat`, the usual download
+///   layout): that folder, named after the zip;
+/// - several world folders side by side (Bukkit's `world`, `world_nether`,
+///   `world_the_end`): each one under its own name, since the dimension
+///   folders are found by name.
+///
+/// A single wrapper folder around any of these is looked through. Loose files,
+/// `__MACOSX` and folders that are not worlds are ignored; a zip with no world
+/// at all is refused.
+fn world_zip_items(extracted: &Path, zip_name: &str) -> Result<Vec<(PathBuf, String)>, String> {
+    let mut root = extracted.to_path_buf();
+    let mut folders = child_folders(&root)?;
+    if !is_world_folder(&root) && folders.len() == 1 && !is_world_folder(&folders[0]) {
+        root = folders.remove(0);
+        folders = child_folders(&root)?;
     }
-    let mut folders = fs::read_dir(extracted)
-        .ok()?
+    if is_world_folder(&root) {
+        return Ok(vec![(root, zip_name.to_string())]);
+    }
+
+    // Extras shipped next to a map (a resource pack, screenshots) are not
+    // worlds and are left out, like loose files.
+    folders.retain(|folder| is_world_folder(folder));
+    if folders.is_empty() {
+        return Err(UNRECOGNIZED_WORLD_ZIP.to_string());
+    }
+    if let [folder] = folders.as_slice()
+        && folder.join("level.dat").is_file()
+    {
+        return Ok(vec![(folder.clone(), zip_name.to_string())]);
+    }
+
+    folders
+        .into_iter()
+        .map(|folder| {
+            let name = folder
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|name| is_simple_relative_name(name))
+                .ok_or_else(|| "Invalid item name.".to_string())?
+                .to_string();
+            Ok((folder, name))
+        })
+        .collect()
+}
+
+/// A world folder: it has a `level.dat`, or (for a world or a Bukkit-style
+/// dimension folder without one) a Nether or End dimension folder.
+fn is_world_folder(path: &Path) -> bool {
+    path.join("level.dat").is_file() || path.join("DIM-1").is_dir() || path.join("DIM1").is_dir()
+}
+
+/// The sub-folders of `directory`, sorted, without macOS `__MACOSX` metadata.
+fn child_folders(directory: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut folders: Vec<PathBuf> = fs::read_dir(directory)
+        .map_err(|err| err.to_string())?
         .filter_map(Result::ok)
         .filter(|entry| entry.file_name() != "__MACOSX")
         .map(|entry| entry.path())
-        .filter(|path| path.is_dir());
-    let folder = folders.next()?;
-    if folders.next().is_some() {
-        return None;
+        .filter(|path| path.is_dir())
+        .collect();
+    folders.sort();
+    Ok(folders)
+}
+
+/// One item `install_staged` has moved: the old item it displaced (now in the
+/// holding folder), and whether the new item reached `destination`.
+struct Install {
+    destination: PathBuf,
+    replaced: Option<PathBuf>,
+    in_place: bool,
+}
+
+/// Moves each staged item into `target_root` under its name, all or nothing.
+/// Items being replaced first move, under their own names, into a
+/// `.mserve-replaced` holding folder (no world scan or server loader looks
+/// inside it). Once every new item is in place the old ones go to the trash.
+/// If a move fails, or the trash refuses the first old item, everything is put
+/// back before the error is returned. Returns the installed names, plus
+/// a message when the upload landed but some old item could not be trashed.
+fn install_staged(
+    target_root: &Path,
+    items: &[(PathBuf, String)],
+) -> Result<(Vec<String>, Option<String>), String> {
+    let holding = unused_path(target_root, ".mserve-replaced");
+    let mut installs: Vec<Install> = vec![];
+    for (staged, name) in items {
+        let destination = target_root.join(name);
+        let mut install = Install {
+            destination,
+            replaced: None,
+            in_place: false,
+        };
+        if install.destination.exists() {
+            let replaced = holding.join(name);
+            if let Err(err) = fs::create_dir_all(&holding)
+                .and_then(|()| fs::rename(&install.destination, &replaced))
+            {
+                let message = format!("Could not replace the existing \"{name}\": {err}");
+                return Err(undo_installs(&holding, &installs, message));
+            }
+            install.replaced = Some(replaced);
+        }
+        let moved = fs::rename(staged, &install.destination);
+        install.in_place = moved.is_ok();
+        installs.push(install);
+        if let Err(err) = moved {
+            let message = format!("Could not install \"{name}\": {err}");
+            return Err(undo_installs(&holding, &installs, message));
+        }
     }
-    folder.join("level.dat").is_file().then_some(folder)
+
+    // Once one old item is in the trash the upload can't be undone, so later
+    // trash failures leave those old items in the holding folder instead.
+    let mut trashed_any = false;
+    let mut kept = vec![];
+    for install in &installs {
+        let Some(replaced) = &install.replaced else {
+            continue;
+        };
+        let name = file_name_lossy(&install.destination);
+        match trash::delete(replaced) {
+            Ok(()) => trashed_any = true,
+            Err(err) if !trashed_any => {
+                let message = format!("Could not replace the existing \"{name}\": {err}");
+                return Err(undo_installs(&holding, &installs, message));
+            }
+            Err(_) => kept.push(name),
+        }
+    }
+    let _ = fs::remove_dir(&holding);
+
+    let names = items.iter().map(|(_, name)| name.clone()).collect();
+    let warning = (!kept.is_empty()).then(|| {
+        format!(
+            "Uploaded, but an old copy could not be moved to the trash: {}.",
+            kept_in_holding(&kept, &holding)
+        )
+    });
+    Ok((names, warning))
+}
+
+/// Undoes `install_staged`'s moves, newest first: each new item is removed
+/// (its upload source is untouched) and the old one moved back. Returns
+/// `message`, plus where any old item that could not be moved back is.
+fn undo_installs(holding: &Path, installs: &[Install], message: String) -> String {
+    let mut stranded = vec![];
+    for install in installs.iter().rev() {
+        if install.in_place {
+            remove_path(&install.destination);
+        }
+        if let Some(replaced) = &install.replaced
+            && fs::rename(replaced, &install.destination).is_err()
+        {
+            stranded.push(file_name_lossy(&install.destination));
+        }
+    }
+    let _ = fs::remove_dir(holding);
+    if stranded.is_empty() {
+        return message;
+    }
+    format!(
+        "{message}. Not everything could be put back: {}.",
+        kept_in_holding(&stranded, holding)
+    )
+}
+
+/// Points the user to old items left in the holding folder.
+fn kept_in_holding(names: &[String], holding: &Path) -> String {
+    let (verb, pronoun) = if names.len() == 1 {
+        ("is", "it")
+    } else {
+        ("are", "them")
+    };
+    format!(
+        "the old {} {verb} kept in the \"{}\" folder next to {pronoun}",
+        quoted_list(names),
+        file_name_lossy(holding)
+    )
+}
+
+/// `directory/name`, or `directory/name-2`, `-3`… when that already exists, so
+/// an old item kept from an earlier upload is never overwritten.
+fn unused_path(directory: &Path, name: &str) -> PathBuf {
+    let mut path = directory.join(name);
+    let mut counter = 2;
+    while path.exists() {
+        path = directory.join(format!("{name}-{counter}"));
+        counter += 1;
+    }
+    path
+}
+
+fn file_name_lossy(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+fn quoted_list(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|name| format!("\"{name}\""))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn has_zip_extension(name: &str) -> bool {
@@ -521,20 +701,125 @@ mod tests {
         assert_eq!(entry_names(&world), vec!["level.dat", "region"]);
     }
 
+    const SPLIT_WORLD: &[(&str, &str)] = &[
+        ("world/level.dat", "overworld"),
+        ("world/region/r.0.0.mca", "region"),
+        ("world_nether/level.dat", "nether"),
+        ("world_nether/DIM-1/region/r.0.0.mca", "nether region"),
+        // A dimension folder without its own level.dat is still recognized.
+        ("world_the_end/DIM1/region/r.0.0.mca", "end region"),
+    ];
+
     #[test]
-    fn world_zip_whose_single_folder_has_no_level_dat_is_not_flattened() {
-        let server = upload_world_zip("maps.zip", &[("notes/readme.txt", "hi")]);
-        let world = server.path().join("maps");
-        assert_eq!(read(&world.join("notes").join("readme.txt")), "hi");
+    fn split_world_zip_installs_each_dimension_folder_at_the_server_root() {
+        let server = upload_world_zip("survival.zip", SPLIT_WORLD);
+        assert_eq!(
+            entry_names(server.path()),
+            vec!["world", "world_nether", "world_the_end"]
+        );
+        let root = server.path();
+        assert_eq!(read(&root.join("world").join("level.dat")), "overworld");
+        assert_eq!(
+            read(&root.join("world_nether").join("DIM-1/region/r.0.0.mca")),
+            "nether region"
+        );
+        assert_eq!(
+            read(&root.join("world_the_end").join("DIM1/region/r.0.0.mca")),
+            "end region"
+        );
+        assert_eq!(list_worlds(root).len(), 3);
     }
 
     #[test]
-    fn world_zip_with_several_folders_is_not_flattened() {
-        let server = upload_world_zip(
-            "pack.zip",
-            &[("world/level.dat", "a"), ("lobby/level.dat", "b")],
+    fn split_world_zip_inside_one_wrapper_folder_is_installed_the_same_way() {
+        let mut entries: Vec<(String, &str)> = SPLIT_WORLD
+            .iter()
+            .map(|(name, contents)| (format!("MyMap/{name}"), *contents))
+            .collect();
+        entries.push(("README.txt".to_string(), "credits"));
+        entries.push(("__MACOSX/MyMap/._world".to_string(), "meta"));
+        let entries: Vec<(&str, &str)> = entries
+            .iter()
+            .map(|(name, contents)| (name.as_str(), *contents))
+            .collect();
+
+        let server = upload_world_zip("MyMap.zip", &entries);
+        assert_eq!(
+            entry_names(server.path()),
+            vec!["world", "world_nether", "world_the_end"]
         );
-        let world = server.path().join("pack");
-        assert_eq!(entry_names(&world), vec!["lobby", "world"]);
+        assert_eq!(
+            read(&server.path().join("world").join("level.dat")),
+            "overworld"
+        );
+    }
+
+    /// Uploads a world zip expected to be refused; returns the error and
+    /// checks the server directory was left empty.
+    fn refused_world_zip(entries: &[(&str, &str)]) -> String {
+        let server = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let archive = source.path().join("maps.zip");
+        write_zip(&archive, entries);
+        let err = upload_server_item_blocking(&UploadItemPayload {
+            directory: server.path().to_string_lossy().to_string(),
+            item_type: "world".to_string(),
+            source_path: archive.to_string_lossy().to_string(),
+        })
+        .unwrap_err();
+        assert!(entry_names(server.path()).is_empty());
+        err
+    }
+
+    #[test]
+    fn world_zip_with_no_recognizable_world_is_refused() {
+        let err = refused_world_zip(&[("notes/readme.txt", "hi")]);
+        assert_eq!(err, UNRECOGNIZED_WORLD_ZIP);
+        assert!(!err.contains('\u{2014}'));
+
+        let err = refused_world_zip(&[("region/r.0.0.mca", "region")]);
+        assert_eq!(err, UNRECOGNIZED_WORLD_ZIP);
+    }
+
+    #[test]
+    fn world_zip_leaves_out_folders_that_are_not_worlds() {
+        let server = upload_world_zip(
+            "Castle.zip",
+            &[
+                ("Castle/level.dat", "nbt"),
+                ("Castle Resource Pack/pack.mcmeta", "{}"),
+            ],
+        );
+        assert_eq!(entry_names(server.path()), vec!["Castle"]);
+        assert_eq!(read(&server.path().join("Castle").join("level.dat")), "nbt");
+
+        let server = upload_world_zip(
+            "survival.zip",
+            &[
+                ("world/level.dat", "nbt"),
+                ("world_nether/DIM-1/region/r.0.0.mca", "region"),
+                ("screenshots/a.png", "png"),
+            ],
+        );
+        assert_eq!(entry_names(server.path()), vec!["world", "world_nether"]);
+    }
+
+    #[test]
+    fn a_failed_install_puts_every_replaced_item_back() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        fs::create_dir_all(root.join("world")).unwrap();
+        fs::write(root.join("world").join("level.dat"), "old").unwrap();
+        fs::create_dir_all(root.join("staged")).unwrap();
+        fs::write(root.join("staged").join("level.dat"), "new").unwrap();
+
+        let items = [
+            (root.join("staged"), "world".to_string()),
+            (root.join("missing"), "world_nether".to_string()),
+        ];
+        let err = install_staged(root, &items).unwrap_err();
+        assert!(err.starts_with("Could not install \"world_nether\""));
+        assert_eq!(read(&root.join("world").join("level.dat")), "old");
+        assert_eq!(entry_names(root), vec!["world"]);
     }
 }
