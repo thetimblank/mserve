@@ -64,6 +64,7 @@ type DownloadServerJarPayload = {
 	/** Expected hashes from `resolve_provider_version`; the backend verifies them. */
 	sha256?: string;
 	sha1?: string;
+	md5?: string;
 };
 
 export type DownloadServerJarResult = {
@@ -101,6 +102,8 @@ type ResolvedProviderResult = {
 	sizeBytes?: number;
 	sha256?: string;
 	sha1?: string;
+	/** Purpur publishes only an MD5 per build. */
+	md5?: string;
 };
 
 const toRowId = (entry: ProviderVersionEntry) =>
@@ -276,7 +279,7 @@ const jdkVersionsFromHeuristic = (providerId: ProviderName, minecraftVersion: st
 /** Resolves the exact build for a row into a fully-populated {@link Provider}. */
 export const resolveJarRow = async (
 	row: JarVersionRow,
-): Promise<{ provider: Provider; downloadUrl: string; sha256?: string; sha1?: string }> => {
+): Promise<{ provider: Provider; downloadUrl: string; sha256?: string; sha1?: string; md5?: string }> => {
 	const resolved = await invoke<ResolvedProviderResult>('resolve_provider_version', {
 		payload: { provider: row.providerId, version: row.version, stability: row.stability },
 	});
@@ -299,7 +302,13 @@ export const resolveJarRow = async (
 		stable: resolved.stable,
 	};
 
-	return { provider, downloadUrl: resolved.downloadUrl, sha256: resolved.sha256, sha1: resolved.sha1 };
+	return {
+		provider,
+		downloadUrl: resolved.downloadUrl,
+		sha256: resolved.sha256,
+		sha1: resolved.sha1,
+		md5: resolved.md5,
+	};
 };
 
 type DownloadJarRowOptions = {
@@ -318,7 +327,7 @@ export const downloadAndResolveJarRow = async (
 			`${getProviderDisplayName(row.providerId)} has to be installed, so create it as a new server instead.`,
 		);
 	}
-	const { provider, downloadUrl, sha256, sha1 } = await resolveJarRow(row);
+	const { provider, downloadUrl, sha256, sha1, md5 } = await resolveJarRow(row);
 
 	const payload: DownloadServerJarPayload = {
 		url: downloadUrl,
@@ -326,6 +335,7 @@ export const downloadAndResolveJarRow = async (
 		downloadId: options?.downloadId,
 		sha256,
 		sha1,
+		md5,
 	};
 
 	const result = await invoke<DownloadServerJarResult>('download_server_jar', { payload });
