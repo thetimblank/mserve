@@ -277,11 +277,19 @@ fn detect_contents_prefers_non_empty_metadata() {
 }
 
 #[test]
-fn detect_contents_only_counts_worlds_with_level_dat() {
+fn detect_contents_counts_worlds_by_the_snapshot_rule() {
+    // BUG-030: like the snapshot, a default-named world folder counts without
+    // a level.dat, and any other folder needs one.
     let dir = tempfile::tempdir().unwrap();
-    fs::create_dir_all(dir.path().join("world")).unwrap();
+    fs::create_dir_all(dir.path().join("survival")).unwrap();
     write_file(&dir.path().join("config").join("x.yml"), "x");
     assert_eq!(detect_backup_contents(dir.path(), None), vec!["configs"]);
+
+    fs::create_dir_all(dir.path().join("world")).unwrap();
+    assert_eq!(
+        detect_backup_contents(dir.path(), None),
+        vec!["worlds", "configs"]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -763,10 +771,10 @@ fn restore_of_an_empty_backup_fails() {
 }
 
 #[test]
-fn world_without_level_dat_is_backed_up_but_never_restored_current_behaviour_possible_bug() {
+fn world_without_level_dat_is_backed_up_and_restored() {
     // BUG-030: the snapshot picks up `world`/`world_nether`/`world_the_end` by
-    // name, but restore (and content detection) only accept folders that
-    // contain a level.dat, so such a world is silently left out of a restore.
+    // name, and restore accepts the same folders, so such a world comes back
+    // even without a level.dat.
     let dir = tempfile::tempdir().unwrap();
     write_mserve_json(dir.path(), serde_json::json!({}));
     write_file(
@@ -787,10 +795,34 @@ fn world_without_level_dat_is_backed_up_but_never_restored_current_behaviour_pos
 
     fs::remove_dir_all(dir.path().join("world_nether")).unwrap();
     assert_eq!(
-        restore_backup_contents(dir.path(), &backup_dir).unwrap_err(),
+        restore_backup_contents(dir.path(), &backup_dir).unwrap(),
+        vec!["worlds"]
+    );
+    assert_eq!(
+        read(&dir.path().join("world_nether").join("DIM-1").join("r.mca")),
+        "nether"
+    );
+}
+
+#[test]
+fn restore_skips_a_folder_without_level_dat_that_is_not_a_world_name() {
+    // The BUG-030 fix shares the snapshot's rule, no looser: any other folder
+    // still needs a level.dat to be restored as a world.
+    let server = tempfile::tempdir().unwrap();
+    let backup = tempfile::tempdir().unwrap();
+    write_file(
+        &backup
+            .path()
+            .join("survival")
+            .join("region")
+            .join("r.0.0.mca"),
+        "x",
+    );
+    assert_eq!(
+        restore_backup_contents(server.path(), backup.path()).unwrap_err(),
         "Selected backup has no restorable contents."
     );
-    assert!(!dir.path().join("world_nether").exists());
+    assert!(!server.path().join("survival").exists());
 }
 
 // ---------------------------------------------------------------------------

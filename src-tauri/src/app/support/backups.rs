@@ -1,7 +1,7 @@
 use super::super::ScannedBackup;
 use super::{
-    DEFAULT_STORAGE_LIMIT_GB, get_runtime_config, list_worlds, move_file_with_fallback,
-    normalize_backup_policy, normalize_backup_scope, path_size_bytes,
+    DEFAULT_STORAGE_LIMIT_GB, get_runtime_config, is_world_folder, list_worlds,
+    move_file_with_fallback, normalize_backup_policy, normalize_backup_scope, path_size_bytes,
 };
 use chrono::Datelike;
 use std::collections::{BTreeSet, HashSet};
@@ -619,7 +619,7 @@ fn list_backup_worlds(backup_directory: &Path) -> Vec<PathBuf> {
     if let Ok(entries) = fs::read_dir(backup_directory) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() && path.join("level.dat").exists() {
+            if is_world_folder(&path, &entry.file_name().to_string_lossy()) {
                 worlds.push(path);
             }
         }
@@ -798,8 +798,9 @@ pub(in crate::app) fn discard_backup(backup: &ScannedBackup) {
 }
 
 /// Restores everything a backup contains back into the server directory:
-/// worlds (dirs with a level.dat), the plugins/mods folders, and captured
-/// config files. Returns the restored scope items.
+/// worlds (the folders the snapshot takes as worlds, see `is_world_folder`),
+/// the plugins/mods folders, and captured config files. Returns the restored
+/// scope items.
 pub(in crate::app) fn restore_backup_contents(
     server_directory: &Path,
     backup_directory: &Path,
