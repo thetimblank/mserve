@@ -70,48 +70,48 @@ const parseJsonTextarea = (property: ManagedConfigPropertyDefinition, input: str
 	return parsed;
 };
 
+/** The table `property` lives in: the root, or its `[table]` (empty when the file has none). */
+const getPropertyTable = (root: TomlRoot, property: ManagedConfigPropertyDefinition): TomlRoot => {
+	if (!property.table) return root;
+	const table = root[property.table];
+	return isRecord(table) ? table : {};
+};
+
 export const parseVelocityEditorState = (
 	content: string,
 	definition: ManagedServerConfigFileDefinition,
 ) => {
 	const parsedRoot = TOML.parse(content) as TomlRoot;
-	const serversTable = isRecord(parsedRoot.servers) ? parsedRoot.servers : {};
-	const serverEntries: TomlRoot = { ...serversTable };
-	delete serverEntries.try;
-
 	const featuredKeySet = new Set(definition.featuredProperties.map((property) => property.key));
 	const nextValues: PropertyValues = {};
-	const nextRootKeys = Object.keys(parsedRoot).filter((key) => key !== 'servers');
+
+	// A field that edits a whole table leaves out the keys that have their own field.
+	const wholeTables: TomlRoot = { ...parsedRoot };
+	for (const { key, table } of definition.featuredProperties) {
+		const current = table ? wholeTables[table] : undefined;
+		if (!table || !isRecord(current)) continue;
+		const rest = { ...current };
+		delete rest[key];
+		wholeTables[table] = rest;
+	}
 
 	for (const property of definition.featuredProperties) {
-		if (property.key === 'servers') {
-			nextValues[property.key] = JSON.stringify(serverEntries, null, 2);
-			continue;
-		}
-
-		if (property.key === 'try') {
-			nextValues[property.key] = Array.isArray(serversTable.try)
-				? serversTable.try.map((entry) => String(entry)).join('\n')
-				: defaultValueToString(property.defaultValue);
-			continue;
-		}
+		const value = (property.table ? getPropertyTable(parsedRoot, property) : wholeTables)[property.key];
 
 		if (property.editor === 'motd') {
 			nextValues[property.key] = getEditableMotdValue(
-				String(parsedRoot[property.key] ?? defaultValueToString(property.defaultValue)),
+				String(value ?? defaultValueToString(property.defaultValue)),
 				property.motdFormat ?? 'minimessage',
 			);
 			continue;
 		}
 
-		nextValues[property.key] = createPropertyValues([property], {
-			[property.key]: parsedRoot[property.key],
-		})[property.key];
+		nextValues[property.key] = createPropertyValues([property], { [property.key]: value })[property.key];
 	}
 
-	for (const key of nextRootKeys) {
-		if (featuredKeySet.has(key)) continue;
-		nextValues[key] = stringifyStructuredValue(parsedRoot[key]);
+	for (const key of Object.keys(parsedRoot)) {
+		if (key === 'servers' || featuredKeySet.has(key)) continue;
+		nextValues[key] = stringifyStructuredValue(wholeTables[key]);
 	}
 
 	return { root: parsedRoot, values: nextValues };
@@ -155,58 +155,22 @@ export const createVelocityTomlContent = ({
 	definition: ManagedServerConfigFileDefinition;
 }) => {
 	const nextRoot: TomlRoot = { ...root };
-	const existingServers = isRecord(nextRoot.servers) ? nextRoot.servers : {};
-	// When the servers field is edited it's the whole list: a backend deleted
-	// from it must not come back from the file.
-	const editsServers = featuredKeySet.has('servers');
-	const nextServers: TomlRoot = editsServers ? {} : { ...existingServers };
+	const setFeaturedValue = (property: ManagedConfigPropertyDefinition, value: unknown) => {
+		if (property.table) {
+			nextRoot[property.table] = { ...getPropertyTable(nextRoot, property), [property.key]: value };
+		} else {
+			nextRoot[property.key] = value;
+		}
+	};
 
+	// Whole tables go first: a backend deleted from the servers field must not
+	// come back from the file, and keys with their own field are then put back in.
 	for (const property of definition.featuredProperties) {
-		const table = property.key === 'try' ? existingServers : root;
-		if (property.key !== 'servers' && isUnsetMissingKey(property, table, values[property.key])) continue;
-
-		if (property.editor === 'motd') {
-			nextRoot[property.key] = getStoredMotdValue(
-				values[property.key] ?? '',
-				property.motdFormat ?? 'minimessage',
-			);
-			continue;
-		}
-
-		// Already blank in the file and not touched: keep it as written.
-		if (values[property.key] === '' && table[property.key] === '') continue;
-
-		const currentValue = values[property.key]?.trim() ?? '';
-
-		if (property.type === 'number') {
-			nextRoot[property.key] = Number.parseInt(parsePropertyNumber(property, currentValue), 10);
-			continue;
-		}
-
-		if (property.type === 'boolean') {
-			nextRoot[property.key] = currentValue.toLowerCase() === 'true';
-			continue;
-		}
-
-		if (property.type === 'enum') {
-			if (!property.options?.some((option) => option.value === currentValue)) {
-				throw new Error(`${property.label} must be one of the supported options.`);
-			}
-			nextRoot[property.key] = currentValue;
-			continue;
-		}
-
-		if (property.key === 'servers') {
-			Object.assign(nextServers, parseJsonTextarea(property, currentValue));
-			continue;
-		}
-
-		if (property.key === 'try') {
-			nextServers.try = parseLineList(currentValue);
-			continue;
-		}
-
-		nextRoot[property.key] = values[property.key] ?? '';
+		if (property.type !== 'map') continue;
+		const table = parseJsonTextarea(property, values[property.key] ?? '');
+		// Not in the file and nothing to put in it: don't add it.
+		if (root[property.key] === undefined && Object.keys(table).length === 0) continue;
+		setFeaturedValue(property, table);
 	}
 
 	for (const key of advancedKeys) {
@@ -214,13 +178,52 @@ export const createVelocityTomlContent = ({
 		nextRoot[key] = parseTomlValue(key, root[key], values[key] ?? '');
 	}
 
-	if (editsServers && !('try' in nextServers) && 'try' in existingServers) {
-		nextServers.try = existingServers.try;
+	for (const property of definition.featuredProperties) {
+		if (property.type === 'map') continue;
+		const table = getPropertyTable(root, property);
+		if (isUnsetMissingKey(property, table, values[property.key])) continue;
+
+		if (property.editor === 'motd') {
+			setFeaturedValue(
+				property,
+				getStoredMotdValue(values[property.key] ?? '', property.motdFormat ?? 'minimessage'),
+			);
+			continue;
+		}
+
+		// Already blank in the file and not touched: keep it as written.
+		if (values[property.key] === '' && table[property.key] === '') {
+			setFeaturedValue(property, '');
+			continue;
+		}
+
+		const currentValue = values[property.key]?.trim() ?? '';
+
+		if (property.type === 'number') {
+			setFeaturedValue(property, Number.parseInt(parsePropertyNumber(property, currentValue), 10));
+			continue;
+		}
+
+		if (property.type === 'boolean') {
+			setFeaturedValue(property, currentValue.toLowerCase() === 'true');
+			continue;
+		}
+
+		if (property.type === 'enum') {
+			if (!property.options?.some((option) => option.value === currentValue)) {
+				throw new Error(`${property.label} must be one of the supported options.`);
+			}
+			setFeaturedValue(property, currentValue);
+			continue;
+		}
+
+		if (property.type === 'list') {
+			setFeaturedValue(property, parseLineList(currentValue));
+			continue;
+		}
+
+		setFeaturedValue(property, values[property.key] ?? '');
 	}
 
-	// No [servers] table in the file and nothing to put in one: don't add it.
-	if (root.servers !== undefined || Object.keys(nextServers).length > 0) {
-		nextRoot.servers = nextServers;
-	}
 	return patchTomlText(content, nextRoot) ?? `${TOML.stringify(nextRoot as TOML.JsonMap).trimEnd()}\n`;
 };

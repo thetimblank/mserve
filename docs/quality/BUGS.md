@@ -504,7 +504,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: Confirmed 2026-12-15: checked against Velocity's own default-velocity.toml (config-version 2.8, dev/3.0.0 branch): `bind = "0.0.0.0:25565"`, `log-player-connections = true`, `motd = "<#09add3>A Velocity Server"`. The editor shows `0.0.0.0:25577` and off.
   **Worse than described:** `log-player-connections` and `log-command-executions` live under `[advanced]` in that file, but the editor reads and writes them at the top level. On the stock file, `log-player-connections = true` shows as off, and turning on `log-command-executions` adds a top-level key and leaves `[advanced]` at `false`, so neither checkbox does anything.
 - Suggested test: the Velocity featured definitions' defaults match Velocity's generated velocity.toml.
-- Status: open
+- Status: fixed in fix/bug-061 (tests: "shows Velocity's own generated defaults for missing keys (BUG-061)", "reads and writes the logging settings in [advanced] (BUG-061)", "keeps the logging settings out of the advanced table field, so neither overwrites the other (BUG-061)", "ignores a stray top-level logging key, as Velocity does (BUG-061)" in src/components/server-config-file-editor/config-editors.test.ts)
 
 ## BUG-062 [low] [confirmed] Clearing a number field in velocity.toml saves 0
 - Where: src/components/server-config-file-editor/toml-config.ts (number branch of the featured-property save), src/components/server-config-file-editor/utils.ts (parsePropertyNumber turns `''` into `0`)
