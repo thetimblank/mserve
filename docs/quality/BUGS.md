@@ -528,3 +528,59 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: not run. Found while fixing BUG-027.
 - Suggested test: a nogui failure with no resolvable Java reports a message (or leaves the step available) instead of returning silently.
 - Status: open
+
+## BUG-065 [medium] [likely] A backup can be deleted while it is being restored from or written to
+- Where: src-tauri/src/app/commands/backups.rs:137 (delete_server_backup takes no restore claim and doesn't check for a running automatic backup)
+- What happens: deleting a backup in the middle of a restore from it, or while an automatic backup is still writing it, trashes the folder under the running operation. The restore can then fail halfway or bring back a partial world.
+- Trigger: start a restore (or let an automatic backup start), then delete that backup from the list before it finishes.
+- How to confirm: not run. Found while fixing BUG-026.
+- Suggested test: delete_server_backup on a backup with an active restore claim (or an in-progress automatic backup) returns an error and leaves the folder in place.
+- Status: open
+
+## BUG-066 [low] [likely] A symlink or junction inside .backups passes the backup path guard and acts on its target
+- Where: src-tauri/src/app/commands/backups.rs:16 (resolve_backup_inside_root canonicalizes before checking)
+- What happens: a link inside `.backups` that points at another backup canonicalizes to that backup, so it passes the guard. Delete or lock then acts on the target, which may be a locked backup, instead of the link.
+- Trigger: a symlink or junction created by hand inside `.backups`.
+- How to confirm: not run. Found while fixing BUG-026.
+- Suggested test: delete or lock on a link inside `.backups` either refuses or acts on the link only, never on its target.
+- Status: open
+
+## BUG-067 [low] [likely] Deleting or locking a backup skips the proxy check that create and restore have
+- Where: src-tauri/src/app/commands/backups.rs:137 (delete_server_backup) and :156 (set_server_backup_locked); create and restore call `ensure_not_proxy` at :46 and :116
+- What happens: proxies have no backups in the UI, but these two commands accept a proxy's directory over IPC, unlike create and restore.
+- Trigger: an IPC call to either command with a proxy server's directory.
+- How to confirm: not run. Found while fixing BUG-026.
+- Suggested test: both commands return the proxy error for a proxy directory.
+- Status: open
+
+## BUG-068 [low] [likely] A failed loader install can hide the real error behind stderr warnings
+- Where: src-tauri/src/app/commands/loader_install.rs:88 (the error shows the last 5 lines of stdout followed by all of stderr)
+- What happens: when the Forge or NeoForge installer fails, the message joins stdout's tail and stderr. Many stderr warnings can push the real error, which the installer prints last on stdout, out of view.
+- Trigger: an installer run that prints many warnings to stderr and then fails.
+- How to confirm: not run. Found while fixing BUG-023.
+- Suggested test: with noisy stderr and a final stdout error line, the reported message includes that stdout line.
+- Status: open
+
+## BUG-069 [low] [likely] Saving server settings can drop a runtime entry whose exited child isn't reaped yet
+- Where: src-tauri/src/app/commands/settings.rs:140 (liveness check `try_wait() == Ok(None)`, the same pattern BUG-021 fixed in the start path)
+- What happens: a child that exited but wasn't reaped by its supervisor looks gone, so update_server_settings can remove its entry. The supervisor then skips its terminal handling (event, on-close backup, `release_child_from_app_lifetime` on Linux). Mostly masked, because the state stays Online/Stopping until the supervisor reaps.
+- Trigger: save settings in the moment between a server's exit and its supervisor's next poll.
+- How to confirm: not run. Found while fixing BUG-021.
+- Suggested test: with an exited but unreaped child, saving settings leaves the entry in place.
+- Status: open
+
+## BUG-070 [medium] [likely] mserve reads the first value of a repeated server.properties key, but Minecraft uses the last
+- Where: src-tauri/src/app/support/server_properties.rs:183 (read_property returns the first non-empty value); used by ensure_rcon_enabled, read_rcon_config and the rcon.port / rcon.password reads
+- What happens: with `enable-rcon=true` followed later by `enable-rcon=false`, mserve sees RCON as on and skips its write, but the server reads `false` and starts with RCON off, so the console and live stats don't work. The same applies to the RCON port and password.
+- Trigger: a server.properties with a key repeated (hand-edited, or merged by a tool).
+- How to confirm: not run. Found while fixing BUG-028.
+- Suggested test: read_property on a file with a repeated key returns the last value.
+- Status: open
+
+## BUG-071 [low] [likely] An editor opened before a start can write back the old RCON port and password
+- Where: src-tauri/src/app/commands/config_files.rs (whole-file save of server.properties); src-tauri/src/app/support/server_properties.rs (ensure_rcon_enabled sets rcon.port / rcon.password on start)
+- What happens: if the server.properties editor loaded the file before a start provisioned RCON, saving it afterwards writes the old (or missing) port and password back. mserve's stored RCON settings then no longer match the file until the next start.
+- Trigger: open the server.properties editor, start the server, then save the editor.
+- How to confirm: not run. Found while fixing BUG-028.
+- Suggested test: a whole-file save keeps the on-disk rcon.port / rcon.password when the edited text still has the values it loaded.
+- Status: open
