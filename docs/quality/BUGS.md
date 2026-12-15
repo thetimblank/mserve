@@ -198,7 +198,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: point the installer at a blocked maven host. The command never resolves. Re-checked 2026-12-12 by reading: loader_install.rs `run_loader_installer` calls `.output()` with no timeout and no kill path. Not run against a stalled host.
   Premise weakened 2026-12-12: NeoForge's installer (neoforged/LegacyInstaller `DownloadUtils.getConnection`) sets `setConnectTimeout(5000)` and `setReadTimeout(5000)` on every connection, so a stalled download fails after 5s instead of hanging. LegacyInstaller is a fork of Forge's installer and keeps its package, so Forge most likely does the same, but Forge's source couldn't be fetched to check. What's left is a hung JVM or processor step, with no known trigger. Consider lowering this to a hardening item.
 - Suggested test: n/a (integration). Wrap with a wait-timeout and kill.
-- Status: open
+- Status: fixed in fix/bug-023 (loader_install tests `hung_installer_is_stopped_after_the_timeout`, `hung_installer_timeout_still_cleans_up_the_fresh_directory`, `failed_installer_reports_its_last_output_lines`)
 
 ## BUG-024 [low] [confirmed] NeoForge installer and Purpur jars are downloaded without the published checksum
 - Where: src-tauri/src/app/commands/modpack.rs:210 (NeoForge installer passes `None`); src-tauri/src/app/commands/providers.rs (resolve_purpur sets no hash)
