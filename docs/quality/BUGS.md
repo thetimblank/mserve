@@ -172,7 +172,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: auto-restart enabled, type `minecraft:stop` in the terminal.
 - How to confirm: Confirmed 2026-12-12: `is_stop_command("minecraft:stop", &["stop"], false)` returns false, and the frontend `isStopCommand` compares the whole word the same way. A real Paper 26.2 server given `minecraft:stop` on its console shut down cleanly with exit code 0, which counts as an unrequested exit.
 - Suggested test: that assertion returns true (strip a `minecraft:` namespace).
-- Status: fixed in fix/bug-020 (tests: `bukkit_servers_also_stop_on_a_namespaced_stop`, `vanilla_and_modded_servers_ignore_a_namespaced_stop`, `stop_matching_ignores_case_slashes_and_padding`, `console_commands_are_sent_without_slashes_or_padding`, `stop_commands_are_matched_with_namespace_or_slash` and `proxy_detection_and_shutdown_commands_by_provider_name` in src-tauri; the `isStopCommand` cases in src/pages/server/server-utils.test.ts)
+- Status: fixed in fix/bug-020 (tests: `bukkit_servers_also_stop_on_a_namespaced_stop`, `vanilla_and_modded_servers_ignore_a_namespaced_stop`, `stop_matching_ignores_case_slashes_and_padding`, `console_commands_are_sent_without_slashes_or_padding`, `stop_commands_are_sent_in_the_providers_spelling`, `stop_commands_are_matched_with_namespace_or_slash` and `proxy_detection_and_shutdown_commands_by_provider_name` in src-tauri; the `isStopCommand` cases in src/pages/server/server-utils.test.ts)
 
 ## BUG-021 [low] [likely] Start can reap an already-exited child and replace the runtime without a terminal event
 - Where: src-tauri/src/app/commands/runtime.rs:687 (already-running check via `child.try_wait()`), :736
