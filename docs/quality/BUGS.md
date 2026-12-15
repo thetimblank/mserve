@@ -255,7 +255,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a `world_nether` or `world_the_end` folder with no level.dat (for example a vanilla-layout leftover, or a folder copied in by hand), backed up and then restored. Bukkit-style dimension folders normally have their own level.dat, so this is rare.
 - How to confirm: Confirmed 2026-12-12 by `world_without_level_dat_is_backed_up_but_never_restored_current_behaviour_possible_bug` in src-tauri/src/app/support/backups/characterization_tests.rs.
 - Suggested test: flip that test. Restore brings the folder back, or the snapshot skips it with the same rule restore uses.
-- Status: open
+- Status: fixed in fix/bug-030 (covered by `world_without_level_dat_is_backed_up_and_restored`, `detect_contents_counts_worlds_by_the_snapshot_rule` and `restore_skips_a_folder_without_level_dat_that_is_not_a_world_name` in src-tauri/src/app/support/backups/characterization_tests.rs)
 
 ## BUG-031 [low] [confirmed] Port reassignment can hand out an already-claimed 65535
 - Where: src-tauri/src/app/commands/runtime.rs:393 (find_next_available_port, the `port < u16::MAX` loop bound)
