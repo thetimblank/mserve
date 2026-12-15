@@ -12,6 +12,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 
 import type { Server, ServerStatus } from '@/data/servers';
+import { cancelBootRecovery } from '@/lib/server-start-recovery';
 import { mapRuntimeStateToStatus, offlineServerStats, startingServerStats } from '@/lib/server-telemetry';
 import type { ServerRuntimeSnapshot } from '@/pages/server/server-types';
 import { getErrorMessage } from './utils';
@@ -44,6 +45,7 @@ export const startServer = async ({
 	setServerStatus,
 	updateServerStats,
 }: ServerControlContext): Promise<boolean> => {
+	cancelBootRecovery(server.id);
 	setServerStatus(server.id, 'starting');
 	updateServerStats(server.id, startingServerStats());
 	try {
@@ -68,6 +70,12 @@ export const startServer = async ({
  * stays `closing` until the `offline` event arrives once the process has exited.
  */
 export const stopServer = async (context: ServerControlContext): Promise<boolean> => {
+	// Crashed and waiting to be retried: there's no process to stop.
+	if (cancelBootRecovery(context.server.id)) {
+		context.setServerStatus(context.server.id, 'offline');
+		context.updateServerStats(context.server.id, offlineServerStats());
+		return true;
+	}
 	context.setServerStatus(context.server.id, 'closing');
 	try {
 		await invoke('stop_server', { directory: context.server.directory });
@@ -84,6 +92,7 @@ export const forceKillServer = async ({
 	setServerStatus,
 	updateServerStats,
 }: ServerControlContext): Promise<boolean> => {
+	cancelBootRecovery(server.id);
 	setServerStatus(server.id, 'closing');
 	try {
 		await invoke('force_kill_server', { directory: server.directory });
@@ -119,6 +128,7 @@ export const sleepServer = async ({ server, setServerStatus }: ServerControlCont
 
 export const restartServer = async (context: ServerControlContext): Promise<boolean> => {
 	const { server, javaExecutable, setServerStatus } = context;
+	cancelBootRecovery(server.id);
 	setServerStatus(server.id, 'closing');
 	try {
 		// The backend stops, waits for exit, then starts again; authoritative state

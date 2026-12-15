@@ -17,7 +17,7 @@ import { resolveServerJavaExecutable } from '@/lib/java-resolution';
 import { setServerJavaInstallation } from '@/lib/java-runtime-service';
 import { scanServerContents } from '@/lib/server-contents';
 import {
-	createResolvedStartRecovery,
+	cancelBootRecovery,
 	createStartRecovery,
 	hasFlaggedBootFailure,
 	noteRecoveryOnline,
@@ -87,7 +87,7 @@ export const useServerRuntime = ({
 	appendTerminalLine,
 }: Args) => {
 	const { user } = useUser();
-	const { runtimes: javaRuntimes, waitForRuntimes } = useJavaRuntimes();
+	const { waitForRuntimes } = useJavaRuntimes();
 	const { ensureJava } = useJavaDownload();
 	const runtimeRef = React.useRef<RuntimeState>(initialRuntimeState());
 	const serverDirectory = server?.directory;
@@ -98,8 +98,8 @@ export const useServerRuntime = ({
 	// miss events) whenever the server's config or stats change.
 	const serverRef = React.useRef(server);
 	serverRef.current = server;
-	const recoveryEnvRef = React.useRef({ globalDefault: user.java_installation_default, javaRuntimes, ensureJava });
-	recoveryEnvRef.current = { globalDefault: user.java_installation_default, javaRuntimes, ensureJava };
+	const recoveryEnvRef = React.useRef({ globalDefault: user.java_installation_default, waitForRuntimes, ensureJava });
+	recoveryEnvRef.current = { globalDefault: user.java_installation_default, waitForRuntimes, ensureJava };
 
 	const showError = React.useCallback(
 		(error: unknown, fallback: string) => {
@@ -134,6 +134,14 @@ export const useServerRuntime = ({
 		runtimeRef.current.startAt = null;
 		updateServerStats(serverId, offlineServerStats());
 	}, [serverId, setServerStatus, updateServerStats]);
+
+	/** Drops a boot-crash retry that hasn't started the server yet; `false` if there is none. */
+	const cancelPendingRetry = React.useCallback(() => {
+		if (!cancelBootRecovery(serverId)) return false;
+		setOfflineState();
+		appendTerminalLine('[system] Start cancelled.');
+		return true;
+	}, [appendTerminalLine, serverId, setOfflineState]);
 
 	/** Like {@link setOfflineState} but parks the server in the `crashed` status
 	 * and records the crash details for the crash panel. */
@@ -306,22 +314,26 @@ export const useServerRuntime = ({
 
 		let unlisten: UnlistenFn | null = null;
 		let active = true;
+		// A recovery the app-wide monitor began before this page opened isn't ours.
+		let handledCrash = false;
 
 		const handleCrash = async (exitCode: number | null, stderrTail: string[]) => {
+			handledCrash = true;
 			const current = serverRef.current;
-			const env = recoveryEnvRef.current;
+			const { recovery } = runtimeRef.current;
+			// Only a retry continues this cycle; any other start begins a new one.
+			runtimeRef.current.recovery = createStartRecovery();
 			const outcome = current
-				? await recoverFromBootCrash(runtimeRef.current.recovery, current, {
-						globalDefault: env.globalDefault,
-						runtimes: env.javaRuntimes,
-						ensureJava: env.ensureJava,
+				? await recoverFromBootCrash(recovery, current, {
+						...recoveryEnvRef.current,
 						updateServer,
 						report: (message) => appendTerminalLine(`[system] ${message}`),
 					})
 				: ({ kind: 'none' } as const);
-			if (!active) return;
+			if (!active || outcome.kind === 'cancelled') return;
 
 			if (outcome.kind === 'retry') {
+				runtimeRef.current.recovery = recovery;
 				setStartingState();
 				try {
 					await startWithJava(outcome.executablePath);
@@ -349,6 +361,7 @@ export const useServerRuntime = ({
 			if (event.payload.directory !== serverDirectory) return;
 			const { state, exitCode, startedAt, serverPort, stderrTail } = event.payload;
 			runtimeRef.current.stateEventSeen = true;
+			cancelBootRecovery(serverId);
 
 			// The supervisor knows the port the server is actually bound to (it may
 			// have been reassigned on start when the configured one was taken).
@@ -380,14 +393,7 @@ export const useServerRuntime = ({
 
 			if (state === 'starting') {
 				// A start this page didn't make (auto-restart, sleep wake) is a new cycle.
-				const current = serverRef.current;
-				if (current && runtimeRef.current.recovery.everRunning) {
-					const env = recoveryEnvRef.current;
-					runtimeRef.current.recovery = createResolvedStartRecovery(current, {
-						globalDefault: env.globalDefault,
-						runtimes: env.javaRuntimes,
-					});
-				}
+				if (runtimeRef.current.recovery.everRunning) runtimeRef.current.recovery = createStartRecovery();
 				if (!runtimeRef.current.startAt) runtimeRef.current.startAt = new Date();
 				setLastCrash(null);
 				setServerStatus(serverId, 'starting');
@@ -431,6 +437,11 @@ export const useServerRuntime = ({
 		return () => {
 			active = false;
 			if (unlisten) unlisten();
+			// Nothing restarts the server once its page is gone, so show the crash.
+			if (handledCrash && cancelBootRecovery(serverId)) {
+				setServerStatus(serverId, 'crashed');
+				updateServerStats(serverId, offlineServerStats());
+			}
 		};
 	}, [
 		appendTerminalLine,
@@ -481,6 +492,7 @@ export const useServerRuntime = ({
 		if (isBusy) return;
 
 		setIsBusy(true);
+		cancelBootRecovery(serverId);
 		setStartingState();
 		appendTerminalLine('[system] Starting server...');
 
@@ -507,6 +519,7 @@ export const useServerRuntime = ({
 		appendTerminalLine,
 		isBusy,
 		serverDirectory,
+		serverId,
 		setIsBusy,
 		setOfflineState,
 		setStartingState,
@@ -518,6 +531,7 @@ export const useServerRuntime = ({
 	const handleStop = React.useCallback(async () => {
 		if (!serverDirectory) return;
 		if (isBusy) return;
+		if (cancelPendingRetry()) return;
 
 		setIsBusy(true);
 		setServerStatus(serverId, 'closing');
@@ -533,7 +547,16 @@ export const useServerRuntime = ({
 		} finally {
 			setIsBusy(false);
 		}
-	}, [appendTerminalLine, isBusy, serverDirectory, serverId, setIsBusy, setOfflineState, setServerStatus]);
+	}, [
+		appendTerminalLine,
+		cancelPendingRetry,
+		isBusy,
+		serverDirectory,
+		serverId,
+		setIsBusy,
+		setOfflineState,
+		setServerStatus,
+	]);
 
 	const handleSleep = React.useCallback(async () => {
 		if (!serverDirectory) return;
@@ -564,6 +587,7 @@ export const useServerRuntime = ({
 		if (isBusy) return;
 
 		setIsBusy(true);
+		cancelBootRecovery(serverId);
 		setServerStatus(serverId, 'closing');
 		appendTerminalLine('[system] Restarting server...');
 
@@ -602,6 +626,7 @@ export const useServerRuntime = ({
 	const handleForceKill = React.useCallback(async () => {
 		if (!serverDirectory) return;
 		if (isBusy) return;
+		if (cancelPendingRetry()) return;
 
 		setIsBusy(true);
 		setServerStatus(serverId, 'closing');
@@ -617,7 +642,17 @@ export const useServerRuntime = ({
 		} finally {
 			setIsBusy(false);
 		}
-	}, [appendTerminalLine, isBusy, serverDirectory, serverId, setIsBusy, setOfflineState, setServerStatus, showError]);
+	}, [
+		appendTerminalLine,
+		cancelPendingRetry,
+		isBusy,
+		serverDirectory,
+		serverId,
+		setIsBusy,
+		setOfflineState,
+		setServerStatus,
+		showError,
+	]);
 
 	const handleTerminalCommandSubmit = React.useCallback(
 		async (event: React.FormEvent<HTMLFormElement>) => {
@@ -632,6 +667,7 @@ export const useServerRuntime = ({
 			appendTerminalLine(`> ${command}`);
 
 			if (isStopCommand(command, server?.provider)) {
+				if (cancelPendingRetry()) return;
 				setServerStatus(serverId, 'closing');
 			}
 
@@ -647,6 +683,7 @@ export const useServerRuntime = ({
 		},
 		[
 			appendTerminalLine,
+			cancelPendingRetry,
 			isBusy,
 			server?.provider,
 			serverDirectory,
