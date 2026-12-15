@@ -58,8 +58,6 @@ fn ram_percent_from_bytes(memory_bytes: u64, configured_ram_gb: Option<f64>) -> 
 /// wildcard (or empty) value means "all interfaces", which loopback reaches.
 fn pinned_server_ip(directory: &std::path::Path) -> Option<String> {
     read_property(directory, "server-ip")
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
         .filter(|value| !matches!(value.as_str(), "0.0.0.0" | "::" | "[::]"))
 }
 

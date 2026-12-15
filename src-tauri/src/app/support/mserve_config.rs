@@ -1052,13 +1052,12 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn telemetry_port_is_the_one_the_server_listens_on() {
+    fn telemetry_port_follows_the_effective_server_port() {
         let dir = tempfile::tempdir().unwrap();
         for (properties, port) in [
             ("server-port=25565\nserver-port=25570\n", 25570),
-            // Minecraft falls back to its default for a value it can't parse,
-            // and it doesn't trim, so a trailing space is one.
-            ("server-port=25570 \n", 25565),
+            // mserve ignores the space, although Minecraft doesn't.
+            ("server-port=25570 \n", 25570),
             ("Server-Port=25570\n", 25565),
         ] {
             std::fs::write(dir.path().join("server.properties"), properties).unwrap();

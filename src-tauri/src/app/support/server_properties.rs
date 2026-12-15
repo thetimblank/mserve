@@ -234,10 +234,17 @@ fn property_value(text: &str, key: &str) -> Option<String> {
         .map(|(_, value)| value)
 }
 
-/// Reads a single non-empty property value from `server.properties`, exactly as
-/// the server sees it (see [`property_value`]). Minecraft doesn't trim before it
-/// parses a number or boolean, so callers shouldn't either.
+/// Reads a single non-empty property value from `server.properties`, without
+/// the whitespace around it. Minecraft does keep that whitespace (`25570 ` is no
+/// number to it), but mserve deliberately tolerates it.
 pub(in crate::app) fn read_property(directory: &Path, key: &str) -> Option<String> {
+    let value = read_untrimmed_property(directory, key)?;
+    Some(value.trim().to_string()).filter(|value| !value.is_empty())
+}
+
+/// Like [`read_property`], but exactly the value the server sees. For the keys
+/// mserve itself sets, where it has to notice a value the server would reject.
+fn read_untrimmed_property(directory: &Path, key: &str) -> Option<String> {
     let bytes = fs::read(properties_path(directory)).ok()?;
     let (text, _) = decode_properties(&bytes).ok()?;
     property_value(&text, key).filter(|value| !value.is_empty())
@@ -246,15 +253,16 @@ pub(in crate::app) fn read_property(directory: &Path, key: &str) -> Option<Strin
 /// Reads an already-provisioned RCON config from `server.properties` without
 /// modifying anything. Used to adopt servers we did not start.
 pub(in crate::app) fn read_rcon_config(directory: &Path) -> Option<RconConfig> {
-    let enabled = read_property(directory, "enable-rcon")
+    let enabled = read_untrimmed_property(directory, "enable-rcon")
         .is_some_and(|value| value.eq_ignore_ascii_case("true"));
     if !enabled {
         return None;
     }
-    let port = read_property(directory, "rcon.port")
+    let port = read_untrimmed_property(directory, "rcon.port")
         .and_then(|value| value.parse::<u16>().ok())
         .filter(|port| *port > 0)?;
-    let password = read_property(directory, "rcon.password").filter(|value| !value.is_empty())?;
+    let password =
+        read_untrimmed_property(directory, "rcon.password").filter(|value| !value.is_empty())?;
     Some(RconConfig { port, password })
 }
 
@@ -342,14 +350,14 @@ pub(in crate::app) fn keep_managed_properties(
 /// effective config. The file is created if it does not exist yet (the server
 /// fills in the remaining defaults on first launch).
 pub(in crate::app) fn ensure_rcon_enabled(directory: &Path) -> Result<RconConfig, String> {
-    let existing_port = read_property(directory, "rcon.port")
+    let existing_port = read_untrimmed_property(directory, "rcon.port")
         .and_then(|value| value.parse::<u16>().ok())
         .filter(|port| *port > 0);
     let existing_password =
-        read_property(directory, "rcon.password").filter(|value| !value.is_empty());
-    let enabled = read_property(directory, "enable-rcon")
+        read_untrimmed_property(directory, "rcon.password").filter(|value| !value.is_empty());
+    let enabled = read_untrimmed_property(directory, "enable-rcon")
         .is_some_and(|value| value.eq_ignore_ascii_case("true"));
-    let broadcast_silenced = read_property(directory, "broadcast-rcon-to-ops")
+    let broadcast_silenced = read_untrimmed_property(directory, "broadcast-rcon-to-ops")
         .is_some_and(|value| value.eq_ignore_ascii_case("false"));
 
     let port = existing_port.unwrap_or_else(free_loopback_port);
@@ -570,7 +578,7 @@ pub(in crate::app) fn ensure_default_motd(directory: &Path, motd: &str) -> Resul
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
         Err(_) => return Ok(false),
     }
-    if read_property(directory, "motd").is_some() {
+    if read_untrimmed_property(directory, "motd").is_some() {
         return Ok(false);
     }
     apply_properties(directory, &[("motd", escape_property_value(motd))])?;
@@ -917,7 +925,8 @@ mod tests {
     }
 
     // The expected values in the parsing tests below are what a real
-    // `java.util.Properties` returns for the same text.
+    // `java.util.Properties` returns for the same text, except that mserve
+    // ignores whitespace around a value.
 
     #[test]
     fn the_last_value_of_a_repeated_key_wins() {
@@ -937,11 +946,22 @@ mod tests {
     }
 
     #[test]
-    fn trailing_whitespace_belongs_to_the_value() {
-        assert_eq!(
-            read_from(b"level-name = world \r\n", "level-name").unwrap(),
-            "world "
-        );
+    fn whitespace_around_a_value_is_ignored_on_read() {
+        for content in [
+            &b"level-name = world \t\r\n"[..],
+            b"level-name=\\ world\\ \n",
+        ] {
+            assert_eq!(read_from(content, "level-name").unwrap(), "world");
+        }
+    }
+
+    #[test]
+    fn a_deliberately_blank_motd_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = properties_path(dir.path());
+        fs::write(&path, "motd=\\ \n").unwrap();
+        assert!(!ensure_default_motd(dir.path(), "Survival").unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "motd=\\ \n");
     }
 
     #[test]
@@ -1060,14 +1080,16 @@ mod tests {
         let path = properties_path(dir.path());
         fs::write(
             &path,
-            "enable-rcon=true \nrcon.port=25580 \nrcon.password=pw\nbroadcast-rcon-to-ops=false\n",
+            "enable-rcon=true \nrcon.port=25580 \nrcon.password=pw \nbroadcast-rcon-to-ops=false\n",
         )
         .unwrap();
         assert!(read_rcon_config(dir.path()).is_none());
         let config = ensure_rcon_enabled(dir.path()).unwrap();
+        // The space is part of the password the server checks.
+        assert_eq!(config.password, "pw ");
         let written = fs::read_to_string(&path).unwrap();
         assert!(written.starts_with(&format!(
-            "enable-rcon=true\nrcon.port={}\nrcon.password=pw\n",
+            "enable-rcon=true\nrcon.port={}\nrcon.password=pw \n",
             config.port
         )));
     }
