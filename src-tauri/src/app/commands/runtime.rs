@@ -1,16 +1,16 @@
 use super::super::support::playit;
 use super::super::support::wait_for_auto_backup;
 use super::super::support::{
-    ALL_INTERFACES, AutoRamPlan, HeapSettings, OnlinePlayers, RconClient, ServerFootprint,
-    can_bind_port, emit_output_reader, emit_system_line, ensure_rcon_enabled, format_ram_label,
-    get_runtime_config, infer_provider_version, is_auto_ram_mode, is_rcon_managed, is_restoring,
-    isolate_in_own_process_group, kill_child_process_group, kill_process_tree, listen_ips_overlap,
-    next_generation, no_window_command, offline_state_event, other_servers_heap_gb,
-    patch_mserve_json, pid_listening_on_port, plan_auto_ram, probe_port, query_online_players,
-    read_footprint, read_rcon_config, release_child_from_app_lifetime, remove_if_current,
-    resolve_listen_ip, resolve_telemetry_target, server_key, set_server_port, spawn_supervisor,
-    state_event, stop_request, terminate_runtime, tie_child_to_app_lifetime, total_memory_gb,
-    wait_for_port_release, write_stdin_line,
+    ALL_INTERFACES, AutoRamPlan, HeapSettings, OnlinePlayers, ProxyKind, RconClient,
+    ServerFootprint, can_bind_port, emit_output_reader, emit_system_line, ensure_rcon_enabled,
+    format_ram_label, get_runtime_config, infer_provider_version, is_auto_ram_mode,
+    is_rcon_managed, is_restoring, isolate_in_own_process_group, kill_child_process_group,
+    kill_process_tree, listen_ips_overlap, next_generation, no_window_command, offline_state_event,
+    other_servers_heap_gb, patch_mserve_json, pid_listening_on_port, plan_auto_ram, probe_port,
+    query_online_players, read_footprint, read_rcon_config, release_child_from_app_lifetime,
+    remove_if_current, resolve_listen_ip, resolve_telemetry_target, server_key, set_server_port,
+    spawn_supervisor, state_event, stop_request, terminate_runtime, tie_child_to_app_lifetime,
+    total_memory_gb, wait_for_port_release, write_stdin_line,
 };
 use super::super::{
     LifecycleState, RuntimeServerConfig, RuntimeState, ServerRuntime, ServerRuntimeSnapshot,
@@ -401,12 +401,7 @@ fn ensure_java_executable_exists(java_executable: &str) -> Result<(), String> {
 /// True for proxy software (Velocity/BungeeCord/Waterfall), which has no RCON,
 /// no in-game TPS, and only answers a status ping.
 fn provider_is_proxy(config: &RuntimeServerConfig) -> bool {
-    let name = config
-        .provider
-        .as_ref()
-        .map(|provider| provider.name.to_lowercase())
-        .unwrap_or_default();
-    name.contains("velocity") || name.contains("bungee") || name.contains("waterfall")
+    ProxyKind::from_provider_name(config.provider_name()).is_some()
 }
 
 /// Console commands that shut a server down, per provider; the first is the one
@@ -804,7 +799,7 @@ pub(in crate::app) fn start_server_internal(
     ensure_java_executable_exists(&java_executable)?;
     let (host, configured_port) = resolve_telemetry_target(&config, &directory_path);
     let is_proxy = provider_is_proxy(&config);
-    let listen_ip = resolve_listen_ip(&directory_path, is_proxy, &host);
+    let listen_ip = resolve_listen_ip(&directory_path, config.provider_name(), &host);
     let auto_ram = read_auto_ram_inputs(&directory_path, &config, &java_executable);
     let generation = next_generation();
     wait_for_supervisor_reap(&processes, &key, REAP_WAIT);
@@ -1731,7 +1726,7 @@ fn register_external(
         generation,
         LifecycleState::RunningExternal,
     );
-    runtime.listen_ip = resolve_listen_ip(directory_path, runtime.is_proxy, &runtime.host);
+    runtime.listen_ip = resolve_listen_ip(directory_path, config.provider_name(), &runtime.host);
     // With RCON off for this server, mserve never connects to it, even when the
     // user turned it back on in server.properties for their own tools.
     if !runtime.is_proxy && config.rcon_enabled() {
@@ -1776,7 +1771,7 @@ fn get_server_runtime_blocking(
     }
     let config = get_runtime_config(&directory_path).unwrap_or_default();
     let (host, server_port) = resolve_telemetry_target(&config, &directory_path);
-    let listen_ip = resolve_listen_ip(&directory_path, provider_is_proxy(&config), &host);
+    let listen_ip = resolve_listen_ip(&directory_path, config.provider_name(), &host);
 
     // Guard against false adoption: clean-slate servers all default to port
     // 25565, so a probe of *this* server's port may actually hit a *different*
