@@ -479,7 +479,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: two servers over their storage limit whose automatic backups fail close together.
 - How to confirm: Confirmed 2026-12-15: sent storage-limit failures for two servers through the app-wide monitor with a real sonner `Toaster`. The second toast replaced the first. Other backup failures use a per-server id, and both stayed. Two places use the shared id: server-runtime-monitor.tsx and use-server-backup-actions.ts (manual backup). The restore toast now has its own id (`restore-storage-limit`), also shared between servers. The id in server-backups-tab.tsx is a form field, not a toast.
 - Suggested test: storage-limit toasts for two different servers use different ids.
-- Status: open
+- Status: fixed in fix/bug-058 (tests: `shows one storage limit toast per server, under the id manual backups use (BUG-058)` in src/components/server-runtime-monitor.test.tsx; `keeps the storage limit toasts of two servers apart (BUG-058)` in src/pages/server/hooks/use-server-backup-actions.test.tsx)
 
 ## BUG-059 [medium] [confirmed] A proxy's real port is never read from velocity.toml or config.yml
 - Where: src-tauri/src/app/support/mserve_config.rs:330 (detect_default_telemetry_port reads only `server-port` from server.properties, falling back to 25565)

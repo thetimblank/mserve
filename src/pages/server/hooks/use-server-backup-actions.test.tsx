@@ -21,14 +21,16 @@ import { useServerBackupActions } from './use-server-backup-actions';
 const STORAGE_LIMIT_ERROR =
 	'Backup storage limit exceeded: the server contents are larger than the configured storage limit.';
 
-const makeServer = (): Server =>
-	buildCreatedServer(createDefaultServerSetupForm(), { id: 'srv', file: 'server.jar', directory: 'C:/servers/srv' });
+const makeServer = (id: string): Server => ({
+	...buildCreatedServer(createDefaultServerSetupForm(), { id, file: 'server.jar', directory: `C:/servers/${id}` }),
+	name: `Server ${id}`,
+});
 
-const renderActions = () =>
+const renderActions = (id = 'srv') =>
 	renderHook(() =>
 		useServerBackupActions({
-			server: makeServer(),
-			serverId: 'srv',
+			server: makeServer(id),
+			serverId: id,
 			isBusy: false,
 			setIsBusy: vi.fn(),
 			updateServer: vi.fn(),
@@ -56,10 +58,10 @@ describe('useServerBackupActions', () => {
 			string,
 			{ description?: string; id?: string },
 		];
-		expect(title).toBe('Restore stopped. Nothing was changed.');
+		expect(title).toBe('Server srv: restore stopped. Nothing was changed.');
 		expect(`${title} ${options.description}`).not.toContain('\u2014');
 		// Not the backup toasts' id: sonner would carry this description over.
-		expect(options.id).toBe('restore-storage-limit');
+		expect(options.id).toBe('restore-storage-limit-srv');
 		return options.description;
 	};
 
@@ -87,9 +89,31 @@ describe('useServerBackupActions', () => {
 
 		await act(() => result.current.handleCreateBackup());
 
-		expect(toastMock.error).toHaveBeenCalledWith(STORAGE_LIMIT_ERROR, {
+		expect(toastMock.error).toHaveBeenCalledWith(`Server srv: backup failed. ${STORAGE_LIMIT_ERROR}`, {
 			duration: Infinity,
-			id: 'backup-storage-limit',
+			id: 'backup-storage-limit-srv',
 		});
+	});
+
+	it('keeps the storage limit toasts of two servers apart (BUG-058)', async () => {
+		const refuse = () => {
+			throw STORAGE_LIMIT_ERROR;
+		};
+		mockInvoke('create_server_backup', refuse);
+		mockInvoke('restore_server_backup', refuse);
+
+		for (const id of ['a', 'b']) {
+			const { result } = renderActions(id);
+			await act(() => result.current.handleCreateBackup());
+			await act(() => result.current.handleRestoreBackup(`C:/servers/${id}/.backups/one`));
+		}
+
+		const calls = toastMock.error.mock.calls as unknown as [string, { id: string }][];
+		expect(calls.map(([title, { id }]) => [title.split(':')[0], id])).toEqual([
+			['Server a', 'backup-storage-limit-a'],
+			['Server a', 'restore-storage-limit-a'],
+			['Server b', 'backup-storage-limit-b'],
+			['Server b', 'restore-storage-limit-b'],
+		]);
 	});
 });

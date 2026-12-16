@@ -53,7 +53,11 @@ import type {
 	ServerRuntimeStateEvent,
 	ServerTelemetryEvent,
 } from '@/pages/server/server-types';
-import { BACKUP_STORAGE_LIMIT_ERROR_PREFIX, notifyDeletedBackups } from '@/pages/server/server-utils';
+import {
+	BACKUP_STORAGE_LIMIT_ERROR_PREFIX,
+	backupStorageLimitToastOptions,
+	notifyDeletedBackups,
+} from '@/pages/server/server-utils';
 
 export const ServerRuntimeMonitor: React.FC = () => {
 	const { servers, setServerStatus, updateServer, updateServerStats } = useServers();
@@ -309,7 +313,7 @@ export const ServerRuntimeMonitor: React.FC = () => {
 				toast.error(
 					`${server.name}: auto backup failed. ${error}`,
 					error.startsWith(BACKUP_STORAGE_LIMIT_ERROR_PREFIX)
-						? { duration: Infinity, id: 'backup-storage-limit' }
+						? backupStorageLimitToastOptions(server.id)
 						: { id: `auto-backup-failed-${server.id}` },
 				);
 				return;

@@ -3,7 +3,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { isStoppedStatus, type Server, type ServerUpdate } from '@/data/servers';
 import type { AutoBackupMode, BackupPolicy, BackupScopeItem } from '@/lib/mserve-schema';
-import { BACKUP_STORAGE_LIMIT_ERROR_PREFIX, getBackupNameFromPath, notifyDeletedBackups } from '../server-utils';
+import {
+	BACKUP_STORAGE_LIMIT_ERROR_PREFIX,
+	backupStorageLimitToastOptions,
+	getBackupNameFromPath,
+	notifyDeletedBackups,
+} from '../server-utils';
 import type { CreateServerBackupResult, RestoreServerBackupResult } from '../server-types';
 import { getErrorMessage } from '@/lib/utils';
 import { DEFAULT_AUTO_BACKUP_INTERVAL_MINUTES, DEFAULT_STORAGE_LIMIT_GB } from '@/lib/mserve-consts';
@@ -15,7 +20,7 @@ const isBackupStorageLimitError = (message: string) => message.startsWith(BACKUP
  * the current server taken first) can't fit the storage limit. The only
  * storage limit errors `restore_server_backup` returns come from that snapshot.
  */
-const RESTORE_STORAGE_LIMIT_TITLE = 'Restore stopped. Nothing was changed.';
+const RESTORE_STORAGE_LIMIT_TITLE = 'restore stopped. Nothing was changed.';
 
 /**
  * Why the restore was refused and what helps. Retention already deletes
@@ -99,7 +104,7 @@ export const useServerBackupActions = ({
 			} catch (err) {
 				const message = getErrorMessage(err, 'Failed to create backup.');
 				if (isBackupStorageLimitError(message)) {
-					toast.error(message, { duration: Infinity, id: 'backup-storage-limit' });
+					toast.error(`${server.name}: backup failed. ${message}`, backupStorageLimitToastOptions(server.id));
 					return;
 				}
 				showError(err, 'Failed to create backup.');
@@ -262,12 +267,12 @@ export const useServerBackupActions = ({
 					if (loadingToastId !== undefined) {
 						toast.dismiss(loadingToastId);
 					}
-					toast.error(RESTORE_STORAGE_LIMIT_TITLE, {
+					toast.error(`${server.name}: ${RESTORE_STORAGE_LIMIT_TITLE}`, {
 						description: buildRestoreStorageLimitDescription(message),
 						duration: Infinity,
 						// Its own id: sonner merges same-id toasts, so the backup
 						// storage limit toasts would keep this description.
-						id: 'restore-storage-limit',
+						id: `restore-storage-limit-${server.id}`,
 					});
 					return;
 				}
