@@ -9,12 +9,13 @@ type JavaRuntimesContextValue = {
 	scannedCandidates: number;
 	isLoading: boolean;
 	error: string | null;
-	/** Re-runs detection; resolves to the fresh list. */
+	/** Re-runs detection; resolves to the fresh list (a newer scan's, if one starts meanwhile). */
 	rescan: () => Promise<JavaRuntimeInfo[]>;
 	/**
 	 * Resolves to the detected runtimes, waiting for a detection in flight (the
 	 * startup scan or a rescan). Start sites use this so a click during the scan
-	 * doesn't see an empty list and offer a download.
+	 * doesn't see an empty list and offer a download. After a failed detection,
+	 * each call tries one more.
 	 */
 	waitForRuntimes: () => Promise<JavaRuntimeInfo[]>;
 };
@@ -33,33 +34,41 @@ export const JavaRuntimesProvider: React.FC<{ children: React.ReactNode }> = ({ 
 	const [scannedCandidates, setScannedCandidates] = React.useState(0);
 	const [isLoading, setIsLoading] = React.useState(true);
 	const [error, setError] = React.useState<string | null>(null);
-	// The most recently started detection (startup scan or rescan).
+	// The current detection: the most recently started scan. Only it sets the state.
 	const detectionRef = React.useRef<Promise<JavaRuntimeInfo[]> | null>(null);
+	const detectionFailedRef = React.useRef(false);
 
 	const rescan = React.useCallback(() => {
-		const detection = (async () => {
-			setIsLoading(true);
-			setError(null);
-			try {
-				const result = await detectJavaRuntimes();
+		setIsLoading(true);
+		setError(null);
+		detectionFailedRef.current = false;
+		const detection: Promise<JavaRuntimeInfo[]> = detectJavaRuntimes().then(
+			(result) => {
+				// Superseded by a newer scan: hand its callers that one's list.
+				if (detectionRef.current !== detection) return detectionRef.current ?? [];
 				setRuntimes(result.runtimes);
 				setWarnings(result.errors);
 				setScannedCandidates(result.scannedCandidates);
-				return result.runtimes;
-			} catch (err) {
-				const message = getErrorMessage(err, 'Failed to detect Java runtimes.');
-				setError(message);
-				setRuntimes([]);
-				return [];
-			} finally {
 				setIsLoading(false);
-			}
-		})();
+				return result.runtimes;
+			},
+			(err) => {
+				if (detectionRef.current !== detection) return detectionRef.current ?? [];
+				detectionFailedRef.current = true;
+				setError(getErrorMessage(err, 'Failed to detect Java runtimes.'));
+				setRuntimes([]);
+				setIsLoading(false);
+				return [];
+			},
+		);
 		detectionRef.current = detection;
 		return detection;
 	}, []);
 
-	const waitForRuntimes = React.useCallback(() => detectionRef.current ?? rescan(), [rescan]);
+	const waitForRuntimes = React.useCallback(
+		() => (detectionRef.current && !detectionFailedRef.current ? detectionRef.current : rescan()),
+		[rescan],
+	);
 
 	React.useEffect(() => {
 		void rescan();

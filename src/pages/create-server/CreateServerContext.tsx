@@ -184,7 +184,7 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 	const providerChoiceRef = React.useRef<ProviderChoice | null>(null);
 	// The storage limit is prefilled from the drive until the user picks one.
 	const [storageLimitTouched, setStorageLimitTouched] = React.useState(false);
-	const { runtimes: javaRuntimes } = useJavaRuntimes();
+	const { waitForRuntimes } = useJavaRuntimes();
 
 	React.useEffect(() => {
 		const configuredRootPath = user.servers_root_path.trim();
@@ -420,17 +420,14 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 				// Forge/NeoForge installers need a Java runtime; hand over the one picked
 				// on the version slide, else the newest detected (the backend errors
 				// clearly when it's required but missing).
-				const javaExecutable =
-					form.java_installation.trim() ||
-					([...javaRuntimes].sort((a, b) => b.majorVersion - a.majorVersion)[0]?.executablePath ??
-						null);
-
-				const installPromise = installModrinthModpack({
-					directory,
-					version: modpack.version,
-					javaExecutable,
-					installId,
-				});
+				const installPromise = (async () =>
+					installModrinthModpack({
+						directory,
+						version: modpack.version,
+						javaExecutable:
+							form.java_installation.trim() || ((await waitForRuntimes())[0]?.executablePath ?? null),
+						installId,
+					}))();
 
 				const installed = await toast
 					.promise(installPromise, {
@@ -500,17 +497,17 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 		if (form.provider && createServerRunsInstaller(form.provider, form.file)) {
 			const picked = form.provider;
 			const displayName = getProviderDisplayName(picked.name);
-			// The installer runs on the Java the server will start with.
-			const java = resolveServerJavaExecutable({
-				provider: picked,
-				javaInstallation: form.java_installation,
-				globalDefault: user.java_installation_default,
-				runtimes: javaRuntimes,
-			});
 
 			setIsSubmitting(true);
 			try {
 				const createPromise = (async () => {
+					// The installer runs on the Java the server will start with.
+					const java = resolveServerJavaExecutable({
+						provider: picked,
+						javaInstallation: form.java_installation,
+						globalDefault: user.java_installation_default,
+						runtimes: await waitForRuntimes(),
+					});
 					const installed = await installLoaderServer({
 						directory,
 						provider: picked,
@@ -673,12 +670,12 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 		addServer,
 		form,
 		isResolvingServersRootPath,
-		javaRuntimes,
 		modpack,
 		serverName,
 		servers,
 		serversRootPath,
 		user.java_installation_default,
+		waitForRuntimes,
 	]);
 
 	// `isSubmitting` only disables the button after a re-render, and the run sets
