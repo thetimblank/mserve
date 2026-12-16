@@ -35,10 +35,6 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde::de::{MapAccess, Visitor};
 
-// --------------------------------------------------------------------------
-// skip / serialization plumbing
-// --------------------------------------------------------------------------
-
 /// Prints a loud SKIP and returns from the calling test — or panics when
 /// `MSERVE_E2E_REQUIRE=1`, so a CI run that meant to boot servers can't pass by
 /// skipping everything.
@@ -89,10 +85,6 @@ fn serial_guard() -> std::sync::MutexGuard<'static, ()> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
-
-// --------------------------------------------------------------------------
-// prerequisites & small utilities
-// --------------------------------------------------------------------------
 
 /// Resolves a usable `java` executable, or `None` when the host has no JVM
 /// configured for the matrix (the caller decides skip vs. fail).
@@ -183,10 +175,6 @@ fn download_cached(client: &reqwest::blocking::Client, url: &str, file_name: &st
     std::fs::write(&path, &bytes).expect("write jar");
     path
 }
-
-// --------------------------------------------------------------------------
-// jar resolution (mirrors the app's provider sources)
-// --------------------------------------------------------------------------
 
 const FILL_BASE: &str = "https://fill.papermc.io/v3";
 
@@ -336,10 +324,6 @@ fn resolve_vanilla_jar(
     None
 }
 
-// --------------------------------------------------------------------------
-// server directory + process control
-// --------------------------------------------------------------------------
-
 struct RunningServer {
     child: Child,
     dir: PathBuf,
@@ -427,8 +411,8 @@ fn boot_server(java: &Path, jar: &Path, case: &str) -> RunningServer {
     )
     .expect("write server.properties");
 
-    // Velocity ignores server.properties — it binds the port from velocity.toml
-    // (defaulting to 25577). Pin it to our ephemeral port so the online probe and
+    // Velocity ignores server.properties — it binds the port from velocity.toml.
+    // Pin it to our ephemeral port so the online probe and
     // SLP target the address the proxy actually listens on. Non-proxy servers
     // simply ignore this file. Velocity migrates a stale config-version in place,
     // preserving `bind`, so this stays correct across Velocity releases.
@@ -528,10 +512,6 @@ fn wait_for_tps(server: &mut RunningServer, commands: &[&str], timeout: Duration
         std::thread::sleep(Duration::from_secs(2));
     }
 }
-
-// --------------------------------------------------------------------------
-// minimal SLP + RCON clients (the matrix asserts the real protocol replies)
-// --------------------------------------------------------------------------
 
 fn encode_varint(mut value: u32) -> Vec<u8> {
     let mut out = Vec::new();
@@ -681,10 +661,6 @@ fn assert_boots_with_tps(case: &str, jar: PathBuf, java: PathBuf, tps_commands: 
     );
 }
 
-// --------------------------------------------------------------------------
-// the matrix
-// --------------------------------------------------------------------------
-
 #[test]
 #[ignore = "real-server E2E; run with --ignored"]
 fn paper_boots_online_and_reports_tps() {
@@ -803,10 +779,7 @@ fn bogus_jar_exits_nonzero() {
     assert!(!status.success(), "a bogus jar should exit non-zero");
 }
 
-// --------------------------------------------------------------------------
-// unit coverage for the resolver/parse helpers (run in the fast suite)
-// --------------------------------------------------------------------------
-
+// Unit coverage for the resolver/parse helpers, run in the fast suite.
 #[cfg(test)]
 mod helper_tests {
     use super::*;

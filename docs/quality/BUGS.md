@@ -825,3 +825,11 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: not run. Found by reading while fixing BUG-044.
 - Suggested test: when the reload fails, only ports that were not permanent before are removed again, or the error says the rule will apply later.
 - Status: open
+
+## BUG-102 [low] [likely] A failed Force Kill of an externally started server still shows it as offline
+- Where: src-tauri/src/app/commands/runtime.rs (force_kill_server_blocking, the adopted-server path), src/lib/server-controls.ts (forceKillServer sets `offline` in its catch)
+- What happens: when `kill_process_tree` returns an error, the runtime entry is removed and `offline` is emitted anyway, although the server still runs. The comment there calls the record stale "either way", which only holds when the kill worked or nothing was listening. The user gets the error toast next to an offline status until the next runtime query adopts the server again.
+- Trigger: on Windows, start a server as administrator outside mserve, let mserve adopt it, then click Force Kill from a non-elevated mserve (`taskkill` is denied).
+- How to confirm: not run. Found by reading while cleaning up comments.
+- Suggested test: when the kill fails, the runtime entry stays and no offline event is emitted.
+- Status: open

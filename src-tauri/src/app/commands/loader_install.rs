@@ -21,10 +21,6 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 /// hung JVM or processor step can't block the wizard forever.
 const LOADER_INSTALLER_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
-// ---------------------------------------------------------------------------
-// Shared with the modpack installer
-// ---------------------------------------------------------------------------
-
 pub(in crate::app) struct LoaderInstall {
     pub(in crate::app) provider_name: String,
     pub(in crate::app) loader_version: String,
@@ -208,10 +204,6 @@ pub(in crate::app) fn install_into_fresh_directory<T>(
     }
     result
 }
-
-// ---------------------------------------------------------------------------
-// Command
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

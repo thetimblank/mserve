@@ -1397,7 +1397,6 @@ fn restart_server_blocking(
 ) -> Result<String, String> {
     let key = server_key(&directory);
 
-    // Signal a graceful stop on the running process (if any).
     let stopping = {
         let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
         match guard.get_mut(&key) {

@@ -104,10 +104,9 @@ fn backs_up_on_close(ever_online: bool, force_killed: bool) -> bool {
 }
 
 /// Pure decision: should the backend auto-restart this exited server? Restarts
-/// apply to any *unrequested* close (crash or clean exit) — matching the old
-/// frontend behavior — but only once the run reached `online` (so boot failures
-/// like a wrong Java version fall through to the frontend step-down retry) and
-/// only while under the crash-loop cap.
+/// apply to any *unrequested* close (crash or clean exit), but only once the run
+/// reached `online` (so boot failures like a wrong Java version fall through to
+/// the frontend step-down retry) and only while under the crash-loop cap.
 fn should_auto_restart(
     auto_restart: bool,
     requested: bool,
@@ -149,7 +148,6 @@ fn maybe_auto_restart(
     processes: &Arc<Mutex<HashMap<String, ServerRuntime>>>,
     app: &tauri::AppHandle,
 ) {
-    // Only unrequested closes of a server that reached online are candidates.
     if !(outcome.auto_restart && !outcome.requested && outcome.ever_online) {
         return;
     }
@@ -394,7 +392,7 @@ pub(in crate::app) fn spawn_supervisor(
         let mut next_interval_check = Instant::now();
 
         loop {
-            // ---- Phase 1: brief lock — read a snapshot and detect process exit.
+            // Phase 1: brief lock — read a snapshot and detect process exit.
             let phase1 = {
                 let Ok(mut guard) = processes.lock() else {
                     return;
@@ -518,9 +516,8 @@ pub(in crate::app) fn spawn_supervisor(
                 Phase1::Stop => return,
                 Phase1::Terminal(outcome) => {
                     let directory = outcome.event.directory.clone();
-                    // A boot failure has nothing new to save, and a force-kill left
-                    // the world unsaved. Claim the backup slot before announcing the
-                    // exit, so a restart can't start a JVM under the copy.
+                    // Claim the backup slot before announcing the exit, so a restart
+                    // can't start a JVM under the copy.
                     let back_up = backs_up_on_close(outcome.ever_online, outcome.force_killed);
                     let early_claim = back_up.then(|| try_claim_auto_backup(&directory)).flatten();
                     let _ = app.emit("server-runtime-state", outcome.event.clone());
@@ -592,7 +589,7 @@ pub(in crate::app) fn spawn_supervisor(
                 Phase1::Continue(snapshot) => snapshot,
             };
 
-            // ---- Phase 2: slow work without the lock — probe + sample.
+            // Phase 2: slow work without the lock — probe + sample.
             let accepting = probe_port(&snapshot.host, snapshot.server_port, PROBE_TIMEOUT);
             let status: StatusPingResult = if accepting {
                 collect_status_ping(&snapshot.host, snapshot.server_port, PING_TIMEOUT)
@@ -656,7 +653,6 @@ pub(in crate::app) fn spawn_supervisor(
                 None
             };
 
-            // ---- Idle tracking for sleep mode (owned, non-proxy, online only).
             let now = Instant::now();
             if snapshot.sleep_enabled
                 && !snapshot.is_proxy
@@ -697,7 +693,7 @@ pub(in crate::app) fn spawn_supervisor(
                     .to_std()
                     .is_ok_and(|elapsed| elapsed >= STARTING_WARNING_AFTER);
 
-            // ---- Phase 3: brief lock — write back state/sample, prepare events.
+            // Phase 3: brief lock — write back state/sample, prepare events.
             let mut state_change: Option<ServerRuntimeStateEvent> = None;
             let mut sleep_initiated = false;
             let mut sleep_stop_write = None;

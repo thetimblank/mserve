@@ -31,8 +31,8 @@ struct MserveProvider {
 struct InitServerPayload {
     directory: String,
     create_directory_if_missing: bool,
-    /// True when the directory was pre-populated (modpack install): the jar is
-    /// already in place and existing content (e.g. an overrides-provided
+    /// True when the directory was pre-populated (modpack or loader install): the
+    /// jar is already in place and existing content (e.g. an overrides-provided
     /// server.properties) is expected rather than a conflict.
     #[serde(default)]
     adopt_existing_directory: bool,
@@ -984,7 +984,6 @@ fn size_main_window_for_display(app: &tauri::App) {
 fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     size_main_window_for_display(app);
 
-    // Open the telemetry time-series database in the app data dir.
     if let Ok(data_dir) = app.path().app_data_dir()
         && let Err(err) = support::init_telemetry_store(&data_dir.join("telemetry.db"))
     {
@@ -1019,7 +1018,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
 /// Installs a lightweight stderr tracing subscriber so the in-process playit agent's
 /// diagnostics (control-server connect / auth / registration) are visible when the
-/// app is run from a console (`npm run dev`). Quiet by default — global `warn` plus
+/// app is run from a console (`npm run tauri dev`). Quiet by default — global `warn` plus
 /// `info` for the playit crates — and fully overridable via the `RUST_LOG` env var.
 fn init_tracing() {
     use tracing_subscriber::EnvFilter;
