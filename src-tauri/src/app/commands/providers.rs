@@ -21,10 +21,6 @@ const MAX_RESOLVE_WORKERS: usize = 16;
 /// Timeout for metadata/API lookups (not file downloads).
 pub(in crate::app) const API_TIMEOUT: Duration = Duration::from_secs(30);
 
-// ---------------------------------------------------------------------------
-// HTTP helpers
-// ---------------------------------------------------------------------------
-
 pub(in crate::app) fn fetch_text(
     client: &reqwest::blocking::Client,
     url: &str,
@@ -38,10 +34,6 @@ pub(in crate::app) fn fetch_text(
     }
     response.text().map_err(|err| err.to_string())
 }
-
-// ---------------------------------------------------------------------------
-// Disk cache
-// ---------------------------------------------------------------------------
 
 fn cache_path(name: &str) -> Option<PathBuf> {
     scratch_dir("provider-cache").ok().map(|dir| dir.join(name))
@@ -98,10 +90,6 @@ pub(in crate::app) fn fetch_cached(
         Err(err) => read_cache_any(cache_name).ok_or(err),
     }
 }
-
-// ---------------------------------------------------------------------------
-// PaperMC Fill v3 (paper / folia / velocity)
-// ---------------------------------------------------------------------------
 
 /// A JSON object kept in document order, instead of letting `serde_json`'s
 /// `BTreeMap` re-sort the keys (the Fill `versions` object lists families
@@ -280,10 +268,6 @@ fn resolve_fill(
         md5: None,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Mojang vanilla
-// ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 struct MojangManifest {
@@ -559,10 +543,6 @@ pub(in crate::app) fn resolve_vanilla(
     })
 }
 
-// ---------------------------------------------------------------------------
-// Fabric (meta.fabricmc.net)
-// ---------------------------------------------------------------------------
-
 const FABRIC_META: &str = "https://meta.fabricmc.net/v2";
 
 #[derive(Deserialize, Clone)]
@@ -703,10 +683,7 @@ fn resolve_fabric(
     })
 }
 
-// ---------------------------------------------------------------------------
-// Purpur (api.purpurmc.org) — a Paper fork, so plugin-kind + /tps telemetry
-// ---------------------------------------------------------------------------
-
+// Purpur is a Paper fork, so it is plugin-kind and reports TPS through `/tps`.
 const PURPUR_BASE: &str = "https://api.purpurmc.org/v2/purpur";
 
 #[derive(Deserialize)]
@@ -799,10 +776,6 @@ fn resolve_purpur_from(
     })
 }
 
-// ---------------------------------------------------------------------------
-// BungeeCord (ci.md-5.net Jenkins) — a rolling proxy with a single latest jar
-// ---------------------------------------------------------------------------
-
 const BUNGEE_LATEST_BUILD: &str =
     "https://ci.md-5.net/job/BungeeCord/lastSuccessfulBuild/buildNumber";
 const BUNGEE_ARTIFACT: &str = "https://ci.md-5.net/job/BungeeCord/lastSuccessfulBuild/artifact/bootstrap/target/BungeeCord.jar";
@@ -849,10 +822,6 @@ fn resolve_bungeecord(client: &reqwest::blocking::Client) -> Result<ResolvedProv
     })
 }
 
-// ---------------------------------------------------------------------------
-// Forge (files.minecraftforge.net promotions + maven.minecraftforge.net)
-// ---------------------------------------------------------------------------
-//
 // Forge ships an installer, not a server jar: the picker lists Minecraft
 // versions, and `install_loader_server` downloads and runs the installer into
 // the new server's directory (see `loader_install.rs`).
@@ -1112,10 +1081,6 @@ fn resolve_forge(
         md5: None,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Commands
-// ---------------------------------------------------------------------------
 
 #[tauri::command]
 pub(in crate::app) async fn list_provider_versions(

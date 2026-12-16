@@ -105,7 +105,7 @@ pub(in crate::app) fn set_server_java_installation(
 }
 
 /// Persists just the per-server extra Java flags in mserve.json without touching
-/// any other settings. Used by the automatic start-failure fallback to drop a
+/// any other settings. Used by the automatic start-failure fallback to fix a
 /// `--nogui` that the server's jar rejects.
 #[tauri::command]
 pub(in crate::app) fn set_server_custom_flags(

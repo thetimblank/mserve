@@ -1,8 +1,6 @@
 //! Characterization tests for `support/backups.rs`: they pin what backup
 //! creation, listing, retention, restore and the archive helpers do today, so a
-//! later change can't silently alter it. Tests ending in
-//! `_current_behaviour_possible_bug` pin behaviour recorded in
-//! docs/quality/BUGS.md; flip them when fixing it.
+//! later change can't silently alter it.
 
 use super::*;
 use std::io::Read;
@@ -82,10 +80,6 @@ fn provider_json(name: &str) -> serde_json::Value {
     })
 }
 
-// ---------------------------------------------------------------------------
-// ensure_not_proxy
-// ---------------------------------------------------------------------------
-
 #[test]
 fn ensure_not_proxy_rejects_velocity_and_bungeecord_case_insensitively() {
     for name in ["velocity", " Velocity ", "BUNGEECORD"] {
@@ -114,10 +108,6 @@ fn ensure_not_proxy_allows_game_servers_waterfall_and_unreadable_configs() {
     assert!(ensure_not_proxy(empty.path()).is_ok());
 }
 
-// ---------------------------------------------------------------------------
-// claim_restore / is_restoring
-// ---------------------------------------------------------------------------
-
 #[test]
 fn restore_claim_is_exclusive_and_released_on_drop() {
     let key = "characterization/restore-claim".to_string();
@@ -132,10 +122,6 @@ fn restore_claim_is_exclusive_and_released_on_drop() {
     assert!(!is_restoring(&key));
     assert!(claim_restore(key).is_ok());
 }
-
-// ---------------------------------------------------------------------------
-// Metadata helpers
-// ---------------------------------------------------------------------------
 
 #[test]
 fn parse_created_at_millis_returns_zero_for_garbage() {
@@ -207,10 +193,6 @@ fn corrupt_metadata_is_treated_as_missing() {
     assert!(!listed[0].locked);
     assert!(listed[0].name.is_none());
 }
-
-// ---------------------------------------------------------------------------
-// backup_source_paths / detect_backup_contents
-// ---------------------------------------------------------------------------
 
 #[test]
 fn source_paths_follow_scope_order_and_skip_empty_items() {
@@ -308,10 +290,6 @@ fn detect_contents_counts_worlds_by_the_snapshot_rule() {
         vec!["worlds", "configs"]
     );
 }
-
-// ---------------------------------------------------------------------------
-// create_backup_snapshot / list_backups
-// ---------------------------------------------------------------------------
 
 #[test]
 fn snapshot_copies_scope_and_writes_metadata() {
@@ -425,10 +403,6 @@ fn list_backups_without_backup_folder_is_empty() {
     assert!(list_backups(dir.path()).is_empty());
 }
 
-// ---------------------------------------------------------------------------
-// ensure_backup_fits
-// ---------------------------------------------------------------------------
-
 #[test]
 fn ensure_backup_fits_refuses_an_empty_scope() {
     // A backup of nothing is refused. A restore skips its safety snapshot in
@@ -486,10 +460,6 @@ fn storage_limit_of_zero_is_raised_to_one_gb() {
     assert_eq!(config.max_count, 0);
     assert_eq!(config.max_age_days, 0);
 }
-
-// ---------------------------------------------------------------------------
-// enforce_backup_retention
-// ---------------------------------------------------------------------------
 
 #[test]
 fn retention_without_caps_deletes_nothing() {
@@ -629,10 +599,6 @@ fn smart_buckets_use_day_week_and_month_keys() {
     assert_eq!(smart_retention_bucket(now + DAY_MILLIS, now), None);
 }
 
-// ---------------------------------------------------------------------------
-// snapshot_then_retain / discard_backup
-// ---------------------------------------------------------------------------
-
 #[test]
 fn snapshot_then_retain_protects_the_new_backup() {
     let dir = tempfile::tempdir().unwrap();
@@ -690,10 +656,6 @@ fn discard_backup_removes_the_directory() {
     // Discarding again is a silent no-op.
     discard_backup(&backup);
 }
-
-// ---------------------------------------------------------------------------
-// restore_backup_contents
-// ---------------------------------------------------------------------------
 
 #[test]
 fn restore_replaces_worlds_plugins_and_configs() {
@@ -842,10 +804,6 @@ fn restore_skips_a_folder_without_level_dat_that_is_not_a_world_name() {
     assert!(!server.path().join("survival").exists());
 }
 
-// ---------------------------------------------------------------------------
-// copy_dir_filtered / move_directory_with_fallback / swap_files
-// ---------------------------------------------------------------------------
-
 #[test]
 fn copy_dir_filtered_skips_anything_whose_path_contains_session_lock() {
     let source = tempfile::tempdir().unwrap();
@@ -942,10 +900,6 @@ fn swap_files_validates_both_sides() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// extract_zip_to_directory / add_path_to_zip
-// ---------------------------------------------------------------------------
-
 fn write_zip(path: &Path, entries: &[(&str, Option<&str>)]) {
     let file = fs::File::create(path).unwrap();
     let mut writer = zip::ZipWriter::new(file);
@@ -984,7 +938,7 @@ fn extract_zip_writes_files_and_directories() {
 #[test]
 fn extract_zip_keeps_a_top_level_folder() {
     // The extractor stays literal; world upload unwraps a single `MyWorld/`
-    // folder itself (BUG-017, see `world_zip_items` in commands/items.rs).
+    // folder itself (BUG-017, see `world_zip_plan` in commands/items.rs).
     let dir = tempfile::tempdir().unwrap();
     let archive = dir.path().join("MyWorld.zip");
     write_zip(&archive, &[("MyWorld/level.dat", Some("nbt"))]);

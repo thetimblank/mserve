@@ -17,10 +17,8 @@ const ALLOWED_PROJECT_TYPES: [&str; 4] = ["plugin", "datapack", "mod", "modpack"
 const ALLOWED_SEARCH_INDEXES: [&str; 5] =
     ["relevance", "downloads", "follows", "newest", "updated"];
 
-// ---------------------------------------------------------------------------
-// Boundary structs. Modrinth's JSON is snake_case; the IPC boundary is
-// camelCase, so these deserialize snake_case and serialize camelCase.
-// ---------------------------------------------------------------------------
+// Modrinth's JSON is snake_case; the IPC boundary is
+// camelCase, so these structs deserialize snake_case and serialize camelCase.
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -232,10 +230,6 @@ pub(in crate::app) struct InstallModrinthFileResult {
     size_bytes: u64,
 }
 
-// ---------------------------------------------------------------------------
-// Pure helpers (unit-tested below)
-// ---------------------------------------------------------------------------
-
 /// Builds the Modrinth `facets` query value. Outer groups AND together, entries
 /// inside a group OR — so loaders and game versions each form one OR group,
 /// while every explicit category is its own AND group (matches modrinth.com).
@@ -343,10 +337,6 @@ fn validate_install_file_name(item_type: &str, file_name: &str) -> Result<(), St
         ))
     }
 }
-
-// ---------------------------------------------------------------------------
-// Commands
-// ---------------------------------------------------------------------------
 
 #[tauri::command]
 pub(in crate::app) async fn search_modrinth_projects(

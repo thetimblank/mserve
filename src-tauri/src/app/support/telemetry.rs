@@ -25,11 +25,9 @@ pub(in crate::app) struct ProcessMetricsResult {
     pub cpu_used: Option<f64>,
 }
 
-// ---------------------------------------------------------------------------
 // Server List Ping (the unauthenticated status protocol every Java server and
 // proxy answers). Universal source for online/players/version. The low-level
 // VarInt/String codec lives in `mc_protocol` (shared with the sleep listener).
-// ---------------------------------------------------------------------------
 
 use super::mc_protocol::{
     encode_varint, read_string_from_slice, read_varint_from_slice, read_varint_from_stream,
@@ -213,14 +211,12 @@ pub(in crate::app) fn infer_provider_version(config: &RuntimeServerConfig) -> Op
     })
 }
 
-// ---------------------------------------------------------------------------
 // Process metrics via sysinfo (cross-platform, no shell-out). One process-wide
 // `System` is shared by every supervisor: the process table is only held once
 // (instead of once per running server) and CPU% stays accurate because the
 // same instance persists across refreshes. Refreshes are rate-limited so
 // several supervisors polling near-simultaneously reuse one snapshot instead
 // of producing bogus near-zero CPU deltas.
-// ---------------------------------------------------------------------------
 
 /// Minimum spacing between full process-table refreshes.
 const PROCESS_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(1000);
@@ -323,12 +319,6 @@ pub(in crate::app) fn collect_process_metrics(
     }
 }
 
-// ---------------------------------------------------------------------------
-// TPS via RCON. There is no external protocol that exposes TPS, so we ask the
-// server itself through a real request/response channel. The exact command
-// differs by server software, so we detect which one works once and cache it.
-// ---------------------------------------------------------------------------
-
 fn strip_minecraft_formatting(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
@@ -430,9 +420,10 @@ fn rcon_run(
     None
 }
 
-/// Retrieves TPS over RCON, reusing a persistent connection (`client_slot`) to
-/// avoid reconnecting every poll. The command differs by server software, so we
-/// detect which one works once and cache it. Each detection probe uses
+/// Retrieves TPS over RCON (no external protocol exposes it), reusing a
+/// persistent connection (`client_slot`) to avoid reconnecting every poll. The
+/// command differs by server software, so we detect which one works once and
+/// cache it. Each detection probe uses
 /// `rcon_run`'s reconnect-once behavior so a server that closes the socket after
 /// the first command can't make us wrongly conclude TPS is unsupported.
 pub(in crate::app) fn collect_tps_via_rcon(
@@ -483,10 +474,8 @@ pub(in crate::app) fn collect_tps_via_rcon(
 mod tests {
     use super::*;
 
-    // The VarInt/String codec is unit-tested in `mc_protocol`; here we only cover
-    // telemetry-specific parsing (MOTD stripping, status JSON extraction, …).
-
-    // --- Minecraft formatting stripping ---
+    // The VarInt/String codec is unit-tested in `mc_protocol`; status JSON
+    // parsing runs against the fake server in `pipeline_tests`.
 
     #[test]
     fn strips_section_sign_codes() {
@@ -504,8 +493,6 @@ mod tests {
         );
     }
 
-    // --- float extraction ---
-
     #[test]
     fn first_float_in_reads_leading_number() {
         assert_eq!(first_float_in("  20.0, 19.9"), Some(20.0));
@@ -518,8 +505,6 @@ mod tests {
         assert_eq!(first_float_after("foo: 12.3 bar", "foo:"), Some(12.3));
         assert_eq!(first_float_after("nothing here", "missing"), None);
     }
-
-    // --- TPS parsing (the bug-prone bit: must read AFTER the colon) ---
 
     #[test]
     fn parses_paper_tps_first_window() {
@@ -567,8 +552,6 @@ mod tests {
         assert_eq!(parse_tick_query_tps(response), None);
     }
 
-    // --- RAM percentage ---
-
     #[test]
     fn ram_percent_of_configured_heap() {
         // 1 GiB used of a 2 GiB heap -> 50%.
@@ -587,8 +570,6 @@ mod tests {
         assert_eq!(ram_percent_from_bytes(1024, None), None);
     }
 
-    // --- SLP framing ---
-
     #[test]
     fn status_packet_length_is_bounded() {
         // Regression: any positive VarInt (up to i32::MAX) used to size
@@ -601,8 +582,6 @@ mod tests {
         assert!(status_packet_length(-5).is_err());
     }
 
-    // --- CPU normalization ---
-
     #[test]
     fn cpu_is_a_share_of_the_whole_machine() {
         // Regression: 3 busy cores on an 8-core box used to clamp to 100%.
@@ -612,8 +591,6 @@ mod tests {
         // A zero count can't divide by zero.
         assert!((machine_cpu_percent(40.0, 0) - 40.0).abs() < 1e-9);
     }
-
-    // --- telemetry target ---
 
     fn temp_server_dir(properties: &str) -> std::path::PathBuf {
         use std::sync::atomic::{AtomicU32, Ordering};
@@ -686,10 +663,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_dir_all(pinned);
     }
-
-    // --- SLP status JSON parsing (via collect_status_ping's parser) ---
-    // The JSON-shape parsing is exercised end-to-end through the fake server in
-    // the integration tests below.
 }
 
 /// L3 integration: the telemetry pipeline (probe → SLP → RCON TPS) driven against

@@ -154,8 +154,6 @@ fn build_status_json(config: &FakeServerConfig) -> String {
     )
 }
 
-// --- minimal SLP server side (mirror of telemetry.rs's client) ---
-
 fn encode_varint(value: i32) -> Vec<u8> {
     let mut out = Vec::new();
     let mut unsigned = value as u32;
@@ -222,8 +220,6 @@ fn handle_slp(mut stream: TcpStream, json: &str) {
     let _ = stream.write_all(&packet);
     let _ = stream.flush();
 }
-
-// --- minimal Source RCON server side (mirror of rcon.rs's client) ---
 
 const RCON_AUTH: i32 = 3;
 const RCON_EXEC: i32 = 2;
