@@ -2,15 +2,16 @@ use super::super::support::playit;
 use super::super::support::wait_for_auto_backup;
 use super::super::support::{
     ALL_INTERFACES, AutoRamPlan, HeapSettings, OnlinePlayers, ProxyKind, RconClient,
-    ServerFootprint, can_bind_port, emit_output_reader, emit_system_line, ensure_rcon_enabled,
-    format_ram_label, get_runtime_config, infer_provider_version, is_auto_ram_mode,
-    is_rcon_managed, is_restoring, isolate_in_own_process_group, kill_child_process_group,
-    kill_process_tree, listen_ips_overlap, next_generation, no_window_command, offline_state_event,
-    other_servers_heap_gb, patch_mserve_json, pid_listening_on_port, plan_auto_ram, probe_port,
-    query_online_players, read_footprint, read_rcon_config, release_child_from_app_lifetime,
-    remove_if_current, resolve_listen_ip, resolve_telemetry_target, server_key, set_server_port,
-    spawn_supervisor, state_event, stop_request, terminate_runtime, tie_child_to_app_lifetime,
-    total_memory_gb, wait_for_port_release, write_stdin_line,
+    ServerFootprint, can_bind_port, effective_jvm_options, emit_output_reader, emit_system_line,
+    ensure_rcon_enabled, format_ram_label, get_runtime_config, infer_provider_version,
+    is_auto_ram_mode, is_rcon_managed, is_restoring, isolate_in_own_process_group,
+    kill_child_process_group, kill_process_tree, listen_ips_overlap, next_generation,
+    no_window_command, offline_state_event, other_servers_heap_gb, patch_mserve_json,
+    pid_listening_on_port, plan_auto_ram, probe_port, query_online_players, read_footprint,
+    read_rcon_config, release_child_from_app_lifetime, remove_if_current, resolve_listen_ip,
+    resolve_telemetry_target, server_key, set_server_port, spawn_supervisor, state_event,
+    stop_request, terminate_runtime, tie_child_to_app_lifetime, total_memory_gb,
+    wait_for_port_release, write_stdin_line,
 };
 use super::super::{
     LifecycleState, RuntimeServerConfig, RuntimeState, ServerRuntime, ServerRuntimeSnapshot,
@@ -244,32 +245,46 @@ fn resolve_server_start_args(
     config: &RuntimeServerConfig,
     heap: &HeapSettings,
 ) -> Vec<String> {
+    // The child inherits mserve's environment, including Java's option variables.
+    start_args_with_env(directory, config, heap, |name| {
+        std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+    })
+}
+
+fn start_args_with_env(
+    directory: &Path,
+    config: &RuntimeServerConfig,
+    heap: &HeapSettings,
+    env: impl Fn(&str) -> Option<String>,
+) -> Vec<String> {
     let SplitFlags {
-        jvm: jvm_flags,
+        jvm: mut launch_args,
         server: server_flags,
         ..
     } = split_config_flags(config);
-    let mut heap = *heap;
-    if jvm_flags.iter().any(|flag| selects_non_g1_collector(flag)) {
-        heap.periodic_uncommit = false;
-    }
-    let mut args = heap.jvm_args();
-    args.extend(jvm_flags);
 
     // Forge/NeoForge installations launch through their generated argfile;
     // everything else is a plain executable jar.
     if let Some(argfile) = resolve_launch_argfile(directory, config) {
-        args.push(argfile);
+        launch_args.push(argfile);
     } else {
         let file = if config.file.trim().is_empty() {
             "server.jar".to_string()
         } else {
             config.file.trim().to_string()
         };
-        args.push("-jar".to_string());
-        args.push(file);
+        launch_args.push("-jar".to_string());
+        launch_args.push(file);
     }
 
+    let mut heap = *heap;
+    if heap.periodic_uncommit {
+        heap.periodic_uncommit = !effective_jvm_options(directory, &launch_args, env)
+            .iter()
+            .any(|option| selects_non_g1_collector(option));
+    }
+    let mut args = heap.jvm_args();
+    args.extend(launch_args);
     args.extend(server_flags);
     args
 }
