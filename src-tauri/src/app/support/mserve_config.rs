@@ -220,6 +220,16 @@ pub(in crate::app) fn infer_version_from_jar_file(file_name: &str) -> Option<Str
     None
 }
 
+/// The version and build in a Velocity jar name, the way downloads store them:
+/// `velocity-3.4.0-SNAPSHOT-500.jar` → `3.4.0-SNAPSHOT-500`. `None` without a build.
+fn infer_velocity_build(file_name: &str) -> Option<String> {
+    let start = file_name.find(&infer_version_from_jar_file(file_name)?)?;
+    let (full_version, _extension) = file_name[start..].rsplit_once('.')?;
+    let (_family, build) = full_version.rsplit_once('-')?;
+    (!build.is_empty() && build.chars().all(|ch| ch.is_ascii_digit()))
+        .then(|| full_version.to_string())
+}
+
 pub(in crate::app) fn default_provider_for_file(file_name: &str) -> MserveProvider {
     let provider_name =
         infer_provider_from_jar_file(file_name).unwrap_or_else(|| "vanilla".to_string());
@@ -233,12 +243,16 @@ pub(in crate::app) fn default_provider_for_file(file_name: &str) -> MserveProvid
     } else {
         inferred_version.clone()
     };
+    let provider_version = (provider_name == "velocity")
+        .then(|| infer_velocity_build(file_name))
+        .flatten()
+        .unwrap_or(inferred_version);
 
     MserveProvider {
         name: provider_name.clone(),
         file: file_name.trim().to_string(),
         download_url: None,
-        provider_version: inferred_version,
+        provider_version,
         minecraft_version,
         jdk_versions: default_jdk_versions_for_provider(&provider_name),
         supported_telemetry: default_supported_telemetry(),
@@ -296,7 +310,12 @@ pub(in crate::app) fn normalize_provider(
         name,
         file,
         download_url,
-        provider_version: if provider_version.is_empty() {
+        // Imports used to store only the `3.4.0` of `3.4.0-SNAPSHOT-500`.
+        provider_version: if provider_version.is_empty()
+            || fallback
+                .provider_version
+                .starts_with(&format!("{provider_version}-"))
+        {
             fallback.provider_version
         } else {
             provider_version
@@ -1240,6 +1259,40 @@ mod tests {
         assert_eq!(provider.minecraft_version, "proxy");
         // Velocity/BungeeCord get the 17 + 21 JDK set.
         assert_eq!(provider.jdk_versions, vec![17, 21]);
+    }
+
+    #[test]
+    fn a_velocity_jar_keeps_its_snapshot_and_build() {
+        // BUG-053: import kept only `3.4.0`, which the update check can't compare.
+        for (file, version) in [
+            ("velocity-3.4.0-SNAPSHOT-500.jar", "3.4.0-SNAPSHOT-500"),
+            ("velocity-3.4.0-566.jar", "3.4.0-566"),
+            // Without a build number there is nothing more to keep.
+            ("velocity-3.4.0-SNAPSHOT.jar", "3.4.0"),
+            ("velocity-3.4.0.jar", "3.4.0"),
+        ] {
+            let provider = default_provider_for_file(file);
+            assert_eq!(provider.provider_version, version, "{file}");
+            assert_eq!(provider.minecraft_version, "3.4.0", "{file}");
+        }
+        let unversioned = default_provider_for_file("velocity-500.jar");
+        assert_eq!(unversioned.provider_version, "");
+        // Other providers store the Minecraft version, as before.
+        let paper = default_provider_for_file("paper-1.20.1-196.jar");
+        assert_eq!(paper.provider_version, "1.20.1");
+    }
+
+    #[test]
+    fn an_already_imported_velocity_server_gets_its_build_back() {
+        // BUG-053: servers imported before the fix have `3.4.0` stored.
+        let version_for = |stored: &str| {
+            let raw = json!({ "name": "velocity", "provider_version": stored });
+            sanitize_provider(Some(&raw), "velocity-3.4.0-SNAPSHOT-500.jar").provider_version
+        };
+        assert_eq!(version_for("3.4.0"), "3.4.0-SNAPSHOT-500");
+        // An update keeps the jar's old name, so a stored build always wins.
+        assert_eq!(version_for("3.4.0-SNAPSHOT-520"), "3.4.0-SNAPSHOT-520");
+        assert_eq!(version_for("3.5.0"), "3.5.0");
     }
 
     #[test]
