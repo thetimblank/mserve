@@ -9,9 +9,35 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use tokio::net::TcpSocket;
+
+/// Writes an mserve.json for a server of this provider and Minecraft version,
+/// launched with `custom_flags`.
+pub(in crate::app) fn write_server(
+    directory: &Path,
+    provider: &str,
+    minecraft_version: &str,
+    custom_flags: &[&str],
+) {
+    let config = serde_json::json!({
+        "id": "srv-test",
+        "file": "server.jar",
+        "custom_flags": custom_flags,
+        "provider": {
+            "name": provider,
+            "file": "server.jar",
+            "provider_version": "1",
+            "minecraft_version": minecraft_version,
+            "jdk_versions": [21],
+            "supported_telemetry": [],
+            "stable": true,
+        }
+    });
+    std::fs::write(directory.join("mserve.json"), config.to_string()).unwrap();
+}
 
 /// How the fake server should behave for a single test.
 #[derive(Clone)]

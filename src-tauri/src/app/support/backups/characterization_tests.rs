@@ -250,6 +250,23 @@ fn source_paths_follow_scope_order_and_skip_empty_items() {
 }
 
 #[test]
+fn a_world_container_does_not_change_which_worlds_are_backed_up() {
+    // Backups copy the root's worlds and restores put them back there. Worlds
+    // in a container are not covered, which the scan reports (`backed_up`).
+    let dir = tempfile::tempdir().unwrap();
+    super::super::testkit::write_server(dir.path(), "paper", "1.21.4", &["--universe", "worlds"]);
+    make_world(dir.path(), "old", "o");
+    make_world(&dir.path().join("worlds"), "survival", "s");
+
+    let groups = backup_source_paths(dir.path(), &["worlds".to_string()]);
+
+    assert_eq!(
+        groups,
+        [("worlds".to_string(), vec![dir.path().join("old")])]
+    );
+}
+
+#[test]
 fn inactive_worlds_are_not_backed_up() {
     let dir = tempfile::tempdir().unwrap();
     make_world(&dir.path().join("inactive").join("worlds"), "old", "o");
