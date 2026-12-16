@@ -295,7 +295,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: set a two-line sleeping MOTD whose first line ends in a color, let the server go to sleep, view it in the client's server list.
 - How to confirm: Confirmed 2026-12-15: scratch Vitest test. `getStoredLiteralMotdValue('§aHello\nWorld')` returns the text with no `§r`, while the preview of the same value shows line 2 without a color. `build_status_response_json` sends it as one `text` string. The carry-over in the client was not checked, as with BUG-018.
 - Suggested test: `getStoredLiteralMotdValue('§aHello\nWorld')` emits `§r` before `\n` (mirroring the BUG-018 tests).
-- Status: open
+- Status: fixed in fix/bug-035-036 (tests: "status_response_resets_motd_formatting_at_the_line_break" in src-tauri/src/app/support/mc_protocol.rs). The `§r` is added where the status response is built, not in the stored value, so MOTDs saved before the fix are covered too.
 
 ## BUG-036 [low] [confirmed] MiniMessage (Velocity) MOTD preview resets tags at each line, but the game keeps them open
 - Where: src/lib/motd-format.ts:510 (parseMiniMessagePreviewLine parses each line from the default style)
@@ -303,7 +303,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a Velocity server with a MiniMessage MOTD whose first line opens a tag it doesn't close.
 - How to confirm: Confirmed 2026-12-15: the preview half by scratch test. `parseMotdPreviewLines('<red>Hello\nWorld', 'minimessage')` gives line 1 `#ff5555` and line 2 no color. That the game keeps the tag open rests on MiniMessage treating a newline as plain text inside the tag; it was not checked with a client.
 - Suggested test: preview `<red>Hello\nWorld` and assert line 2 is red; or, if the game does reset at newlines, document that and close this as not a bug.
-- Status: open
+- Status: fixed in fix/bug-035-036 (tests: "carry into line 2 of the preview", "do not carry once they are closed or reset", "count toward the width and padding of line 2 when aligning" and "leave legacy line 2 starting from the base style" in src/lib/motd-format.test.ts). MiniMessage's own parser test `testDoubleNewLine` confirms that a tag stays open across newlines.
 
 ## BUG-037 [low] [confirmed] A garbage collector set in an @argfile or JAVA_TOOL_OPTIONS still gets auto RAM's G1 flags
 - Where: src-tauri/src/app/commands/runtime.rs:196 (selects_non_g1_collector only inspects the custom JVM flags as typed), :209 (resolve_server_start_args)
