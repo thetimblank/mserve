@@ -311,7 +311,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: auto RAM on Java 12+, custom flags `@user_jvm_args.txt` where that file contains `-XX:+UseZGC`.
 - How to confirm: Confirmed 2026-12-15: with `@user_jvm_args.txt` holding `-XX:+UseZGC`, `resolve_server_start_args` gave `-Xmx3G -Xms768M -XX:+UseG1GC -XX:G1PeriodicGCInterval=60000 @user_jvm_args.txt -jar server.jar`. A real `java` run with those GC args and that argfile exits with "Multiple garbage collectors selected". `JAVA_TOOL_OPTIONS` was not tried.
 - Suggested test: with a temp argfile containing `-XX:+UseZGC` passed as a custom flag, the start args contain no `-XX:+UseG1GC`.
-- Status: open
+- Status: fixed in fix/bug-037 (tests: auto_heap_leaves_out_g1_when_an_argfile_picks_another_collector, auto_heap_leaves_out_g1_when_the_forge_argfile_picks_another_collector, auto_heap_leaves_out_g1_when_the_environment_picks_another_collector, auto_heap_keeps_g1_for_collectors_java_never_sees)
 
 ## BUG-038 [medium] [likely] A server.properties saved as ISO-8859-1 starts without RCON and with the default port read
 - Where: src-tauri/src/app/support/server_properties.rs:183 (read_property), :252 (apply_properties, which since BUG-003 refuses non-UTF-8 files)
