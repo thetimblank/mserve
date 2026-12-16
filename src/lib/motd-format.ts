@@ -193,7 +193,9 @@ const normalizeColorToken = (value: string | undefined): string | undefined => {
 	return named?.toLowerCase();
 };
 
-const getActiveEffect = (stack: Array<{ kind: string; effect?: MotdPreviewEffect }>) => {
+type MiniMessageFrame = { kind: string; style: MotdPreviewStyle; effect?: MotdPreviewEffect };
+
+const getActiveEffect = (stack: MiniMessageFrame[]) => {
 	for (let index = stack.length - 1; index >= 0; index -= 1) {
 		if (stack[index].effect) return stack[index].effect;
 	}
@@ -201,10 +203,7 @@ const getActiveEffect = (stack: Array<{ kind: string; effect?: MotdPreviewEffect
 	return undefined;
 };
 
-const popMatchingFrame = (
-	stack: Array<{ kind: string; style: MotdPreviewStyle; effect?: MotdPreviewEffect }>,
-	matcher: (kind: string) => boolean,
-) => {
+const popMatchingFrame = (stack: MiniMessageFrame[], matcher: (kind: string) => boolean) => {
 	for (let index = stack.length - 1; index > 0; index -= 1) {
 		if (matcher(stack[index].kind)) {
 			stack.splice(index);
@@ -458,10 +457,7 @@ const parseMiniMessageOpeningTag = (
 	return null;
 };
 
-const closeMiniMessageFrame = (
-	stack: Array<{ kind: string; style: MotdPreviewStyle; effect?: MotdPreviewEffect }>,
-	name: string,
-) => {
+const closeMiniMessageFrame = (stack: MiniMessageFrame[], name: string) => {
 	if (name === 'reset') {
 		stack.splice(1);
 		return;
@@ -507,11 +503,10 @@ const closeMiniMessageFrame = (
 	}
 };
 
-const parseMiniMessagePreviewLine = (line: string): MotdPreviewLine => {
+// Updates `stack` in place: MiniMessage treats a newline as plain text, so the
+// tags still open at the end of a line also apply to the next one.
+const parseMiniMessagePreviewLine = (line: string, stack: MiniMessageFrame[]): MotdPreviewLine => {
 	const runs: MotdPreviewRun[] = [];
-	const stack: Array<{ kind: string; style: MotdPreviewStyle; effect?: MotdPreviewEffect }> = [
-		{ kind: 'base', style: baseMotdStyle() },
-	];
 	let buffer = '';
 
 	const flush = () => {
@@ -607,34 +602,44 @@ export const parseMotdPreviewLines = (value: string, format: MotdFormat): MotdPr
 	const normalized = format === 'legacy' ? decodeLegacyMotdText(value) : value;
 	const previewValue =
 		format === 'minimessage' ? normalized.replace(/<\s*(?:newline|br)\s*>/gi, '\n') : normalized;
-	return clampMotdLines(previewValue)
-		.split('\n')
-		.map((line, index) => {
-			// The first line's alignment backslash is an escape, not visible content.
-			const visibleLine = format === 'legacy' && index === 0 ? stripMotdAlignmentEscape(line) : line;
-			return format === 'legacy'
-				? parseLegacyPreviewLine(visibleLine)
-				: parseMiniMessagePreviewLine(visibleLine);
-		});
+	const lines = clampMotdLines(previewValue).split('\n');
+
+	if (format === 'minimessage') {
+		const stack: MiniMessageFrame[] = [{ kind: 'base', style: baseMotdStyle() }];
+		return lines.map((line) => parseMiniMessagePreviewLine(line, stack));
+	}
+
+	// The first line's alignment backslash is an escape, not visible content.
+	return lines.map((line, index) =>
+		parseLegacyPreviewLine(index === 0 ? stripMotdAlignmentEscape(line) : line),
+	);
 };
 
-export const applyMotdAlignment = (value: string, format: MotdFormat, alignment: MotdAlignment) =>
-	clampMotdLines(value)
+export const applyMotdAlignment = (value: string, format: MotdFormat, alignment: MotdAlignment) => {
+	const trimmedLines = clampMotdLines(value)
 		.split('\n')
-		.map((line, index) => {
-			const isFirstLegacyLine = format === 'legacy' && index === 0;
-			const unescaped = isFirstLegacyLine ? stripMotdAlignmentEscape(line) : line;
-			const trimmedLine = unescaped.replace(/^[ \t]+/, '');
+		.map((line, index) =>
+			(format === 'legacy' && index === 0 ? stripMotdAlignmentEscape(line) : line).replace(/^[ \t]+/, ''),
+		);
+	// Parsed together because line 2 can inherit bold from line 1. The space in
+	// front of each line shows how wide its padding spaces will be.
+	const previewLines = parseMotdPreviewLines(trimmedLines.map((line) => ` ${line}`).join('\n'), format);
+
+	return trimmedLines
+		.map((trimmedLine, index) => {
 			if (!trimmedLine) return '';
 
 			// Pad with spaces by pixel width, not character count, so short text can be
 			// pushed all the way right (≈66 spaces) and centering stays even.
-			const visibleWidth = measureMotdRunsWidth(parseMotdPreviewLines(trimmedLine, format)[0] ?? []);
+			const runs = previewLines[index] ?? [];
+			const spaceAdvance = motdCharAdvance(' ', Boolean(runs[0]?.style.bold));
+			const visibleWidth = measureMotdRunsWidth(runs) - spaceAdvance;
 			const padding = Math.max(0, MOTD_LINE_PIXEL_BUDGET - visibleWidth);
 			const paddingWidth = alignment === 'center' ? padding / 2 : alignment === 'right' ? padding : 0;
-			const spaceCount = Math.floor(paddingWidth / MOTD_SPACE_ADVANCE);
+			const spaceCount = Math.floor(paddingWidth / spaceAdvance);
 			const prefixed = `${' '.repeat(spaceCount)}${trimmedLine}`;
 
-			return isFirstLegacyLine ? applyMotdAlignmentEscape(prefixed) : prefixed;
+			return format === 'legacy' && index === 0 ? applyMotdAlignmentEscape(prefixed) : prefixed;
 		})
 		.join('\n');
+};
