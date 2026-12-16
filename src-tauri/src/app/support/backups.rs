@@ -1,7 +1,7 @@
 use super::super::ScannedBackup;
 use super::{
-    DEFAULT_STORAGE_LIMIT_GB, get_runtime_config, is_world_folder, list_worlds,
-    move_file_with_fallback, normalize_backup_policy, normalize_backup_scope, path_size_bytes,
+    DEFAULT_STORAGE_LIMIT_GB, get_runtime_config, move_file_with_fallback, normalize_backup_policy,
+    normalize_backup_scope, path_size_bytes, world_folders_in,
 };
 use chrono::Datelike;
 use std::collections::{BTreeSet, HashSet};
@@ -260,15 +260,6 @@ fn backup_created_at(backup_directory: &Path, metadata: Option<&BackupSnapshotMe
         .unwrap_or_else(|| chrono::Local::now().to_rfc3339())
 }
 
-fn backup_world_paths(directory: &Path) -> Vec<PathBuf> {
-    list_worlds(directory)
-        .into_iter()
-        .filter(|world| world.activated)
-        .map(|world| directory.join(world.file))
-        .filter(|path| path.exists() && path.is_dir())
-        .collect::<Vec<PathBuf>>()
-}
-
 fn canonicalized_path(path: &Path) -> Option<PathBuf> {
     dunce::canonicalize(path).ok()
 }
@@ -281,7 +272,8 @@ fn backup_source_paths(directory: &Path, scope: &[String]) -> Vec<(String, Vec<P
 
     for item in scope {
         let paths = match item.as_str() {
-            "worlds" => backup_world_paths(directory),
+            // Not `worlds_directory`: a restore puts worlds back in the root.
+            "worlds" => world_folders_in(directory),
             "plugins" | "mods" => {
                 let root = directory.join(item);
                 if root.is_dir() { vec![root] } else { vec![] }
@@ -330,7 +322,7 @@ fn pre_restore_source_paths(
         .flat_map(|(_, paths)| paths.iter())
         .filter_map(|path| canonicalized_path(path))
         .collect::<Vec<PathBuf>>();
-    for backup_world in list_backup_worlds(backup_directory) {
+    for backup_world in world_folders_in(backup_directory) {
         let Some(world_name) = backup_world.file_name() else {
             continue;
         };
@@ -614,19 +606,6 @@ pub(in crate::app) fn enforce_backup_retention(
     Ok(deleted_count)
 }
 
-fn list_backup_worlds(backup_directory: &Path) -> Vec<PathBuf> {
-    let mut worlds = vec![];
-    if let Ok(entries) = fs::read_dir(backup_directory) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if is_world_folder(&path, &entry.file_name().to_string_lossy()) {
-                worlds.push(path);
-            }
-        }
-    }
-    worlds
-}
-
 /// The scope items actually present inside an existing backup directory.
 /// Older backups without metadata are inferred from their layout.
 fn detect_backup_contents(
@@ -640,7 +619,7 @@ fn detect_backup_contents(
     }
 
     let mut contents = vec![];
-    if !list_backup_worlds(backup_directory).is_empty() {
+    if !world_folders_in(backup_directory).is_empty() {
         contents.push("worlds".to_string());
     }
     for dir in ["plugins", "mods"] {
@@ -807,7 +786,7 @@ pub(in crate::app) fn restore_backup_contents(
 ) -> Result<Vec<String>, String> {
     let mut restored = vec![];
 
-    let backup_worlds = list_backup_worlds(backup_directory);
+    let backup_worlds = world_folders_in(backup_directory);
     if !backup_worlds.is_empty() {
         for backup_world in &backup_worlds {
             let Some(world_name) = backup_world.file_name() else {

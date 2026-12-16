@@ -31,6 +31,7 @@ pub(in crate::app) mod testkit;
 pub(in crate::app) mod upnp;
 #[cfg(windows)]
 mod windows_firewall;
+mod world_folders;
 
 pub(super) use auto_backup::{
     AutoBackupClaim, is_backup_slot_taken, try_claim_auto_backup, wait_for_auto_backup,

@@ -142,7 +142,7 @@ fn default_jdk_versions_for_provider(provider_name: &str) -> Vec<u32> {
     }
 }
 
-fn normalize_provider_name(raw: &str) -> Option<String> {
+pub(super) fn normalize_provider_name(raw: &str) -> Option<String> {
     let normalized = raw.trim().to_lowercase();
     if normalized.is_empty() {
         return None;

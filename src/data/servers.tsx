@@ -94,7 +94,7 @@ export type ServerContentItem = {
 	source?: string;
 	/** When the item landed in the server folder (ms since the epoch). */
 	addedAt?: number;
-	/** Where the item is on disk, sent by the scan for datapacks (their world folder follows `level-name`). */
+	/** Where the item is on disk, sent by the scan for worlds and datapacks (the server's config decides their folder). */
 	path?: string;
 };
 
@@ -117,7 +117,10 @@ export interface Server extends MserveJsonProps {
 		contents?: string[];
 	}[];
 	datapacks: ServerContentItem[];
-	worlds: Omit<ServerContentItem, 'url' | 'source'>[];
+	worlds: (Omit<ServerContentItem, 'url' | 'source'> & {
+		/** Whether backups copy this world: they miss worlds kept in a separate folder. */
+		backedUp?: boolean;
+	})[];
 	plugins: ServerContentItem[];
 	mods: ServerContentItem[];
 	stats: MserveStats;
