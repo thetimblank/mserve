@@ -64,7 +64,7 @@ export const auditServerProperties = (
 ): SecurityFinding[] => {
 	const findings: SecurityFinding[] = [];
 
-	// --- online-mode: the single most important setting for public servers.
+	// The single most important setting for public servers.
 	const onlineMode = read(props, 'online-mode', 'true');
 	if (!isTrue(onlineMode) && ctx.behindProxy) {
 		findings.push({
@@ -92,7 +92,6 @@ export const auditServerProperties = (
 		});
 	}
 
-	// --- whitelist.
 	const whitelist = read(props, 'white-list', 'false');
 	const enforceWhitelist = read(props, 'enforce-whitelist', 'false');
 	if (!isTrue(whitelist)) {
@@ -133,7 +132,6 @@ export const auditServerProperties = (
 		});
 	}
 
-	// --- enforce-secure-profile (chat signing).
 	const secureProfile = read(props, 'enforce-secure-profile', 'true');
 	if (!isTrue(secureProfile)) {
 		findings.push({
@@ -153,7 +151,6 @@ export const auditServerProperties = (
 		});
 	}
 
-	// --- connection rate limit.
 	const rateLimit = Number(read(props, 'rate-limit', '0'));
 	if (!Number.isFinite(rateLimit) || rateLimit <= 0) {
 		findings.push({
@@ -173,7 +170,6 @@ export const auditServerProperties = (
 		});
 	}
 
-	// --- proxy connection guard.
 	const preventProxy = read(props, 'prevent-proxy-connections', 'false');
 	if (!isTrue(preventProxy)) {
 		findings.push({
@@ -194,7 +190,6 @@ export const auditServerProperties = (
 		});
 	}
 
-	// --- spawn protection.
 	const spawnProtection = Number(read(props, 'spawn-protection', '16'));
 	if (Number.isFinite(spawnProtection) && spawnProtection <= 0) {
 		findings.push({
@@ -215,7 +210,6 @@ export const auditServerProperties = (
 		});
 	}
 
-	// --- network compression (bandwidth amplification).
 	const compression = Number(read(props, 'network-compression-threshold', '256'));
 	if (Number.isFinite(compression) && compression < 0) {
 		findings.push({
@@ -238,7 +232,6 @@ export const auditServerProperties = (
 		});
 	}
 
-	// --- RCON broadcast to ops.
 	const broadcastRcon = read(props, 'broadcast-rcon-to-ops', 'true');
 	const rconEnabled = isTrue(read(props, 'enable-rcon', 'false'));
 	if (rconEnabled && isTrue(broadcastRcon)) {
@@ -259,7 +252,7 @@ export const auditServerProperties = (
 		});
 	}
 
-	// --- max-players sanity vs allocated RAM (~ a player needs headroom).
+	// About 25 players per GB of heap, but a cap of 20 or less is never flagged.
 	const maxPlayers = Number(read(props, 'max-players', '20'));
 	const sanePlayerCap = Math.max(20, Math.round(ctx.maxRamGb * 25));
 	if (Number.isFinite(maxPlayers) && maxPlayers > sanePlayerCap) {

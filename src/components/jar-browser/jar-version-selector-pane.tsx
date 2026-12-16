@@ -81,7 +81,6 @@ const JarVersionSelectorPane: React.FC<JarVersionSelectorPaneProps> = ({
 	const [searchTerm, setSearchTerm] = React.useState('');
 	// Empty = every provider of the tab.
 	const [providerFilter, setProviderFilter] = React.useState<JarProviderFilterId[]>([]);
-	// Unstable channels (snapshots / preview builds) are hidden by default.
 	const [stabilityScope, setStabilityScope] = React.useState<StabilityScope>('stable');
 	const [javaFilter, setJavaFilter] = React.useState<JavaCompatibilityFilter>('compatible');
 

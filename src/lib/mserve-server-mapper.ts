@@ -65,12 +65,12 @@ const buildServerShell = (
 	},
 });
 
-// These build the optimistic Server shown immediately after create/import. The
-// authoritative, sanitized values land via the disk-sync effect in
-// `data/servers.tsx` (which reads the Rust-written mserve.json). `buildCreated`
-// shapes the raw create form (the only frontend entry point not already
-// backend-sanitized), so it keeps light guards; `buildImported` copies its
-// already-sanitized config straight through.
+// These build the Server shown immediately after create/import. A created one is
+// optimistic: its authoritative, sanitized values land on the next launch, via the
+// disk-sync effect in `data/servers.tsx` (which reads the Rust-written mserve.json).
+// `buildCreatedServer` shapes the raw create form (the only frontend entry point
+// not already backend-sanitized), so it keeps light guards; `buildImportedServer`
+// copies its already-sanitized config straight through.
 
 /** Only the identity fields of the IPC result are needed to build a Server. */
 type InitServerIdentity = Pick<InitServerResult, 'id' | 'file' | 'directory'>;

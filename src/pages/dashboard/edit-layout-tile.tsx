@@ -1,7 +1,6 @@
 /**
  * The "block card" that enters/exits the Apple-springboard edit mode. Lives as the
- * trailing tile in the fixed metrics row (replacing the old gear "Customize"
- * button). Toggles the bento's edit mode; while active it reads "Done".
+ * trailing tile in the fixed metrics row. While active it reads "Done".
  */
 import React from 'react';
 import { m } from 'motion/react';

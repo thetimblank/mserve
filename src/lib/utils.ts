@@ -49,8 +49,8 @@ const UNRECOGNIZED_OPTION_PATTERNS: RegExp[] = [
 
 /**
  * Detects the family of launcher errors that mean "this jar does not accept the
- * `--nogui` flag", which drives the automatic strip-and-retry. Requires *both* an
- * unrecognized-option phrase and the flag itself as a standalone token, so
+ * `--nogui` flag", which drives the automatic flag fix and retry. Requires *both*
+ * an unrecognized-option phrase and the flag itself as a standalone token, so
  * neither a plugin complaining about some other option nor a startup line that
  * merely echoes `--nogui` can trigger a restart.
  */
@@ -65,14 +65,14 @@ export const getPrimaryMinecraftVersion = (versionText: string) => {
 	return match ? match[0] : null;
 };
 
+/** `1 world`, `3 worlds`. */
+export const pluralize = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
 /**
  * Human-readable byte size, e.g. `1536` → `1.50 KB`. Takes an options object
  * (not a positional digit count) so it can be passed straight to chart
  * formatters that call it with `(value, index)`.
  */
-/** `1 world`, `3 worlds`. */
-export const pluralize = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
-
 export const formatBytes = (bytes?: number, options?: { fractionDigits?: number }) => {
 	const value = Math.max(0, Number(bytes) || 0);
 	if (value < 1024) return `${value} B`;

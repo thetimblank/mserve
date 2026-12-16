@@ -2,7 +2,7 @@
  * Compact per-server tile for the dashboard's Servers block. Shows a status dot,
  * name (links to detail), a couple of at-a-glance chips, and the one or two quick
  * actions that matter for the server's current state (Serve / Stop / Awake, plus
- * Open). Start/restart resolve a Java runtime first, exactly like the full
+ * Open). Starting resolves a Java runtime first, exactly like the full
  * `server-card.tsx`; the app-wide runtime monitor owns authoritative status, so
  * these actions only fire optimistic updates.
  */

@@ -154,7 +154,7 @@ describe('useServerRuntime — event-driven lifecycle', () => {
 
 	it('does NOT auto-restart on crash — that now lives in the backend supervisor', async () => {
 		mockInvoke('start_server', () => undefined);
-		// auto_restart enabled: the old frontend would have called start_server here.
+		// With auto_restart on, the page must leave the restart to the backend.
 		const { spies } = renderRuntime(makeServer({ auto_restart: true }));
 		await waitFor(() => expect(invokeMock).toHaveBeenCalled());
 		invokeMock.mockClear();

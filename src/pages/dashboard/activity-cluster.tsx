@@ -1,7 +1,7 @@
 /**
  * The Activity cluster, from the 7-day telemetry history: a title card with the
  * busiest hour, a wide players-by-hour chart, and stacked Peak players and
- * Uptime stats. Everything here is computed by {@link useDashboardActivity}.
+ * Uptime stats. The history comes from {@link useDashboardActivity}.
  */
 import React from 'react';
 import { Link } from 'react-router-dom';

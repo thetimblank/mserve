@@ -20,14 +20,14 @@ export const isMserveManagedPropertyKey = (key: string) => MSERVE_MANAGED_PROPER
 
 const isPropertiesSpace = (char: string | undefined) => char === ' ' || char === '\t' || char === '\f';
 
+/** A line ending in an odd number of backslashes continues on the next one. */
+const continuesOnNextLine = (line: string) => (line.match(/\\+$/)?.[0].length ?? 0) % 2 === 1;
+
 /**
  * Parses `.properties` lines the way Java's `Properties.load` does (which is how
  * the server reads them): the key ends at the first unescaped `=`, `:` or
  * whitespace, so `key value` and a bare `key` (empty value) are valid too.
  */
-/** A line ending in an odd number of backslashes continues on the next one. */
-const continuesOnNextLine = (line: string) => (line.match(/\\+$/)?.[0].length ?? 0) % 2 === 1;
-
 export const parsePropertiesMap = (content: string) => {
 	const values = new Map<string, string>();
 	const physicalLines = content.split(/\r?\n/);

@@ -36,7 +36,7 @@ export type OnboardingGoal = 'survival' | 'modded' | 'plugins' | 'network' | 'ex
 
 type GoalDestination = { to: string; state?: CreateServerPreset };
 
-/** Where each goal leads. Wizard goals preselect the provider through C1's router-state preset. */
+/** Where each goal leads. Wizard goals preselect the provider through router state. */
 export const ONBOARDING_GOAL_DESTINATIONS: Record<OnboardingGoal, GoalDestination> = {
 	survival: { to: '/servers/new', state: { provider: 'vanilla' } },
 	modded: { to: '/servers/new', state: { provider: 'fabric' } },

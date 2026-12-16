@@ -179,7 +179,6 @@ const ServerOverviewPanel: React.FC<Props> = ({
 	return (
 		<Card className='rounded-b-none'>
 			<CardContent className='flex flex-col gap-6'>
-				{/* Header: status + lifecycle actions */}
 				<div className='flex items-center gap-x-8 gap-y-4'>
 					<ServerStatus server={server} size='xl' />
 					<div className='flex flex-col gap-2 flex-1 w-full'>
@@ -215,7 +214,6 @@ const ServerOverviewPanel: React.FC<Props> = ({
 								</Button>
 							)}
 							<OpenFolderButton directory={server.directory} disabled={isBusy} />
-							{/* Connection address */}
 							{server.status === 'online' && (
 								<div className='flex items-center gap-2 rounded-md bg-card dark:bg-secondary/50 border-2 dark:border-none px-3 py-1 text-sm'>
 									<Wifi className='size-4 shrink-0 text-sky-500' />
@@ -275,7 +273,6 @@ const ServerOverviewPanel: React.FC<Props> = ({
 									</div>
 								</div>
 							)}
-							{/* Public tunnel address (playit.gg) */}
 							{showTunnel && (
 								<div className='flex items-center gap-2 rounded-md bg-card dark:bg-secondary/50 border-2 dark:border-none px-3 py-1 text-sm'>
 									<Globe className='size-4 shrink-0 text-emerald-500' />
@@ -302,7 +299,6 @@ const ServerOverviewPanel: React.FC<Props> = ({
 								</div>
 							)}
 						</div>
-						{/* Live metric cards */}
 						{showLiveStats && (
 							<div className='grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5'>
 								<MetricCard
@@ -378,7 +374,6 @@ const ServerOverviewPanel: React.FC<Props> = ({
 					</div>
 				</div>
 
-				{/* Static details */}
 				{showDetails && (
 					<div className='space-y-3'>
 						<h3 className='text-xs font-semibold uppercase tracking-wide text-muted-foreground'>

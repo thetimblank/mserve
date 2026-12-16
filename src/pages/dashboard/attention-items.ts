@@ -71,7 +71,6 @@ export const buildAttentionItems = ({ servers, storage, securityCriticals, now =
 		}
 	}
 
-	// Backup bloat: backups taking more than half of a server's footprint.
 	for (const server of servers) {
 		const info = storage?.byDirectory.get(server.directory);
 		if (!info || info.backupsBytes <= 0) continue;

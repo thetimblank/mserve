@@ -55,7 +55,7 @@ export const startServer = async ({
 		});
 		// Leave the server in `starting`; the app-wide ServerRuntimeMonitor (or the
 		// open server detail page) flips it to `online` once the process actually
-		// reports ready, and back to `offline` if it never comes up.
+		// reports ready, or to `crashed`/`offline` if it never comes up.
 		return true;
 	} catch (err) {
 		setServerStatus(server.id, 'offline');
