@@ -1,68 +1,95 @@
 use super::no_window_command;
+use std::os::windows::process::CommandExt;
 
-pub(in crate::app) fn add_windows_firewall_rule(
-    port: u16,
-    protocol: &str,
-    direction: &str,
-) -> Result<String, String> {
-    let rule_name = firewall_rule_name(port, protocol, direction);
+/// One rule of a firewall setup, with the command lines that remove and add it.
+/// The admin and the elevated path both run these lines through `cmd`.
+struct FirewallRule {
+    name: String,
+    delete: String,
+    add: String,
+}
 
-    let _ = no_window_command("netsh")
-        .args([
-            "advfirewall",
-            "firewall",
-            "delete",
-            "rule",
-            &format!("name={rule_name}"),
-            &format!("protocol={protocol}"),
-            &format!("localport={port}"),
-        ])
-        .output();
+/// Every rule a setup for `port` consists of.
+fn firewall_rules(port: u16) -> Vec<FirewallRule> {
+    let mut rules = Vec::with_capacity(4);
+    for protocol in ["TCP", "UDP"] {
+        for (direction, way) in [("in", "Inbound"), ("out", "Outbound")] {
+            let name = format!("MC Server {port} {protocol} {way} Allow");
+            rules.push(FirewallRule {
+                delete: format!(
+                    "netsh advfirewall firewall delete rule name=\"{name}\" protocol={protocol} localport={port}"
+                ),
+                add: format!(
+                    "netsh advfirewall firewall add rule name=\"{name}\" dir={direction} action=allow protocol={protocol} localport={port}"
+                ),
+                name,
+            });
+        }
+    }
+    rules
+}
 
-    let output = no_window_command("netsh")
-        .args([
-            "advfirewall",
-            "firewall",
-            "add",
-            "rule",
-            &format!("name={rule_name}"),
-            &format!("dir={direction}"),
-            "action=allow",
-            &format!("protocol={protocol}"),
-            &format!("localport={port}"),
-        ])
+/// Allows TCP + UDP on `port` in Windows Defender Firewall, asking for
+/// administrator access when needed. Returns the names of the rules. All or
+/// nothing: when a rule fails, every rule of the setup is removed again. That
+/// includes rules from an earlier setup of the same port, which were already
+/// deleted to make room for the new ones.
+pub(in crate::app) fn forward_port_windows_firewall(port: u16) -> Result<Vec<String>, String> {
+    let rules = firewall_rules(port);
+    if is_windows_admin()? {
+        add_firewall_rules(&rules)?;
+    } else {
+        add_firewall_rules_elevated(&rules)?;
+    }
+    Ok(rules.into_iter().map(|rule| rule.name).collect())
+}
+
+fn add_firewall_rules(rules: &[FirewallRule]) -> Result<(), String> {
+    // Best effort: netsh also fails when there is no rule to delete.
+    let delete_all = || {
+        for rule in rules {
+            let _ = run_command_line(&rule.delete);
+        }
+    };
+
+    delete_all();
+    for rule in rules {
+        if let Err(details) = run_command_line(&rule.add) {
+            delete_all();
+            return Err(format!(
+                "Failed creating firewall rule '{}'. Ensure mserve is running as administrator. {details}",
+                rule.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn run_command_line(line: &str) -> Result<(), String> {
+    let output = no_window_command("cmd.exe")
+        .args(["/d", "/c"])
+        .raw_arg(line)
+        // cmd would otherwise look for netsh in the current directory first.
+        .env("NoDefaultCurrentDirectoryInExePath", "1")
         .output()
         .map_err(|err| format!("Failed to run netsh: {err}"))?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let details = if !stderr.is_empty() {
-            stderr
-        } else if !stdout.is_empty() {
-            stdout
-        } else {
-            "Unknown netsh error".to_string()
-        };
-
-        return Err(format!(
-            "Failed creating firewall rule '{rule_name}'. Ensure mserve is running as administrator. {details}"
-        ));
+    if output.status.success() {
+        return Ok(());
     }
 
-    Ok(rule_name)
-}
-
-pub(in crate::app) fn firewall_rule_name(port: u16, protocol: &str, direction: &str) -> String {
-    let way = if direction.eq_ignore_ascii_case("in") {
-        "Inbound"
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    Err(if !stderr.is_empty() {
+        stderr
+    } else if !stdout.is_empty() {
+        stdout
     } else {
-        "Outbound"
-    };
-    format!("MC Server {port} {protocol} {way} Allow")
+        "Unknown netsh error".to_string()
+    })
 }
 
-pub(in crate::app) fn is_windows_admin() -> Result<bool, String> {
+fn is_windows_admin() -> Result<bool, String> {
     let output = no_window_command("powershell")
         .args([
             "-NoProfile",
@@ -88,28 +115,8 @@ pub(in crate::app) fn is_windows_admin() -> Result<bool, String> {
     Ok(stdout == "true")
 }
 
-pub(in crate::app) fn forward_port_windows_firewall_elevated(
-    port: u16,
-) -> Result<Vec<String>, String> {
-    let mut rule_names = Vec::with_capacity(4);
-    let mut steps: Vec<(String, String)> = Vec::with_capacity(4);
-
-    for protocol in ["TCP", "UDP"] {
-        for direction in ["in", "out"] {
-            let rule_name = firewall_rule_name(port, protocol, direction);
-            rule_names.push(rule_name.clone());
-            steps.push((
-                format!(
-                    "netsh advfirewall firewall delete rule name=\"{rule_name}\" protocol={protocol} localport={port}"
-                ),
-                format!(
-                    "netsh advfirewall firewall add rule name=\"{rule_name}\" dir={direction} action=allow protocol={protocol} localport={port}"
-                ),
-            ));
-        }
-    }
-
-    let script = elevated_firewall_script(&elevated_firewall_cmd_chain(&steps));
+fn add_firewall_rules_elevated(rules: &[FirewallRule]) -> Result<(), String> {
+    let script = elevated_firewall_script(&elevated_firewall_cmd_chain(rules));
 
     let output = no_window_command("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
@@ -143,19 +150,18 @@ pub(in crate::app) fn forward_port_windows_firewall_elevated(
         ));
     }
 
-    Ok(rule_names)
+    Ok(())
 }
 
-/// Joins `(delete, add)` netsh steps into one `cmd /c` line for the elevated
-/// run. A failed delete is ignored (netsh fails when there is no rule yet), but
-/// a failed add exits at once with a non-zero code, so `cmd`'s exit code no
-/// longer reflects only the last command. `&&`/`||` bind tighter than `&`.
-fn elevated_firewall_cmd_chain(steps: &[(String, String)]) -> String {
-    steps
-        .iter()
-        .map(|(delete, add)| format!("{delete} & {add} || exit 1"))
-        .collect::<Vec<_>>()
-        .join(" & ")
+/// `add_firewall_rules` as one `cmd /c` line for the elevated run, cleanup
+/// included, so there is a single UAC prompt. The first failed add skips the
+/// other adds, deletes every rule and exits non-zero, whatever the deletes
+/// return. `&&` binds tighter than `||`, and both bind tighter than `&`.
+fn elevated_firewall_cmd_chain(rules: &[FirewallRule]) -> String {
+    let deletes: Vec<_> = rules.iter().map(|rule| rule.delete.as_str()).collect();
+    let adds: Vec<_> = rules.iter().map(|rule| rule.add.as_str()).collect();
+    let (deletes, adds) = (deletes.join(" & "), adds.join(" && "));
+    format!("{deletes} & {adds} || ({deletes} & exit 1)")
 }
 
 /// PowerShell script that runs `cmd_chain` in an elevated `cmd.exe` (UAC
@@ -170,7 +176,7 @@ fn elevated_firewall_script(cmd_chain: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::windows::process::CommandExt;
+    use std::path::Path;
 
     /// Runs a chain the way the elevated path does (`cmd.exe /d /c <chain>`,
     /// unquoted like Start-Process joins its argument list) and returns the exit code.
@@ -185,8 +191,16 @@ mod tests {
             .expect("exit code")
     }
 
-    fn step(delete_code: u8, add_code: u8) -> (String, String) {
-        (
+    fn rule(delete: String, add: String) -> FirewallRule {
+        FirewallRule {
+            name: "Test rule".to_string(),
+            delete,
+            add,
+        }
+    }
+
+    fn step(delete_code: u8, add_code: u8) -> FirewallRule {
+        rule(
             format!("cmd /d /c exit {delete_code}"),
             format!("cmd /d /c exit {add_code}"),
         )
@@ -227,8 +241,8 @@ mod tests {
     }
 
     /// Like `step`, with quoted arguments as the real `name="..."` netsh calls have.
-    fn quoted_step(delete_code: u8, add_code: u8) -> (String, String) {
-        (
+    fn quoted_step(delete_code: u8, add_code: u8) -> FirewallRule {
+        rule(
             format!("cmd /d /c \"exit {delete_code}\""),
             format!("cmd /d /c \"exit {add_code}\""),
         )
@@ -244,5 +258,97 @@ mod tests {
     fn elevated_script_succeeds_when_every_add_succeeds() {
         let chain = elevated_firewall_cmd_chain(&[quoted_step(1, 0), quoted_step(1, 0)]);
         assert_eq!(run_script_unelevated(&chain), 0, "chain: {chain}");
+    }
+
+    /// Four stand-in rules, each a folder in `store`, so a test can see which
+    /// ones are left. Like netsh, deleting a missing one fails. `failing` is the
+    /// index of an add that prints an error and creates nothing.
+    fn stored_rules(store: &Path, failing: Option<usize>) -> Vec<FirewallRule> {
+        (0..4)
+            .map(|index| {
+                let path = store.join(format!("rule {index}"));
+                let path = path.display();
+                let add = if failing == Some(index) {
+                    "cmd /d /c \"echo Blocked by policy& exit 5\"".to_string()
+                } else {
+                    format!("cmd /d /c mkdir \"{path}\"")
+                };
+                rule(format!("cmd /d /c rmdir \"{path}\""), add)
+            })
+            .collect()
+    }
+
+    fn stored_count(store: &Path) -> usize {
+        std::fs::read_dir(store).expect("store").count()
+    }
+
+    #[test]
+    fn elevated_script_removes_every_rule_when_an_add_fails() {
+        let store = tempfile::tempdir().expect("temp dir");
+        // Left by an earlier, successful setup.
+        std::fs::create_dir(store.path().join("rule 3")).expect("old rule");
+        let chain = elevated_firewall_cmd_chain(&stored_rules(store.path(), Some(2)));
+        assert_ne!(run_script_unelevated(&chain), 0, "chain: {chain}");
+        assert_eq!(stored_count(store.path()), 0, "chain: {chain}");
+    }
+
+    #[test]
+    fn elevated_script_keeps_every_rule_when_all_adds_succeed() {
+        let store = tempfile::tempdir().expect("temp dir");
+        let chain = elevated_firewall_cmd_chain(&stored_rules(store.path(), None));
+        assert_eq!(run_script_unelevated(&chain), 0, "chain: {chain}");
+        assert_eq!(stored_count(store.path()), 4, "chain: {chain}");
+    }
+
+    #[test]
+    fn elevated_chain_still_fails_when_the_cleanup_fails_or_succeeds() {
+        for delete_code in [0, 1] {
+            let chain = elevated_firewall_cmd_chain(&[step(delete_code, 0), step(delete_code, 5)]);
+            assert_ne!(run_chain(&chain), 0, "chain: {chain}");
+        }
+    }
+
+    /// ShellExecute (behind `-Verb RunAs`) is documented to cap its command line
+    /// at about 2048 characters, well below cmd's own 8191.
+    #[test]
+    fn elevated_chain_for_the_longest_port_fits_the_command_line_limit() {
+        let chain = elevated_firewall_cmd_chain(&firewall_rules(u16::MAX));
+        assert!(chain.len() < 2000, "{} characters: {chain}", chain.len());
+    }
+
+    #[test]
+    fn admin_path_removes_every_rule_and_returns_the_original_error_when_an_add_fails() {
+        let store = tempfile::tempdir().expect("temp dir");
+        std::fs::create_dir(store.path().join("rule 3")).expect("old rule");
+        let error = add_firewall_rules(&stored_rules(store.path(), Some(2)))
+            .expect_err("the third add fails");
+        assert!(error.contains("Blocked by policy"), "{error}");
+        assert_eq!(stored_count(store.path()), 0);
+    }
+
+    #[test]
+    fn admin_path_returns_the_original_error_when_the_cleanup_fails() {
+        let failing_add = "cmd /d /c \"echo Blocked by policy& exit 5\"".to_string();
+        let error = add_firewall_rules(&[
+            step(1, 0),
+            rule("cmd /d /c exit 1".to_string(), failing_add),
+        ])
+        .expect_err("the second add fails");
+        assert!(error.contains("Blocked by policy"), "{error}");
+    }
+
+    #[test]
+    fn admin_path_keeps_every_rule_when_all_adds_succeed() {
+        let store = tempfile::tempdir().expect("temp dir");
+        add_firewall_rules(&stored_rules(store.path(), None)).expect("all adds succeed");
+        assert_eq!(stored_count(store.path()), 4);
+    }
+
+    #[test]
+    fn admin_path_never_runs_a_program_from_the_current_directory() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        std::fs::write(dir.path().join("planted.bat"), "@exit /b 0").expect("planted file");
+        let line = format!("cd /d \"{}\" && planted", dir.path().display());
+        run_command_line(&line).expect_err("the planted file is not found");
     }
 }

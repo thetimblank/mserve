@@ -367,7 +367,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a firewall setup where the third or fourth rule fails (policy restriction, or a security product blocking netsh).
 - How to confirm: Confirmed 2026-12-15: ran the real command chain from `elevated_firewall_cmd_chain` with stand-in commands, the third add failing. It exited 1, the results of adds 1 and 2 stayed, and add 4 never ran. Nothing in the chain or in the admin loop in network.rs removes earlier rules. Not run with real `netsh` rules.
 - Suggested test: with a stand-in that fails on the third add, the rules created so far are deleted before the error is returned.
-- Status: open
+- Status: fixed in fix/bug-044 (tests: windows_firewall::tests::elevated_script_removes_every_rule_when_an_add_fails, elevated_script_keeps_every_rule_when_all_adds_succeed, elevated_chain_still_fails_when_the_cleanup_fails_or_succeeds, elevated_chain_for_the_longest_port_fits_the_command_line_limit, admin_path_removes_every_rule_and_returns_the_original_error_when_an_add_fails, admin_path_returns_the_original_error_when_the_cleanup_fails, admin_path_keeps_every_rule_when_all_adds_succeed, admin_path_never_runs_a_program_from_the_current_directory)
 
 ## BUG-045 [low] [confirmed] Servers broken by a Java re-download before the BUG-015 fix are not repaired
 - Where: src-tauri/src/app/commands/java_download.rs:265 (replace_install_dir), :303 (keep_runtime_folder_name)
