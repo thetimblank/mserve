@@ -18,7 +18,7 @@ import {
 import { downloadAndResolveJarRow } from '@/lib/jar-download-service';
 import { createProvider } from '@/lib/server-provider';
 import { getServerNameFromDirectory } from '@/lib/mserve-server-mapper';
-import { type ServerUpdateTarget } from '@/lib/server-update-service';
+import { getStoredVersionLabel, type ServerUpdateTarget } from '@/lib/server-update-service';
 import {
 	buildSettingsFormFromServer,
 	buildUpdateServerSettingsPayload,
@@ -176,9 +176,6 @@ const ServerJarUpdateSection: React.FC<Props> = ({ server, disabled }) => {
 		}
 	}, [entry]);
 
-	const currentLabel =
-		entry.status === 'result' && entry.check.status !== 'unsupported' ? entry.check.currentLabel : null;
-
 	return (
 		<SettingsRow
 			title='Updates'
@@ -191,7 +188,7 @@ const ServerJarUpdateSection: React.FC<Props> = ({ server, disabled }) => {
 			}
 			description='Check the provider for a newer build and install it. The new jar is swapped in over the existing one.'>
 			<div>
-				<p className='font-medium'>{currentLabel ?? 'Checking'}</p>
+				<p className='font-medium'>{isChecking ? 'Checking' : (getStoredVersionLabel(server.provider) ?? '–')}</p>
 				<p className={`text-sm ${isError ? 'text-destructive' : 'text-muted-foreground'}`}>{message}</p>
 			</div>
 
