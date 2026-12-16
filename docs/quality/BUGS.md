@@ -407,7 +407,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: launch mserve and create a Forge or modpack server within the first seconds.
 - How to confirm: Confirmed 2026-12-15: rendered `CreateServerProvider` with detection pending and submitted a Forge server. `install_loader_server` was called with no `javaExecutable`, and `waitForRuntimes` was never called. The modpack path reads the same list (by reading, not run). A set global default Java hides the Forge case.
 - Suggested test: with detection pending, submitting a Forge server waits for `waitForRuntimes()` before invoking the installer.
-- Status: open
+- Status: fixed in fix/bug-049-050 (tests: CreateServerContext.test.tsx "waits for the Java scan before installing ... (BUG-049)", for a Forge server and a modpack)
 
 ## BUG-050 [low] [confirmed] An older Java scan can overwrite a newer rescan, and a failed startup scan is never retried
 - Where: src/data/java-runtimes.tsx:39 (rescan), :62 (waitForRuntimes)
@@ -415,7 +415,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: click Rescan in the Java settings while the startup scan is still running on a slow machine.
 - How to confirm: Confirmed 2026-12-15: scratch Vitest tests. A startup scan that resolved after a newer rescan replaced its result. After a failed startup scan, `waitForRuntimes` returned `[]` without calling detection again.
 - Suggested test: start detection A, then B; resolve B, then A; assert `runtimes` holds B's result.
-- Status: open
+- Status: fixed in fix/bug-049-050 (tests: java-runtimes.test.tsx "overlapping Java scans (BUG-050)" and "waitForRuntimes after a failed scan (BUG-050)")
 
 ## BUG-051 [low] [confirmed] Force Kill on a server that already exited skips its on-close backup
 - Where: src-tauri/src/app/commands/runtime.rs:1324 (force_kill_server_blocking sets `force_killed = true` at :1356 without checking the child)
