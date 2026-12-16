@@ -677,6 +677,12 @@ struct ScannedPlugin {
 struct ScannedWorld {
     name: Option<String>,
     file: String,
+    /// Where the world is on disk. Active worlds follow the server's world
+    /// container, so the frontend can't build this path itself.
+    path: String,
+    /// Whether a backup that includes worlds copies this one. Backups only
+    /// look for worlds in the server's root folder.
+    backed_up: bool,
     size: Option<u64>,
     activated: bool,
     added_at: Option<u64>,

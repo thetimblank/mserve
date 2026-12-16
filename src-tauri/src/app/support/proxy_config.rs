@@ -111,7 +111,7 @@ fn first_listener_host(text: &str) -> Option<&str> {
 }
 
 /// A one-line YAML value without its quotes or trailing comment.
-fn yaml_scalar(raw: &str) -> &str {
+pub(super) fn yaml_scalar(raw: &str) -> &str {
     let raw = raw.trim();
     for quote in ['"', '\''] {
         if let Some(quoted) = raw.strip_prefix(quote) {

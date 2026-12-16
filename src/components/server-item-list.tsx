@@ -92,6 +92,10 @@ const quoteList = (names: string[]) => {
 const getFileName = (path: string) => path.split(/[/\\]/).filter(Boolean).pop() ?? path;
 
 const getItemPath = (serverDirectory: string, itemType: ItemType, item: Item) => {
+	// The scan reports the real path of worlds and datapacks, whose active
+	// folders follow the server's world container and `level-name`.
+	if (item.path) return item.path;
+
 	const base = serverDirectory.replace(/[/\\]+$/, '');
 	// `/` works on every OS: the backend maps it to the native separator.
 	const join = (...parts: string[]) => [base, ...parts].join('/');
@@ -105,8 +109,6 @@ const getItemPath = (serverDirectory: string, itemType: ItemType, item: Item) =>
 	if (itemType === 'world') {
 		return item.activated ? join(item.file) : join('inactive', 'worlds', item.file);
 	}
-	// The scan reports the real path: the active folder follows `level-name`.
-	if (item.path) return item.path;
 	return item.activated ? join('world', 'datapacks', item.file) : join('inactive', 'datapacks', item.file);
 };
 

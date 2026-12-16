@@ -1,0 +1,143 @@
+//! Where a server keeps its worlds. `worlds_directory` is the one answer the
+//! world scan, uploads, toggles and deletes use; `level_directory` builds on it.
+
+use super::super::RuntimeServerConfig;
+use super::mserve_config::normalize_provider_name;
+use super::proxy_config::yaml_scalar;
+use super::{get_runtime_config, read_property};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+/// The folder that holds the server's world folders: the server folder itself,
+/// or the world container its launch flags or config set below it.
+pub(in crate::app) fn worlds_directory(directory: &Path) -> PathBuf {
+    directory.join(world_container(directory))
+}
+
+/// The folder of the server's main world, where the server loads datapacks
+/// from: `level-name` in `server.properties`, or `world` when it is unset,
+/// inside `worlds_directory`. `.` and `..` are resolved lexically, and a value
+/// that would leave the server folder (absolute, too many `..`) also falls back
+/// to `world`, so item paths always stay under `directory`.
+pub(in crate::app) fn level_directory(directory: &Path) -> PathBuf {
+    let container = world_container(directory);
+    let level = read_property(directory, "level-name")
+        .and_then(|name| path_inside(&container.join(name)))
+        .filter(|level| *level != container)
+        .unwrap_or_else(|| container.join("world"));
+    directory.join(level)
+}
+
+/// The world container, relative to the server folder. Empty (the server folder
+/// itself) when none is set or it lies outside the server folder.
+fn world_container(directory: &Path) -> PathBuf {
+    get_runtime_config(directory)
+        .ok()
+        .and_then(|config| configured_container(directory, &config))
+        .and_then(|value| path_inside(Path::new(&value)))
+        .unwrap_or_default()
+}
+
+/// The container as configured. Every server takes `--universe`; Bukkit adds
+/// more spellings of it and a config setting, which the flag overrides.
+fn configured_container(directory: &Path, config: &RuntimeServerConfig) -> Option<String> {
+    let provider = normalize_provider_name(config.provider_name()).unwrap_or_default();
+    let is_paper = matches!(provider.as_str(), "paper" | "purpur" | "folia");
+    let is_spigot = provider == "spigot";
+
+    let spellings: &[&str] = if is_paper || is_spigot {
+        &["--universe", "--world-container", "--world-dir", "-W"]
+    } else {
+        &["--universe"]
+    };
+    let flags = config.custom_flags.as_deref().unwrap_or_default();
+    if let Some(value) = flag_value(flags, spellings) {
+        return Some(value.to_string());
+    }
+
+    let setting = |file: &str, section: &str| {
+        let bytes = fs::read(directory.join(file)).ok()?;
+        let text = String::from_utf8_lossy(&bytes);
+        yaml_setting(&text, section, "world-container").map(str::to_string)
+    };
+    if is_paper {
+        // Paper 26.4 merged bukkit.yml into paper-global.yml and ignores it since.
+        setting("config/paper-global.yml", "misc").or_else(|| setting("bukkit.yml", "settings"))
+    } else if is_spigot && is_older_than_1_16(config) {
+        // Spigot stopped reading the setting in 1.16 (SPIGOT-5824); Paper fixed it.
+        setting("bukkit.yml", "settings")
+    } else {
+        None
+    }
+}
+
+/// False when the Minecraft version is unknown.
+fn is_older_than_1_16(config: &RuntimeServerConfig) -> bool {
+    let version = config
+        .provider
+        .as_ref()
+        .map_or("", |provider| provider.minecraft_version.trim());
+    let mut parts = version.split('.').map(str::parse::<u32>);
+    matches!((parts.next(), parts.next()), (Some(Ok(1)), Some(Ok(minor))) if minor < 16)
+}
+
+/// The value of the first flag with one of these spellings, written as
+/// `--name value`, `--name=value`, `-N value`, `-Nvalue` or `-N=value`.
+fn flag_value<'a>(flags: &'a [String], spellings: &[&str]) -> Option<&'a str> {
+    flags.iter().enumerate().find_map(|(index, flag)| {
+        let (spelling, rest) = spellings
+            .iter()
+            .find_map(|spelling| Some((spelling, flag.strip_prefix(spelling)?)))?;
+        if rest.is_empty() {
+            return flags.get(index + 1).map(String::as_str);
+        }
+        rest.strip_prefix('=')
+            .or_else(|| (!spelling.starts_with("--")).then_some(rest))
+    })
+}
+
+/// The one-line value of `key` directly under the top-level `section`. Covers
+/// the block style Bukkit and Paper write, which saves a YAML parser for this
+/// one value.
+fn yaml_setting<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
+    fn value_of<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+        line.strip_prefix(key)?.strip_prefix(':')
+    }
+    let indent = |line: &str| line.len() - line.trim_start().len();
+
+    let mut lines = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            !line.is_empty() && !line.starts_with('#')
+        })
+        .skip_while(|line| value_of(line, section).is_none())
+        .skip(1)
+        .take_while(|line| indent(line) > 0)
+        .peekable();
+    let column = indent(lines.peek()?);
+    lines
+        .filter(|line| indent(line) == column)
+        .find_map(|line| value_of(line.trim_start(), key))
+        .map(yaml_scalar)
+}
+
+/// `path` with `.` and `..` resolved lexically, or `None` when it is absolute
+/// or climbs out of the folder it is relative to.
+fn path_inside(path: &Path) -> Option<PathBuf> {
+    let mut resolved = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => resolved.push(part),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !resolved.pop() {
+                    return None;
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    Some(resolved)
+}
