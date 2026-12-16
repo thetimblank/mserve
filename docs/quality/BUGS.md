@@ -423,7 +423,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: the server stops by itself (console `stop`), and Force Kill is clicked within the poll interval.
 - How to confirm: Confirmed 2026-12-15: ran `force_kill_server_blocking` against a headless Tauri app with a child that had already exited with code 0. It set `force_killed = true`, which makes `backs_up_on_close` skip the on-close backup.
 - Suggested test: when `child.try_wait()` returns `Some`, force kill leaves `force_killed` false.
-- Status: open
+- Status: fixed in fix/bug-051-052 (tests: force_kill_leaves_an_already_exited_child_to_its_supervisor, force_kill_ends_a_running_child_and_marks_the_runtime)
 
 ## BUG-052 [low] [confirmed] Clicking Stop repeatedly keeps restarting the force-kill grace period
 - Where: src-tauri/src/app/commands/runtime.rs:1093 (mark_stopping sets `stop_requested_at = Some(Instant::now())` at :1096 on every call)
@@ -431,7 +431,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a server that hangs on shutdown, and Stop clicked every few seconds.
 - How to confirm: Confirmed 2026-12-15: a second `mark_stopping` 50 ms after the first moved `stop_requested_at` by 50 ms, and the supervisor measures the grace period from that value. **The trigger above is not reachable from the UI, though:** once a server is stopping, Stop and Restart are hidden (`canStopStatus`, `canRestartStatus`) and console input is blocked (`closing`). Only a direct IPC call, or a click before the first state event arrives, resets it. Treat this as a hardening item.
 - Suggested test: calling `mark_stopping` twice keeps the first `stop_requested_at`.
-- Status: open
+- Status: fixed in fix/bug-051-052 (tests: a_repeated_stop_request_keeps_the_first_grace_period)
 
 ## BUG-053 [low] [confirmed] Imported Velocity servers are never offered an update
 - Where: src/lib/server-update-service.ts:52 (Velocity expects `<family>-<build>` such as `3.3.0-SNAPSHOT-451`); src-tauri/src/app/support/mserve_config.rs (default_provider_for_file stores `3.4.0` on import)
