@@ -29,8 +29,9 @@ export const formatDurationLong = (minutes: number) => {
 };
 
 /**
- * Items of the wheel's hours column: 0 up to `WHEEL_MAX_HOURS` (or what `max`
- * allows), extended so a stored value outside min/max still shows.
+ * Items of the wheel's hours column: from the hour of `min` up to
+ * `WHEEL_MAX_HOURS` (or what `max` allows), extended so a stored value outside
+ * min/max still shows.
  */
 export const buildWheelHours = (value: number, min: number, max: number) => {
 	const first = Math.min(Math.floor(min / 60), Math.floor(value / 60));

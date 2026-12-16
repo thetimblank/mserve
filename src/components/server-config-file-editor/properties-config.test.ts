@@ -1,7 +1,6 @@
 // Characterization tests for properties-config.ts: they pin what the
 // server.properties editor does today (parse, serialize, save), so a later
-// change can't silently alter it. Tests named "current behaviour, possible bug"
-// pin behaviour recorded in docs/quality/BUGS.md; flip them when fixing it.
+// change can't silently alter it.
 import { describe, expect, it } from 'vitest';
 import {
 	getManagedServerConfigFileDefinitions,

@@ -284,8 +284,8 @@ export const resolveJarRow = async (
 		payload: { provider: row.providerId, version: row.version, stability: row.stability },
 	});
 
-	// Vanilla carries an exact JDK from Mojang's metadata; other providers use
-	// the per-version heuristic in java-compatibility.
+	// Vanilla, Fabric and Forge carry the exact JDK from Mojang's metadata; the
+	// rest use the per-version heuristic in java-compatibility.
 	const jdkVersions =
 		resolved.jdkVersions.length > 0
 			? resolved.jdkVersions

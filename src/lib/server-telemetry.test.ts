@@ -10,7 +10,6 @@ describe('mapRuntimeStateToStatus', () => {
 		// An adopted external server reads as online.
 		expect(mapRuntimeStateToStatus('running-external')).toBe('online');
 		expect(mapRuntimeStateToStatus('stopping')).toBe('closing');
-		// Crashed and sleeping now have their own statuses (no longer collapsed).
 		expect(mapRuntimeStateToStatus('crashed')).toBe('crashed');
 		expect(mapRuntimeStateToStatus('sleeping')).toBe('sleeping');
 		expect(mapRuntimeStateToStatus('offline')).toBe('offline');

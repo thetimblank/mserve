@@ -149,8 +149,8 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 	const isFormLocked = Boolean(disabled || isSaving || !isStopped);
 	const isOffline = isStopped;
 
-	// When running, backup settings are saved via their own inline button — the
-	// global unsaved-changes toast only applies to offline-only settings.
+	// The form is locked unless the server is stopped, so there is nothing to save
+	// while it runs.
 	const hasUnsavedChanges = React.useMemo(
 		() => isStopped && settingsFormKey(server.directory, settingsForm) !== baselineKey,
 		[baselineKey, isStopped, server.directory, settingsForm],

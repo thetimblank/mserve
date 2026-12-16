@@ -34,7 +34,6 @@ export function useServerTunnel(directory: string): ServerTunnel {
 	const [message, setMessage] = React.useState<string | null>(null);
 	const [busy, setBusy] = React.useState(false);
 
-	// Initial tunnel snapshot.
 	React.useEffect(() => {
 		let active = true;
 
@@ -52,7 +51,6 @@ export function useServerTunnel(directory: string): ServerTunnel {
 		};
 	}, [directory]);
 
-	// Live tunnel transitions for this server.
 	React.useEffect(() => {
 		let active = true;
 		let unlisten: (() => void) | undefined;

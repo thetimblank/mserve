@@ -384,7 +384,7 @@ const loadServers = (): Server[] => {
 /**
  * Persisted shape: everything durable, minus live runtime state. `status` and
  * the live stats are re-derived from the backend after startup, and skipping
- * them means telemetry ticks (every few seconds per running server) no longer
+ * them means telemetry ticks (every few seconds per running server) don't
  * rewrite localStorage at all.
  */
 const toPersistedServer = (server: Server) => {

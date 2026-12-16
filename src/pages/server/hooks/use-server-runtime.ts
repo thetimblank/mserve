@@ -308,7 +308,6 @@ export const useServerRuntime = ({
 		};
 	}, [appendTerminalLine, serverDirectory, serverId]);
 
-	// Authoritative lifecycle state from the backend supervisor.
 	React.useEffect(() => {
 		if (!serverDirectory || !serverId) return;
 
@@ -457,7 +456,6 @@ export const useServerRuntime = ({
 		updateServerStats,
 	]);
 
-	// Live telemetry → stats.
 	React.useEffect(() => {
 		if (!serverDirectory || !serverId) return;
 

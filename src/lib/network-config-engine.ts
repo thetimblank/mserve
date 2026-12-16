@@ -23,8 +23,6 @@ import {
 	type NetworkMember,
 } from '@/lib/network-schema';
 
-// --- Tauri command wrappers -------------------------------------------------
-
 interface NetworksConfigContent {
 	content: string | null;
 }
@@ -65,8 +63,6 @@ const readOptionalManagedFile = async (directory: string, fileName: string): Pro
 	}
 };
 
-// --- Plan / change types ----------------------------------------------------
-
 type NetworkFileMethod = 'managed' | 'network';
 
 export interface NetworkFileChange {
@@ -103,8 +99,6 @@ export interface NetworkDiagnostic {
 	serverId?: string;
 }
 
-// --- Helpers ----------------------------------------------------------------
-
 const isLoopbackHost = (host: string): boolean => {
 	const value = host.trim().toLowerCase();
 	return value === '127.0.0.1' || value === 'localhost' || value === '::1';
@@ -119,8 +113,6 @@ const serverMapById = (servers: Server[]) => new Map(servers.map((server) => [se
  */
 export const isVelocityProxy = (server: Pick<Server, 'provider'>): boolean =>
 	resolveProvider(server.provider)?.name === 'velocity';
-
-// --- Per-file builders ------------------------------------------------------
 
 const buildBackendPropertiesChange = (
 	server: Server,
@@ -328,8 +320,6 @@ const buildForwardingSecretChange = (
 		summary: [existing === null ? 'Create forwarding.secret' : 'Update forwarding.secret'],
 	};
 };
-
-// --- Public API -------------------------------------------------------------
 
 /**
  * Compute every config-file edit needed to realize `network` on disk. Reads the

@@ -18,7 +18,7 @@ type Options = {
 	maxPoints?: number;
 	/** Poll interval in ms so the charts stay near-live. */
 	refreshMs?: number;
-	/** Set false to pause fetching (e.g. tab not visible). */
+	/** Set false to stop fetching; this also clears the points. */
 	enabled?: boolean;
 };
 
