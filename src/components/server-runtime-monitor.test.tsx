@@ -9,6 +9,7 @@ import { UserProvider } from '@/data/user';
 import { JavaRuntimesProvider } from '@/data/java-runtimes';
 import { JavaDownloadProvider } from '@/data/java-download';
 import { MemoryRouter } from 'react-router-dom';
+import { toast } from 'sonner';
 import { ServerRuntimeMonitor } from './server-runtime-monitor';
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
@@ -152,6 +153,35 @@ describe('ServerRuntimeMonitor automatic backups', () => {
 		});
 
 		await waitFor(() => expect(result.current.servers[0].backups).toHaveLength(1));
+	});
+
+	it('shows one storage limit toast per server, under the id manual backups use (BUG-058)', async () => {
+		window.localStorage.setItem(STORAGE_KEY, JSON.stringify([storedServer('a'), storedServer('b')]));
+		mockInvoke('detect_java_runtimes', () => ({ runtimes: [], errors: [], scannedCandidates: 0 }));
+		mockInvoke('get_server_runtime', () => ({ state: 'offline', stderrTail: [], sample: null }));
+		const { result } = renderHook(() => useServers(), { wrapper });
+		await waitFor(() => expect(result.current.isReady).toBe(true));
+		await waitFor(() =>
+			expect(listenMock).toHaveBeenCalledWith('server-backups-changed', expect.any(Function)),
+		);
+		vi.mocked(toast.error).mockClear();
+
+		const error = 'Backup storage limit exceeded: too big.';
+		act(() => {
+			for (const id of ['a', 'b']) {
+				emitTauriEvent('server-backups-changed', {
+					directory: `C:/servers/${id}`,
+					reason: 'interval',
+					deletedBackupsCount: 0,
+					error,
+				});
+			}
+		});
+
+		expect(vi.mocked(toast.error).mock.calls).toEqual([
+			[`a: auto backup failed. ${error}`, { duration: Infinity, id: 'backup-storage-limit-a' }],
+			[`b: auto backup failed. ${error}`, { duration: Infinity, id: 'backup-storage-limit-b' }],
+		]);
 	});
 });
 
