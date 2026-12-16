@@ -1,12 +1,10 @@
 #[cfg(target_os = "linux")]
 use super::super::support::forward_port_linux_firewall;
+#[cfg(target_os = "windows")]
+use super::super::support::forward_port_windows_firewall;
 use super::super::support::{
     Checksum, download_to_file, http_client, move_file_with_fallback, resolve_default_gateway,
     resolve_local_ip, resolve_public_ip, scratch_dir,
-};
-#[cfg(target_os = "windows")]
-use super::super::support::{
-    add_windows_firewall_rule, forward_port_windows_firewall_elevated, is_windows_admin,
 };
 use super::super::{DownloadServerJarPayload, DownloadServerJarResult, PathValidationResult};
 use super::run_blocking;
@@ -111,17 +109,7 @@ fn forward_port_firewall_blocking(port: u16) -> Result<Vec<String>, String> {
 
     #[cfg(target_os = "windows")]
     {
-        if !is_windows_admin()? {
-            return forward_port_windows_firewall_elevated(port);
-        }
-
-        let mut created = Vec::with_capacity(4);
-        for protocol in ["TCP", "UDP"] {
-            for direction in ["in", "out"] {
-                created.push(add_windows_firewall_rule(port, protocol, direction)?);
-            }
-        }
-        Ok(created)
+        forward_port_windows_firewall(port)
     }
 
     #[cfg(target_os = "linux")]
