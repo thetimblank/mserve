@@ -7,6 +7,7 @@ mod download;
 mod file_errors;
 mod gateway;
 mod items;
+mod jvm_options;
 #[cfg(target_os = "linux")]
 mod linux_firewall;
 mod mc_protocol;
@@ -43,6 +44,7 @@ pub(super) use download::*;
 pub(super) use file_errors::*;
 pub(super) use gateway::resolve_default_gateway;
 pub(super) use items::*;
+pub(super) use jvm_options::effective_jvm_options;
 #[cfg(target_os = "linux")]
 pub(super) use linux_firewall::*;
 pub(super) use mserve_config::*;

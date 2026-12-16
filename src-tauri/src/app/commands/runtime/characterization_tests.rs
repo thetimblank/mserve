@@ -422,6 +422,86 @@ fn auto_heap_with_a_custom_gc_flag_passes_only_that_collector() {
     assert!(args.contains(&"-XX:+UseZGC".to_string()), "{args:?}");
 }
 
+/// Whether an auto RAM start on Java 21 still asks for G1.
+fn auto_start_uses_g1(
+    directory: &Path,
+    flags: &[&str],
+    provider_name: Option<&str>,
+    env: &[(&str, &str)],
+) -> bool {
+    let mut config = manual_config();
+    config.ram_mode = Some("auto".to_string());
+    config.custom_flags = Some(strings(flags));
+    config.provider = provider_name.map(provider);
+    let inputs = plugin_inputs(32.0, Some(21));
+    let (heap, _) = resolve_heap(&config, Some(&inputs), &HashMap::new(), "k");
+    let args = start_args_with_env(directory, &config, &heap, |name| {
+        env.iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value.to_string())
+    });
+    let g1 = args.contains(&"-XX:+UseG1GC".to_string());
+    let periodic = args.contains(&"-XX:G1PeriodicGCInterval=60000".to_string());
+    assert_eq!(g1, periodic, "{args:?}");
+    g1
+}
+
+#[test]
+fn auto_heap_leaves_out_g1_when_an_argfile_picks_another_collector() {
+    // Regression (BUG-037): only the flags as typed were checked, so the
+    // JVM got G1 plus the argfile's collector and refused to start.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("user_jvm_args.txt");
+    fs::write(&file, "# Memory\r\n-Xss2M -XX:+UseZGC\r\n").unwrap();
+    let absolute = format!("@{}", file.display());
+    for flag in ["@user_jvm_args.txt", absolute.as_str()] {
+        assert!(
+            !auto_start_uses_g1(dir.path(), &[flag], None, &[]),
+            "{flag}"
+        );
+    }
+}
+
+#[test]
+fn auto_heap_leaves_out_g1_when_the_forge_argfile_picks_another_collector() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_args_file(dir.path(), NEOFORGE, "21.1.77");
+    fs::write(dir.path().join(file), "-XX:+UseZGC\ncpw.Launcher").unwrap();
+    assert!(!auto_start_uses_g1(dir.path(), &[], Some("neoforge"), &[]));
+}
+
+#[test]
+fn auto_heap_leaves_out_g1_when_the_environment_picks_another_collector() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("env_args.txt"), "-XX:+UseZGC").unwrap();
+    for env in [
+        ("JAVA_TOOL_OPTIONS", "-Dnote='a b' -XX:+UseZGC"),
+        ("_JAVA_OPTIONS", "-XX:+UseZGC"),
+        ("JDK_JAVA_OPTIONS", "-XX:+UseZGC"),
+        ("JDK_JAVA_OPTIONS", "@env_args.txt"),
+    ] {
+        assert!(
+            !auto_start_uses_g1(dir.path(), &[], None, &[env]),
+            "{env:?}"
+        );
+    }
+}
+
+#[test]
+fn auto_heap_keeps_g1_for_collectors_java_never_sees() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("zgc.txt"), "-XX:+UseZGC").unwrap();
+    fs::write(dir.path().join("comment.txt"), "-Xss2M # -XX:+UseZGC").unwrap();
+    // Java does not expand an argfile named inside another one.
+    fs::write(dir.path().join("nested.txt"), "@zgc.txt").unwrap();
+    for flag in ["@comment.txt", "@nested.txt", "@missing.txt", "@"] {
+        assert!(auto_start_uses_g1(dir.path(), &[flag], None, &[]), "{flag}");
+    }
+    // The JVM reads this one itself and has no argfiles.
+    let env = [("JAVA_TOOL_OPTIONS", "@zgc.txt")];
+    assert!(auto_start_uses_g1(dir.path(), &[], None, &env));
+}
+
 #[test]
 fn auto_heap_on_old_java_has_no_uncommit_flags() {
     let mut config = manual_config();
