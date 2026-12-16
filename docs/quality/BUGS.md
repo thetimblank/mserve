@@ -391,7 +391,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a Paper server with `world-container: worlds` in bukkit.yml.
 - How to confirm: Confirmed 2026-12-15: with `settings: world-container: worlds` in bukkit.yml, `level_directory` returned `<server>/world`. `world-container` and `--universe` appear nowhere in the backend. Not run against a real Paper server.
 - Suggested test: with bukkit.yml setting `world-container: worlds` and `level-name=world`, `level_directory` returns `worlds/world`.
-- Status: open
+- Status: fixed in fix/bug-047 (tests: `worlds_and_datapacks_follow_world_container_in_bukkit_yml`, `world_container_in_bukkit_yml_counts_only_where_the_server_reads_it`, `a_world_container_in_paper_global_yml_replaces_bukkit_yml`, `the_world_container_launch_flag_wins`, `a_level_name_is_resolved_from_the_world_container` and `toggling_a_world_moves_it_out_of_and_back_into_the_container` in support/items.rs, `worlds_are_listed_from_the_world_container` and `worlds_a_backup_copies_are_marked` in support/scan.rs, `a_world_is_uploaded_into_the_world_container` in commands/items.rs, plus the BUG-047 tests in server-item-list.test.tsx and server-backups-tab.test.tsx). Backups still only cover worlds in the server root; the Backups tab names the ones they miss
 
 ## BUG-048 [medium] [confirmed] Crash recovery and externally started servers still see an empty Java list during the startup scan
 - Where: src/pages/server/hooks/use-server-runtime.ts:101 (recoveryEnvRef holds `javaRuntimes` from the last render), :312 and :385 (boot-crash recovery and starts mserve didn't trigger read it)

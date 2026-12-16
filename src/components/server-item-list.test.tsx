@@ -141,6 +141,19 @@ describe('ServerItemList', () => {
 		);
 	});
 
+	it('opens a world at the path the scan reported, which follows the world container (BUG-047)', async () => {
+		renderList({
+			type: 'world',
+			title: 'Worlds',
+			items: [{ name: 'survival', file: 'survival', activated: true, path: 'C:/servers/test/worlds/survival' }],
+		});
+
+		fireEvent.click(screen.getByRole('button', { name: 'Open Folder' }));
+		await waitFor(() =>
+			expect(invoke).toHaveBeenCalledWith('open_server_path', { path: 'C:/servers/test/worlds/survival' }),
+		);
+	});
+
 	describe('world upload', () => {
 		beforeEach(() => {
 			vi.mocked(invoke).mockReset();

@@ -769,6 +769,7 @@ fn pick_disk_for_path(
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::support::testkit::write_server;
     use super::*;
 
     fn disk(mount: &str) -> (PathBuf, u64, u64) {
@@ -876,6 +877,28 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_world_is_uploaded_into_the_world_container() {
+        // BUG-047
+        let server = tempfile::tempdir().unwrap();
+        write_server(server.path(), "paper", "1.21.4", &["--universe", "worlds"]);
+        let source = tempfile::tempdir().unwrap();
+        let archive = source.path().join("survival.zip");
+        write_zip(&archive, &[("level.dat", "nbt")]);
+
+        upload_server_item_blocking(&UploadItemPayload {
+            directory: server.path().to_string_lossy().to_string(),
+            item_type: "world".to_string(),
+            source_path: archive.to_string_lossy().to_string(),
+        })
+        .unwrap();
+
+        assert_eq!(entry_names(server.path()), vec!["mserve.json", "worlds"]);
+        let worlds = server.path().join("worlds");
+        assert_eq!(entry_names(&worlds), vec!["survival"]);
+        assert_eq!(read(&worlds.join("survival").join("level.dat")), "nbt");
     }
 
     #[test]

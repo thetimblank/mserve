@@ -1,6 +1,6 @@
 use super::super::{ScannedDatapack, ScannedPlugin, ScannedWorld};
 use super::content_meta::read_content_meta;
-use super::items::level_directory;
+use super::world_folders::{level_directory, worlds_directory};
 use std::collections::HashMap;
 use std::fs;
 use std::net::{IpAddr, UdpSocket};
@@ -240,9 +240,9 @@ pub(in crate::app) fn list_mods(directory: &Path, explicit: bool) -> Vec<Scanned
 }
 
 /// Whether a directory named `name` counts as a world: a default world folder
-/// name, or any folder holding a level.dat. The world scan (and so the backup
-/// snapshot) and the backup restore both test folders with this rule, so a
-/// world a backup copies is also restored.
+/// name, or any folder holding a level.dat. The world scan, the backup snapshot
+/// and the backup restore all test folders with this rule, so a world a backup
+/// copies is also restored.
 pub(in crate::app) fn is_world_folder(path: &Path, name: &str) -> bool {
     path.is_dir()
         && (["world", "world_nether", "world_the_end"]
@@ -251,8 +251,23 @@ pub(in crate::app) fn is_world_folder(path: &Path, name: &str) -> bool {
             || path.join("level.dat").exists())
 }
 
+/// The world folders directly in `directory`.
+pub(in crate::app) fn world_folders_in(directory: &Path) -> Vec<PathBuf> {
+    let mut worlds = vec![];
+    if let Ok(entries) = fs::read_dir(directory) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if is_world_folder(&path, &entry.file_name().to_string_lossy()) {
+                worlds.push(path);
+            }
+        }
+    }
+    worlds
+}
+
 pub(in crate::app) fn list_worlds(directory: &Path) -> Vec<ScannedWorld> {
     let mut worlds = vec![];
+    let backup_sources = world_folders_in(directory);
     let read =
         |dir: PathBuf, activated: bool, use_detection: bool, into: &mut Vec<ScannedWorld>| {
             read_dir_items(&dir, activated, into, |path, name, activated| {
@@ -265,6 +280,8 @@ pub(in crate::app) fn list_worlds(directory: &Path) -> Vec<ScannedWorld> {
                 Some(ScannedWorld {
                     name: Some(name.to_string()),
                     file: name.to_string(),
+                    path: path.to_string_lossy().into_owned(),
+                    backed_up: backup_sources.iter().any(|source| path.starts_with(source)),
                     size: Some(path_size_bytes(path)),
                     activated,
                     added_at: fs::metadata(path).ok().as_ref().and_then(added_at_millis),
@@ -272,7 +289,7 @@ pub(in crate::app) fn list_worlds(directory: &Path) -> Vec<ScannedWorld> {
             });
         };
 
-    read(directory.to_path_buf(), true, true, &mut worlds);
+    read(worlds_directory(directory), true, true, &mut worlds);
     read(
         directory.join("inactive").join("worlds"),
         false,
@@ -336,6 +353,7 @@ pub(in crate::app) fn list_datapacks(directory: &Path, explicit: bool) -> Vec<Sc
 #[cfg(test)]
 mod tests {
     use super::super::content_meta::{ContentItemMeta, record_content_meta};
+    use super::super::testkit::write_server;
     use super::*;
 
     fn modrinth_meta(name: &str) -> ContentItemMeta {
@@ -432,5 +450,50 @@ mod tests {
             std::path::PathBuf::from(&items[0].path),
             datapacks.join("pack.zip")
         );
+    }
+
+    #[test]
+    fn worlds_are_listed_from_the_world_container() {
+        // BUG-047
+        let dir = tempfile::tempdir().unwrap();
+        write_server(dir.path(), "paper", "1.21.4", &[]);
+        fs::write(
+            dir.path().join("bukkit.yml"),
+            "settings:\n  world-container: worlds\n",
+        )
+        .unwrap();
+        let live = dir.path().join("worlds").join("survival");
+        fs::create_dir_all(&live).unwrap();
+        fs::write(live.join("level.dat"), b"nbt").unwrap();
+        // Left in the root, where the server no longer looks.
+        fs::create_dir_all(dir.path().join("world")).unwrap();
+        fs::create_dir_all(dir.path().join("inactive").join("worlds").join("old")).unwrap();
+
+        let worlds = list_worlds(dir.path());
+        let found: Vec<_> = worlds
+            .iter()
+            .map(|world| (world.file.as_str(), world.activated, world.backed_up))
+            .collect();
+
+        assert_eq!(found, [("old", false, false), ("survival", true, false)]);
+        assert_eq!(PathBuf::from(&worlds[1].path), live);
+    }
+
+    #[test]
+    fn worlds_a_backup_copies_are_marked() {
+        // BUG-047: in the root, or in a container the backup takes as a world.
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("world").join("world")).unwrap();
+        write_server(dir.path(), "paper", "1.21.4", &[]);
+        assert!(list_worlds(dir.path())[0].backed_up);
+
+        write_server(dir.path(), "paper", "1.21.4", &["--universe", "world"]);
+        let worlds = list_worlds(dir.path());
+        assert_eq!(worlds.len(), 1);
+        assert_eq!(
+            PathBuf::from(&worlds[0].path),
+            dir.path().join("world").join("world")
+        );
+        assert!(worlds[0].backed_up);
     }
 }

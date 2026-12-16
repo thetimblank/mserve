@@ -1,5 +1,5 @@
 use super::super::{ItemActionPayload, ToggleItemPayload};
-use super::server_properties::read_property;
+use super::world_folders::{level_directory, worlds_directory};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -17,36 +17,6 @@ pub(in crate::app) fn is_simple_relative_name(name: &str) -> bool {
     )
 }
 
-/// The folder of the server's main world, where the server loads datapacks
-/// from: `level-name` in `server.properties`, or `world` when it is unset. `.`
-/// and `..` are resolved lexically, and a value that would leave the server
-/// folder (absolute, too many `..`) also falls back to `world`, so item paths
-/// always stay under `directory`.
-pub(in crate::app) fn level_directory(directory: &Path) -> PathBuf {
-    let level_name =
-        read_property(directory, "level-name").and_then(|name| relative_level_path(&name));
-    directory.join(level_name.unwrap_or_else(|| PathBuf::from("world")))
-}
-
-/// `name` as a non-empty path below the server folder, or `None` when it is
-/// absolute or climbs out of it.
-fn relative_level_path(name: &str) -> Option<PathBuf> {
-    let mut resolved = PathBuf::new();
-    for component in Path::new(name).components() {
-        match component {
-            Component::Normal(part) => resolved.push(part),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if !resolved.pop() {
-                    return None;
-                }
-            }
-            Component::RootDir | Component::Prefix(_) => return None,
-        }
-    }
-    resolved.components().next().is_some().then_some(resolved)
-}
-
 pub(in crate::app) fn item_roots(
     directory: &Path,
     item_type: &str,
@@ -55,7 +25,7 @@ pub(in crate::app) fn item_roots(
     match item_type {
         "plugin" => Ok((directory.join("plugins"), inactive_root.join("plugins"))),
         "mod" => Ok((directory.join("mods"), inactive_root.join("mods"))),
-        "world" => Ok((directory.to_path_buf(), inactive_root.join("worlds"))),
+        "world" => Ok((worlds_directory(directory), inactive_root.join("worlds"))),
         "datapack" => Ok((
             level_directory(directory).join("datapacks"),
             inactive_root.join("datapacks"),
@@ -150,6 +120,7 @@ pub(in crate::app) fn toggle_item_activation(payload: ToggleItemPayload) -> Resu
 
 #[cfg(test)]
 mod tests {
+    use super::super::testkit::write_server;
     use super::*;
 
     #[test]
@@ -269,5 +240,195 @@ mod tests {
                 .exists()
         );
         assert!(!dir.path().join("world").exists());
+    }
+
+    /// The active root of `item_type`, relative to the server folder.
+    fn active_root(dir: &Path, item_type: &str) -> PathBuf {
+        let root = item_roots(dir, item_type).unwrap().0;
+        root.strip_prefix(dir).unwrap().to_path_buf()
+    }
+
+    #[test]
+    fn worlds_and_datapacks_follow_world_container_in_bukkit_yml() {
+        // BUG-047
+        let dir = tempfile::tempdir().unwrap();
+        write_server(dir.path(), "paper", "1.21.4", &[]);
+        write_level_name(dir.path(), "survival");
+        for (yaml, container) in [
+            ("settings:\n  world-container: worlds\n", "worlds"),
+            (
+                "# notes\r\nsettings:\r\n  allow-end: true\r\n  # world-container: old\r\n  world-container: './data/worlds/' # SSD\r\nspawn-limits:\r\n  monsters: 70\r\n",
+                "data/worlds",
+            ),
+            ("settings:\n  world-container: a/../b\n", "b"),
+            ("settings:\n  world-container: .\n", ""),
+            ("settings:\n  allow-end: true\n", ""),
+            // Only the key right under `settings` counts.
+            ("world-container: worlds\n", ""),
+            ("settings:\n  other:\n    world-container: worlds\n", ""),
+            (
+                "settings:\n  allow-end: true\nother:\n  world-container: worlds\n",
+                "",
+            ),
+            // Outside the server folder: the root, like an unsafe level-name.
+            ("settings:\n  world-container: ../shared\n", ""),
+            ("settings:\n  world-container: worlds/../../shared\n", ""),
+            ("settings:\n  world-container: /srv/worlds\n", ""),
+        ] {
+            fs::write(dir.path().join("bukkit.yml"), yaml).unwrap();
+            assert_eq!(
+                active_root(dir.path(), "world"),
+                Path::new(container),
+                "{yaml}"
+            );
+            assert_eq!(
+                active_root(dir.path(), "datapack"),
+                Path::new(container).join("survival").join("datapacks"),
+                "{yaml}"
+            );
+        }
+    }
+
+    #[test]
+    fn world_container_in_bukkit_yml_counts_only_where_the_server_reads_it() {
+        // BUG-047. Spigot has ignored it since 1.16 (SPIGOT-5824).
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("bukkit.yml"),
+            "settings:\n  world-container: worlds\n",
+        )
+        .unwrap();
+        assert_eq!(active_root(dir.path(), "world"), Path::new(""));
+        for (provider, version, container) in [
+            ("paper", "1.21.4", "worlds"),
+            ("purpur", "1.21.4", "worlds"),
+            ("folia", "1.21.4", "worlds"),
+            ("spigot", "1.15.2", "worlds"),
+            ("spigot", "1.8.8", "worlds"),
+            ("spigot", "1.16.1", ""),
+            ("spigot", "1.21.4", ""),
+            ("spigot", "26.1", ""),
+            ("spigot", "", ""),
+            ("vanilla", "1.21.4", ""),
+            ("fabric", "1.21.4", ""),
+        ] {
+            write_server(dir.path(), provider, version, &[]);
+            assert_eq!(
+                active_root(dir.path(), "world"),
+                Path::new(container),
+                "{provider} {version}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_world_container_in_paper_global_yml_replaces_bukkit_yml() {
+        // BUG-047. Paper 26.4 merged bukkit.yml into config/paper-global.yml.
+        let dir = tempfile::tempdir().unwrap();
+        write_server(dir.path(), "paper", "26.4", &[]);
+        fs::create_dir_all(dir.path().join("config")).unwrap();
+        let global = dir.path().join("config").join("paper-global.yml");
+        fs::write(
+            &global,
+            "_version: 40\nmisc:\n  chat-threads:\n    chat-executor-core-size: -1\n  world-container: worlds\n",
+        )
+        .unwrap();
+        assert_eq!(active_root(dir.path(), "world"), Path::new("worlds"));
+
+        // A bukkit.yml put back after the merge is ignored.
+        fs::write(
+            dir.path().join("bukkit.yml"),
+            "settings:\n  world-container: stale\n",
+        )
+        .unwrap();
+        assert_eq!(active_root(dir.path(), "world"), Path::new("worlds"));
+
+        // Older Paper has the file without the key.
+        fs::write(&global, "misc:\n  max-joins-per-tick: 5\n").unwrap();
+        assert_eq!(active_root(dir.path(), "world"), Path::new("stale"));
+    }
+
+    #[test]
+    fn the_world_container_launch_flag_wins() {
+        // BUG-047
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("bukkit.yml"),
+            "settings:\n  world-container: worlds\n",
+        )
+        .unwrap();
+        for (provider, flags, container) in [
+            ("paper", &["--nogui", "--universe", "flag"][..], "flag"),
+            ("paper", &["--universe=flag"], "flag"),
+            ("paper", &["--world-container", "flag"], "flag"),
+            ("paper", &["--world-dir=flag"], "flag"),
+            ("paper", &["-W", "flag"], "flag"),
+            ("paper", &["-Wflag"], "flag"),
+            ("paper", &["-W=flag"], "flag"),
+            ("spigot", &["--world-container", "flag"], "flag"),
+            // A flag pointing outside means the root, not bukkit.yml's folder.
+            ("paper", &["--universe", "../shared"], ""),
+            // `-w` and `--world` name the world, not its container.
+            ("paper", &["-w", "flag", "--world", "flag"], "worlds"),
+            ("vanilla", &["--universe", "flag"], "flag"),
+            ("fabric", &["--universe=flag"], "flag"),
+            // Only Bukkit has the other spellings.
+            ("vanilla", &["--world-container", "flag"], ""),
+        ] {
+            write_server(dir.path(), provider, "1.21.4", flags);
+            assert_eq!(
+                active_root(dir.path(), "world"),
+                Path::new(container),
+                "{provider} {flags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_level_name_is_resolved_from_the_world_container() {
+        // BUG-047
+        let dir = tempfile::tempdir().unwrap();
+        write_server(dir.path(), "paper", "1.21.4", &["--universe", "worlds"]);
+        for (level_name, level) in [
+            ("sub/world", "worlds/sub/world"),
+            // Out of the container, but still in the server folder.
+            ("../survival", "survival"),
+            ("../../elsewhere", "worlds/world"),
+            ("/abs/world", "worlds/world"),
+        ] {
+            write_level_name(dir.path(), level_name);
+            assert_eq!(
+                active_root(dir.path(), "datapack"),
+                Path::new(level).join("datapacks"),
+                "level-name={level_name}"
+            );
+        }
+    }
+
+    #[test]
+    fn toggling_a_world_moves_it_out_of_and_back_into_the_container() {
+        // BUG-047
+        let dir = tempfile::tempdir().unwrap();
+        write_server(dir.path(), "paper", "1.21.4", &["--universe", "worlds"]);
+        let active = dir.path().join("worlds").join("survival");
+        fs::create_dir_all(&active).unwrap();
+        fs::write(active.join("level.dat"), b"nbt").unwrap();
+        let toggle = |activate: bool| {
+            toggle_item_activation(ToggleItemPayload {
+                directory: dir.path().to_string_lossy().to_string(),
+                item_type: "world".to_string(),
+                file: "survival".to_string(),
+                activate,
+            })
+        };
+
+        toggle(false).unwrap();
+        assert!(!active.exists());
+        let inactive = dir.path().join("inactive").join("worlds").join("survival");
+        assert!(inactive.join("level.dat").exists());
+
+        toggle(true).unwrap();
+        assert!(active.join("level.dat").exists());
+        assert!(!inactive.exists());
     }
 }

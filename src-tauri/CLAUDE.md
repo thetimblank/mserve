@@ -92,6 +92,8 @@ src/app/
     │                      Java's environment variables
     ├── scan.rs            enumerate worlds/plugins/datapacks
     ├── items.rs           move items between active/inactive folders
+    ├── world_folders.rs   where the server keeps its worlds: world container (launch flags,
+    │                      bukkit.yml, paper-global.yml) + level-name
     ├── core.rs            platform helpers (no_window_command, home_dir, file moves), `replace_file`
     │                      (atomic temp file + rename, use it for user config files)
     ├── testkit.rs         test-only fake Minecraft server (SLP + RCON), cfg(test)
