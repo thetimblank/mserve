@@ -753,3 +753,75 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: not run. Found by reading while fixing BUG-053. Check the other providers whose jar names carry a build.
 - Suggested test: importing `paper-1.20.1-196.jar` keeps build 196, and a newer build of 1.20.1 is offered.
 - Status: open
+
+## BUG-093 [high] [confirmed] Backups and restores miss worlds kept in a world container
+- Where: src-tauri/src/app/support/backups.rs (snapshot and restore only look for worlds in the server folder itself)
+- What happens: a server that keeps its worlds in a subfolder (BUG-047: `world-container`, `--universe` and similar) gets backups without those worlds. With other contents selected the backup reports success. With only worlds selected it fails with "Nothing to back up". BUG-047's fix lists these worlds and adds a warning in the Backups tab, but doesn't back them up.
+- Trigger: a Paper server with `world-container: worlds`, then create a backup.
+- How to confirm: the current behaviour is pinned by `a_world_container_does_not_change_which_worlds_are_backed_up`, added with BUG-047. Not run against a real server.
+- Suggested test: a backup of a server with a world container holds its worlds, a restore puts them back in the container, and backups made before the fix still restore.
+- Status: open
+
+## BUG-094 [low] [likely] Memory limits in an argfile or environment variable silently override the Memory setting
+- Where: src-tauri/src/app/commands/runtime.rs (split_custom_flags filters `-Xmx` / `-Xms` only from the flags as typed)
+- What happens: typed memory flags are skipped with a console line, because mserve sets them itself. The same flags in an `@argfile`, `JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS` or `_JAVA_OPTIONS` are not noticed, so the server can run with other limits than mserve shows.
+- Trigger: custom flag `@user_jvm_args.txt` where that file contains `-Xmx8G`, with another value in the Memory setting.
+- How to confirm: not run. Found by reading while fixing BUG-037. Check for each source whether it really wins over mserve's own flags. src-tauri/src/app/support/jvm_options.rs already collects them.
+- Suggested test: a start with `-Xmx` in an argfile says so in the console.
+- Status: open
+
+## BUG-095 [low] [likely] Forge and NeoForge's user_jvm_args.txt is never used
+- Where: src-tauri/src/app/commands/runtime.rs (resolve_launch_argfile passes only win_args.txt / unix_args.txt)
+- What happens: the installer creates user_jvm_args.txt for the user's own JVM options, and Forge's start script passes it. mserve doesn't, so edits to that file do nothing unless the user adds `@user_jvm_args.txt` to the custom flags.
+- Trigger: add an option to user_jvm_args.txt of a Forge server and start it with mserve.
+- How to confirm: not run. Found by reading while fixing BUG-037.
+- Suggested test: the start args of a Forge server whose folder has user_jvm_args.txt include it, once, also when the user already added it by hand.
+- Status: open. Needs a decision: should mserve pass the file? Its memory options can clash with the Memory setting (BUG-094).
+
+## BUG-096 [medium] [likely] Custom flags lose a value that appears twice
+- Where: src-tauri/src/app/support/mserve_config.rs (normalize_custom_flags drops every repeated entry)
+- What happens: each flag and value is its own entry, and any entry seen before is removed. `--universe worlds --world worlds` becomes `--universe worlds --world`, so the server gets a flag without its value.
+- Trigger: two custom flags with the same value, given as separate entries.
+- How to confirm: not run. Found by reading while fixing BUG-047. `normalize_custom_flags_trims_and_dedupes` covers only whole repeated flags.
+- Suggested test: `--universe`, `worlds`, `--world`, `worlds` keeps all four entries, while a repeated `--nogui` is still removed.
+- Status: open
+
+## BUG-097 [low] [likely] A world name set with a launch flag is ignored
+- Where: src-tauri/src/app/support/world_folders.rs (level_directory reads only `level-name` from server.properties)
+- What happens: `--world`, `-w` and `--level-name` override `level-name` on the server, but mserve doesn't read them, so datapacks go to a world the server doesn't load.
+- Trigger: custom flags `--world survival`, then install a datapack.
+- How to confirm: not run. Found by reading while fixing BUG-047. Check which flags each provider accepts.
+- Suggested test: with `--world survival` in the custom flags, level_directory returns the `survival` folder.
+- Status: open
+
+## BUG-098 [low] [likely] An escaped color code in the sleeping MOTD shows as a color in the preview only
+- Where: src/lib/motd-format.ts (getStoredLiteralMotdValue doesn't decode `\u00A7`; the preview does, through decodeLegacyMotdText)
+- What happens: `\u00A7a`, the form used in server.properties, previews as green text. For the sleeping MOTD it is stored and sent as typed, so players see the characters `\u00A7a`. A real `§a` is not affected.
+- Trigger: paste a MOTD copied from server.properties into the sleeping MOTD field.
+- How to confirm: not run. Found by reading while fixing BUG-035.
+- Suggested test: `getStoredLiteralMotdValue('\u00A7aHello')` returns `§aHello`.
+- Status: open
+
+## BUG-099 [low] [likely] MiniMessage source mode ignores bold carried into line 2 when it limits the length
+- Where: src/components/motd-editor.tsx (clampRawMiniMessageLine measures each line on its own)
+- What happens: since BUG-036's fix the preview carries an open `<bold>` into line 2, but the length limit in source mode doesn't. Bold text is wider, so line 2 can be typed longer than fits.
+- Trigger: a Velocity MOTD whose first line leaves `<bold>` open, then type a full second line in source mode.
+- How to confirm: not run. Found by reading while fixing BUG-036.
+- Suggested test: with `<bold>` open from line 1, line 2 is cut at the width of bold text.
+- Status: open
+
+## BUG-100 [low] [likely] Aligning a MiniMessage MOTD that uses `<newline>` only aligns the first line
+- Where: src/lib/motd-format.ts (applyMotdAlignment splits on real line breaks only)
+- What happens: `<newline>` also starts a new line in game, but alignment treats the text after it as part of line 1.
+- Trigger: center `A<newline>B` in the Velocity MOTD editor.
+- How to confirm: not run. Found by reading while fixing BUG-036.
+- Suggested test: centering `A<newline>B` pads both lines.
+- Status: open
+
+## BUG-101 [low] [likely] A failed firewalld reload leaves permanent rules that apply later
+- Where: src-tauri/src/app/support/linux_firewall.rs (`--permanent --add-port` followed by `--reload`)
+- What happens: the Linux side of BUG-044. If the reload fails, mserve reports an error, but the permanent rules stay and open the port at the next reload or reboot. Removing them blindly isn't safe: the rules carry no mserve name, so the user may have added the port themselves.
+- Trigger: firewall setup on a firewalld system where `--reload` fails.
+- How to confirm: not run. Found by reading while fixing BUG-044.
+- Suggested test: when the reload fails, only ports that were not permanent before are removed again, or the error says the rule will apply later.
+- Status: open
