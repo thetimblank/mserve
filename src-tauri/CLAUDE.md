@@ -90,7 +90,8 @@ src/app/
     │                      in commands/runtime.rs exposes it)
     ├── scan.rs            enumerate worlds/plugins/datapacks
     ├── items.rs           move items between active/inactive folders
-    ├── core.rs            platform helpers (no_window_command, home_dir, file moves)
+    ├── core.rs            platform helpers (no_window_command, home_dir, file moves), `replace_file`
+    │                      (atomic temp file + rename, use it for user config files)
     ├── testkit.rs         test-only fake Minecraft server (SLP + RCON), cfg(test)
     ├── linux_firewall.rs  firewalld/ufw wrappers via pkexec (cfg(linux))
     └── windows_firewall.rs  netsh wrappers (cfg(windows))

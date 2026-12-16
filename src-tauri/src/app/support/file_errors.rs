@@ -12,7 +12,7 @@ use std::io;
 /// (`ERROR_LOCK_VIOLATION`). Typical holders: an editor, a backup tool, an
 /// antivirus scan, OneDrive syncing. Unix locks are advisory, so there only
 /// `EBUSY` can show up.
-fn is_locked_by_another_program(err: &io::Error) -> bool {
+pub(in crate::app) fn is_locked_by_another_program(err: &io::Error) -> bool {
     #[cfg(windows)]
     {
         const ERROR_SHARING_VIOLATION: i32 = 32;
@@ -62,9 +62,8 @@ pub(in crate::app) fn file_read_error(file_name: &str, err: &io::Error) -> Strin
     format!("Could not read {file_name} ({err}).")
 }
 
-/// Why `file_name` could not be saved, and what to do about it. Only the
-/// locked and permission cases claim the file is unchanged: both fail when the
-/// file is opened, before anything is written.
+/// Why `file_name` could not be saved, and what to do about it. For errors from
+/// `replace_file`, which leaves the file unchanged when it fails.
 pub(in crate::app) fn file_write_error(file_name: &str, err: &io::Error) -> String {
     if is_locked_by_another_program(err) {
         return format!(

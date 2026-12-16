@@ -327,7 +327,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: interrupt the write, or a disk with no free space when mserve updates the RCON keys on start.
 - How to confirm: Confirmed 2026-12-15: a thread reading server.properties while `apply_properties` rewrote it 2000 times saw an empty or partial file in 718 of 26,795 reads. A crash inside that window leaves the file that way. The crash itself was not staged. mserve.json already avoids this with a temp file and rename (mserve_config.rs). The editor save in config_files.rs (`write_managed_server_config_file_blocking`) also uses a plain `fs::write`.
 - Suggested test: write through a temp file in the same directory and rename it over the original; assert that a failed write leaves the original byte-for-byte intact.
-- Status: open
+- Status: fixed in fix/bug-039 (tests: `an_update_never_writes_into_the_existing_file`, `a_file_held_open_by_another_program_is_reported_as_in_use_and_left_unchanged` in src-tauri/src/app/support/server_properties.rs; `a_save_never_writes_into_the_existing_file` in src-tauri/src/app/commands/config_files.rs; the `replace_file_*` tests and `concurrent_replaces_never_mix_or_fail` in src-tauri/src/app/support/core.rs)
 
 ## BUG-040 [low] [confirmed] The free-port search treats a port as taken on any host, but the claim check compares per host
 - Where: src-tauri/src/app/commands/runtime.rs:413 (find_next_available_port), :431 (is_port_claimed)
