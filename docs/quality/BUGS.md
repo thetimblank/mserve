@@ -686,7 +686,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Where: src-tauri/src/app/support/proxy_config.rs (default port per proxy type)
 - What happens: before velocity.toml exists, mserve assumes 25565. Older Velocity versions may generate `bind = "0.0.0.0:25577"`, so the saved port would be wrong after the first start.
 - Trigger: create a proxy with an older Velocity version and start it.
-- How to confirm: not run, and the older default is from memory. Check which Velocity versions generate 25577 first. If none do, close this.
+- How to confirm: the bug itself was not run. The older default is real: Velocity generated 25577, and used it when `bind` was missing, until its commit 00ed228 (2024-08-10, during 3.3.0-SNAPSHOT). 3.4.0 and later use 25565. 3.3.0-SNAPSHOT builds exist with both, and `config-version` is 2.7 on both sides, so neither tells them apart.
 - Suggested test: after velocity.toml is generated, a port the user never set follows its `bind`.
 - Status: open
 
@@ -720,4 +720,36 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: open the server.properties editor, start the server so its port is reassigned, stop it, then save an unrelated edit.
 - How to confirm: not run. Found by reading while fixing BUG-071.
 - Suggested test: a save after the file changed on disk keeps the changes the user didn't make, or asks the user to reload.
+- Status: open
+
+## BUG-089 [low] [likely] Changing a velocity.toml setting whose table is missing drops the file's comments
+- Where: src/lib/toml-patch.ts (patchTomlText returns null for a new table); src/components/server-config-file-editor/toml-config.ts and src/lib/network-config-engine.ts then rewrite the whole file
+- What happens: when an edit needs a table the file doesn't have, the patch gives up and the file is written again from its parsed values, without comments or layout. Since BUG-061's fix, the logging checkboxes can reach this through `[advanced]`.
+- Trigger: a velocity.toml without an `[advanced]` table, then change a logging checkbox and save. Velocity's generated file has that table, so this needs a trimmed or hand-written file.
+- How to confirm: not run. Found by reading while fixing BUG-061.
+- Suggested test: patching in a key for a missing table appends the table and leaves the rest of the text unchanged.
+- Status: open
+
+## BUG-090 [low] [likely] eula.txt, backup metadata, the server icon and .mserve-content.json are not written safely
+- Where: src-tauri/src/app/support/core.rs (write_eula) and src-tauri/src/app/support/backups.rs (backup metadata) write in place; src-tauri/src/app/commands/config_files.rs (set_server_icon) and src-tauri/src/app/support/content_meta.rs use a fixed temp name and don't flush
+- What happens: the same risk as BUG-039. A crash or full disk during the write can leave the file empty or cut off, and two writers can collide on one temp name.
+- Trigger: interrupt one of these writes.
+- How to confirm: not run. Found by reading while fixing BUG-039.
+- Suggested test: each of them replaces the file through the shared `replace_file` helper, so the original stays intact when the write fails.
+- Status: open
+
+## BUG-091 [medium] [likely] Builds marked RECOMMENDED are not treated as stable
+- Where: src-tauri/src/app/commands/providers.rs (resolve_fill compares the build's channel with `STABLE` only)
+- What happens: the download API for Paper, Folia and Velocity also marks builds `RECOMMENDED`. mserve stores such a build as unstable, and for a version that has both kinds it can pick an older `STABLE` build over a newer recommended one.
+- Trigger: install Velocity 3.5.1, whose only build (615) was `RECOMMENDED` on 2026-12-15.
+- How to confirm: the channel value was seen in the live API; mserve's result was not run. Found while fixing BUG-053.
+- Suggested test: a `RECOMMENDED` build resolves as stable, and the newest of the `STABLE` and `RECOMMENDED` builds is picked.
+- Status: open
+
+## BUG-092 [low] [likely] Importing a Paper server drops its build number
+- Where: src-tauri/src/app/support/mserve_config.rs (infer_version_from_jar_file)
+- What happens: the Paper version of BUG-053. `paper-1.20.1-196.jar` is stored as `1.20.1`, so an imported server on the latest Minecraft version always gets "can't be compared" instead of an update offer.
+- Trigger: import a Paper server with an older build of the latest version, then check for updates.
+- How to confirm: not run. Found by reading while fixing BUG-053. Check the other providers whose jar names carry a build.
+- Suggested test: importing `paper-1.20.1-196.jar` keeps build 196, and a newer build of 1.20.1 is offered.
 - Status: open
