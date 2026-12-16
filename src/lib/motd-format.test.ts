@@ -172,3 +172,44 @@ describe('MiniMessage preview closing tags', () => {
 		expect(legacy.style.color).toBe('#55ff55');
 	});
 });
+
+// BUG-036: MiniMessage parses the whole MOTD as one string and a newline is plain
+// text in it, so a tag left open on line 1 still applies to line 2.
+describe('MiniMessage tags left open on line 1', () => {
+	const lineTwo = (value: string) => parseMotdPreviewLines(value, 'minimessage')[1];
+
+	it('carry into line 2 of the preview', () => {
+		expect(lineTwo('<red><bold>Hello\nWorld')).toEqual([
+			{ text: 'World', style: { ...baseMotdStyle(), color: '#ff5555', colorToken: 'red', bold: true } },
+		]);
+		expect(lineTwo('<red>Hello<newline>World')[0].style.color).toBe('#ff5555');
+		expect(lineTwo('<rainbow>Hello\nWorld')[0].effect?.type).toBe('rainbow');
+		// A tag opened on line 1 can be closed on line 2.
+		expect(lineTwo('<red>Hello\nWor</red>ld').map((run) => run.style.color)).toEqual([
+			'#ff5555',
+			undefined,
+		]);
+	});
+
+	it('do not carry once they are closed or reset', () => {
+		expect(lineTwo('<red>Hello</red>\nWorld')[0].style).toEqual(baseMotdStyle());
+		expect(lineTwo('<red><bold>Hello<reset>\nWorld')[0].style).toEqual(baseMotdStyle());
+	});
+
+	it('count toward the width and padding of line 2 when aligning', () => {
+		// Line 2 is 5 bold glyphs (35px), padded with bold spaces (5px): 114.5 / 5.
+		expect(applyMotdAlignment('<bold>Hello\nWorld', 'minimessage', 'center').split('\n')[1]).toBe(
+			`${' '.repeat(22)}World`,
+		);
+		// Closed on line 1: 5 normal glyphs (30px), normal spaces (4px): 117 / 4.
+		expect(applyMotdAlignment('<bold>Hello</bold>\nWorld', 'minimessage', 'center').split('\n')[1]).toBe(
+			`${' '.repeat(29)}World`,
+		);
+	});
+
+	it('leave legacy line 2 starting from the base style', () => {
+		const value = `${SECTION}c${SECTION}lHello\nWorld`;
+		expect(parseMotdPreviewLines(value, 'legacy')[1][0].style).toEqual(baseMotdStyle());
+		expect(applyMotdAlignment(value, 'legacy', 'center').split('\n')[1]).toBe(`${' '.repeat(29)}World`);
+	});
+});

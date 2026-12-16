@@ -158,11 +158,14 @@ pub(in crate::app) fn read_handshake(stream: &mut TcpStream) -> Result<Handshake
 /// protocol is echoed back so the entry renders as joinable (no "outdated
 /// client" warning) — that's what makes the client actually attempt a login,
 /// which is our wake trigger.
+///
+/// The client reads the MOTD as one legacy string, so `§r` goes before each line
+/// break: the editor's preview starts every line unformatted.
 pub(in crate::app) fn build_status_response_json(motd: &str, protocol_version: i32) -> String {
     serde_json::json!({
         "version": { "name": "Sleeping", "protocol": protocol_version },
         "players": { "online": 0, "max": 0, "sample": [] },
-        "description": { "text": motd },
+        "description": { "text": motd.replace('\n', "§r\n") },
     })
     .to_string()
 }
@@ -254,6 +257,15 @@ mod tests {
         assert_eq!(parsed["description"]["text"], "Sleeping. Join to wake");
         assert_eq!(parsed["version"]["protocol"], 765);
         assert_eq!(parsed["players"]["online"], 0);
+    }
+
+    /// BUG-035: the client reads the MOTD as one legacy string, so line 1's
+    /// formatting would carry into line 2, unlike in the editor's preview.
+    #[test]
+    fn status_response_resets_motd_formatting_at_the_line_break() {
+        let json = build_status_response_json("§a§lHello\nWorld", 765);
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["description"]["text"], "§a§lHello§r\nWorld");
     }
 
     #[test]
