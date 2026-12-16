@@ -18,6 +18,8 @@ type ManagedConfigPropertyOption = {
 
 export type ManagedConfigPropertyDefinition = {
 	key: string;
+	/** The TOML table the key lives in, when it isn't a top-level key. */
+	table?: string;
 	label: string;
 	description: string;
 	network?: boolean;
@@ -184,7 +186,7 @@ const VELOCITY_FEATURED_PROPERTIES: ManagedConfigPropertyDefinition[] = [
 		editor: 'motd',
 		motdFormat: 'minimessage',
 		multiline: true,
-		defaultValue: 'A Velocity Server',
+		defaultValue: '<#09add3>A Velocity Server',
 	},
 	{
 		key: 'show-max-players',
@@ -192,16 +194,19 @@ const VELOCITY_FEATURED_PROPERTIES: ManagedConfigPropertyDefinition[] = [
 		description: 'Maximum player count shown to clients in the server list.',
 		type: 'number',
 		unitLabel: 'Players',
+		defaultValue: 500,
 	},
 	{
 		key: 'log-player-connections',
+		table: 'advanced',
 		label: 'Log player connections',
 		description: 'Log player connections, server switches, and disconnects.',
 		type: 'boolean',
-		defaultValue: false,
+		defaultValue: true,
 	},
 	{
 		key: 'log-command-executions',
+		table: 'advanced',
 		label: 'Log command executions',
 		description: 'Log commands run by players on the proxy.',
 		type: 'boolean',
@@ -212,7 +217,7 @@ const VELOCITY_FEATURED_PROPERTIES: ManagedConfigPropertyDefinition[] = [
 		label: 'Bind',
 		description: 'IP address and port the proxy accepts connections on.',
 		type: 'string',
-		defaultValue: '0.0.0.0:25577',
+		defaultValue: '0.0.0.0:25565',
 		network: true,
 	},
 	{
@@ -234,6 +239,7 @@ const VELOCITY_FEATURED_PROPERTIES: ManagedConfigPropertyDefinition[] = [
 	},
 	{
 		key: 'try',
+		table: 'servers',
 		label: 'Try order',
 		description: 'Ordered fallback server list used when a player connects or fails over.',
 		type: 'list',

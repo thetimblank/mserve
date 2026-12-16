@@ -125,12 +125,11 @@ try = ["lobby"]
 
 	it('still writes a missing featured key the user set explicitly (BUG-032)', () => {
 		const next = TOML.parse(
-			save(content, { 'show-max-players': '50', 'log-player-connections': 'true' }),
+			save(content, { 'show-max-players': '50', 'log-player-connections': 'false' }),
 		);
 
 		expect(next['show-max-players']).toBe(50);
-		expect(next['log-player-connections']).toBe(true);
-		expect(next).not.toHaveProperty('log-command-executions');
+		expect(next.advanced).toEqual({ 'log-player-connections': false });
 	});
 
 	it('shows a missing online-mode as on and writes it only when turned off (BUG-034)', () => {
@@ -157,6 +156,70 @@ try = ["lobby"]
 
 		expect(save(blank)).toBe(blank);
 		expect(save(blank, { bind: '0.0.0.0:25577' })).toBe(blank.replace('25565', '25577'));
+	});
+
+	// The featured keys and their tables in Velocity's generated velocity.toml (config-version 2.8).
+	const generated = `bind = "0.0.0.0:25565"
+motd = "<#09add3>A Velocity Server"
+show-max-players = 500
+online-mode = true
+
+[servers]
+lobby = "127.0.0.1:30066"
+try = ["lobby"]
+
+[advanced]
+compression-threshold = 256
+# Enables the logging of commands
+log-command-executions = false
+log-player-connections = true
+accepts-transfers = false
+`;
+
+	it("shows Velocity's own generated defaults for missing keys (BUG-061)", () => {
+		const defaults = parseVelocityEditorState('', definition).values;
+		const shown = parseVelocityEditorState(generated, definition).values;
+
+		expect(shown['log-player-connections']).toBe('true');
+		for (const { key } of definition.featuredProperties) {
+			// The generated backends are only examples.
+			if (key === 'servers' || key === 'try') continue;
+			expect(defaults[key], key).toBe(shown[key]);
+		}
+	});
+
+	it('reads and writes the logging settings in [advanced] (BUG-061)', () => {
+		expect(save(generated)).toBe(generated);
+		expect(save(generated, { 'log-command-executions': 'true', 'log-player-connections': 'false' })).toBe(
+			generated
+				.replace('log-command-executions = false', 'log-command-executions = true')
+				.replace('log-player-connections = true', 'log-player-connections = false'),
+		);
+	});
+
+	it('keeps the logging settings out of the advanced table field, so neither overwrites the other (BUG-061)', () => {
+		const advanced = JSON.parse(parseVelocityEditorState(generated, definition).values.advanced);
+		expect(advanced).toEqual({ 'compression-threshold': 256, 'accepts-transfers': false });
+
+		const edits = {
+			advanced: JSON.stringify({ ...advanced, 'compression-threshold': 512 }),
+			'log-command-executions': 'true',
+		};
+		expect(save(generated, edits)).toBe(
+			generated
+				.replace('threshold = 256', 'threshold = 512')
+				.replace('log-command-executions = false', 'log-command-executions = true'),
+		);
+
+		const blank = generated.replace('log-player-connections = true', 'log-player-connections = ""');
+		expect(save(blank)).toBe(blank);
+	});
+
+	it('ignores a stray top-level logging key, as Velocity does (BUG-061)', () => {
+		const stray = `log-command-executions = true\n${generated}`;
+
+		expect(parseVelocityEditorState(stray, definition).values['log-command-executions']).toBe('false');
+		expect(save(stray)).toBe(stray);
 	});
 
 	it('does not refuse to save when a featured enum key is missing (BUG-032)', () => {
