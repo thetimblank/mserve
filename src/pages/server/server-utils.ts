@@ -122,6 +122,15 @@ export const resolveNewDirectory = (payload: UpdateServerSettingsPayload, curren
 /** Prefix of the backend error when a backup wouldn't fit the storage limit. */
 export const BACKUP_STORAGE_LIMIT_ERROR_PREFIX = 'Backup storage limit exceeded';
 
+/**
+ * Toast options for a backup that didn't fit the storage limit. Automatic and
+ * manual backups share the id, so a server shows one such toast at a time.
+ */
+export const backupStorageLimitToastOptions = (serverId: string) => ({
+	duration: Infinity,
+	id: `backup-storage-limit-${serverId}`,
+});
+
 /** Tells the user how many old backups retention removed (nothing when none). */
 export const notifyDeletedBackups = (count: number) => {
 	if (count < 1) return;
