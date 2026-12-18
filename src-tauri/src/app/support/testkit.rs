@@ -278,3 +278,90 @@ fn handle_rcon(
         }
     }
 }
+
+/// What a fake player saw when it tried to join (see [`join_like_a_client`]).
+pub(in crate::app) struct JoinAttempt {
+    /// The chat-JSON `text` of the login Disconnect, if a whole one arrived.
+    pub disconnect_text: Option<String>,
+    /// The server closed the connection normally (FIN) after the Disconnect.
+    /// `false` for a reset or a server that never closed.
+    pub closed_cleanly: bool,
+}
+
+/// Joins like a Minecraft client: handshake with `next_state` (2 = login,
+/// 3 = transfer) and a Login Start sent together, then reads the whole login
+/// Disconnect packet. With `wait_for_close`, keeps the connection open and waits
+/// (up to 5 s) for the server to close it; otherwise the client closes at once,
+/// like a real client does after a Disconnect.
+pub(in crate::app) fn join_like_a_client(
+    address: SocketAddr,
+    next_state: i32,
+    wait_for_close: bool,
+) -> JoinAttempt {
+    fn string(value: &str) -> Vec<u8> {
+        let mut out = encode_varint(value.len() as i32);
+        out.extend_from_slice(value.as_bytes());
+        out
+    }
+    fn framed(payload: Vec<u8>) -> Vec<u8> {
+        let mut out = encode_varint(payload.len() as i32);
+        out.extend(payload);
+        out
+    }
+
+    let mut handshake = encode_varint(0x00);
+    handshake.extend(encode_varint(767)); // 1.21
+    handshake.extend(string("localhost"));
+    handshake.extend(address.port().to_be_bytes());
+    handshake.extend(encode_varint(next_state));
+    // Login Start (1.20.2+): name + player UUID.
+    let mut login_start = encode_varint(0x00);
+    login_start.extend(string("Steve"));
+    login_start.extend([0x42_u8; 16]);
+    let mut bytes = framed(handshake);
+    bytes.extend(framed(login_start));
+
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    stream.write_all(&bytes).unwrap();
+
+    let disconnect_text = read_varint(&mut stream)
+        .and_then(|len| read_n(&mut stream, usize::try_from(len).ok()?))
+        .and_then(|packet| {
+            // [id=0x00][String reason]: one-byte id, then the VarInt-prefixed JSON.
+            let (&id, mut rest) = packet.split_first()?;
+            if id != 0x00 {
+                return None;
+            }
+            let mut len = 0_usize;
+            let mut shift = 0;
+            loop {
+                let (&byte, tail) = rest.split_first()?;
+                rest = tail;
+                len |= usize::from(byte & 0x7F) << shift;
+                if byte & 0x80 == 0 {
+                    break;
+                }
+                shift += 7;
+                if shift > 28 {
+                    return None;
+                }
+            }
+            let json = std::str::from_utf8(rest.get(..len)?).ok()?;
+            let reason: serde_json::Value = serde_json::from_str(json).ok()?;
+            reason["text"].as_str().map(str::to_string)
+        });
+
+    let closed_cleanly = if wait_for_close {
+        let mut rest = [0_u8; 64];
+        matches!(stream.read(&mut rest), Ok(0))
+    } else {
+        false
+    };
+    JoinAttempt {
+        disconnect_text,
+        closed_cleanly,
+    }
+}

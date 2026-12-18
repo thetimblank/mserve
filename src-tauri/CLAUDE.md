@@ -81,6 +81,8 @@ src/app/
     ├── mc_protocol.rs     Minecraft VarInt/String codec, handshake + status packets
     ├── sleep_listener.rs  sleep-mode wake listener (holds the port, answers pings, wakes on join)
     ├── content_meta.rs    .mserve-content.json provenance sidecar for installed content
+    ├── start_times.rs     learned start time (spawn → online, last 5 starts) in the
+    │                      .mserve-start-times.json sidecar: the wake kick's "about N seconds"
     ├── download.rs        HTTP client, per-user scratch dir (not /tmp on Linux), verified
     │                      streaming download that removes partial files
     ├── gateway.rs         default gateway detection (`route print` on Windows,
