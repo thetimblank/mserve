@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { invokeMock, mockInvoke } from '@/test/tauri-mock';
-import { downloadAndResolveJarRow, resolveLatestJarRowIds, type JarVersionRow } from './jar-download-service';
+import {
+	downloadAndResolveJarRow,
+	isDownloadedJarIntact,
+	resolveLatestJarRowIds,
+	type JarVersionRow,
+} from './jar-download-service';
 
 const row = (overrides: Partial<JarVersionRow> & Pick<JarVersionRow, 'id'>): JarVersionRow => ({
 	tab: 'plugin',
@@ -56,6 +61,38 @@ describe('downloadAndResolveJarRow', () => {
 
 		expect(invokeMock).toHaveBeenCalledWith('download_server_jar', {
 			payload: expect.objectContaining({ md5: '0f5d5bb1e1b4ae6a1b8a6c2cf3f7e9a1' }),
+		});
+	});
+
+	it('records which row produced the jar, with the hashes it was verified against', async () => {
+		mockInvoke('resolve_provider_version', () => ({
+			name: 'paper',
+			file: 'paper-1.21.8-60.jar',
+			downloadUrl: 'https://example.invalid/paper.jar',
+			providerVersion: '60',
+			minecraftVersion: '1.21.8',
+			jdkVersions: [21],
+			stable: true,
+			sha256: 'abc',
+		}));
+		mockInvoke('download_server_jar', () => ({ path: 'C:/tmp/paper.jar', fileName: 'paper.jar', sizeBytes: 1 }));
+		const picked = row({ id: 'paper-stable-1.21.8', version: '1.21.8' });
+
+		const { downloaded } = await downloadAndResolveJarRow(picked);
+
+		expect(downloaded).toEqual({
+			row: picked,
+			provider: 'paper',
+			version: '1.21.8',
+			build: '60',
+			path: 'C:/tmp/paper.jar',
+			sha: { sha256: 'abc', sha1: undefined, md5: undefined },
+		});
+
+		mockInvoke('verify_downloaded_jar', () => true);
+		await expect(isDownloadedJarIntact(downloaded)).resolves.toBe(true);
+		expect(invokeMock).toHaveBeenCalledWith('verify_downloaded_jar', {
+			payload: { path: 'C:/tmp/paper.jar', sha256: 'abc', sha1: undefined, md5: undefined },
 		});
 	});
 });

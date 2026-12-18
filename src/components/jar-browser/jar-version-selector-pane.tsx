@@ -4,9 +4,11 @@ import {
 	filterJarRows,
 	formatStabilityLabel,
 	getJarFiltersForTab,
+	isStableJarStability,
 	resolveLatestJarRowIds,
 	UNSTABLE_STABILITY_IDS,
 	type JarProviderFilterId,
+	type JarStability,
 	type JarTab,
 	type JarVersionRow,
 } from '@/lib/jar-download-service';
@@ -40,6 +42,12 @@ type JarVersionSelectorPaneProps = {
 	/** Rows are (re)loading; the filters stay as they are. */
 	isLoading?: boolean;
 	selectedRowId: string | null;
+	/**
+	 * A row of this channel is about to be preselected (read on mount only), so
+	 * the first view lists both channels and every Java instead of the safe
+	 * defaults that could hide it.
+	 */
+	revealStability?: JarStability;
 	onSelectRow: (row: JarVersionRow | null) => void;
 	onRequestUnstableVersions?: () => void;
 };
@@ -57,6 +65,7 @@ const JarVersionSelectorPane: React.FC<JarVersionSelectorPaneProps> = ({
 	isCheckingJavaCompatibility = false,
 	isLoading = false,
 	selectedRowId,
+	revealStability,
 	onSelectRow,
 	onRequestUnstableVersions,
 }) => {
@@ -81,14 +90,22 @@ const JarVersionSelectorPane: React.FC<JarVersionSelectorPaneProps> = ({
 	const [searchTerm, setSearchTerm] = React.useState('');
 	// Empty = every provider of the tab.
 	const [providerFilter, setProviderFilter] = React.useState<JarProviderFilterId[]>([]);
-	const [stabilityScope, setStabilityScope] = React.useState<StabilityScope>('stable');
-	const [javaFilter, setJavaFilter] = React.useState<JavaCompatibilityFilter>('compatible');
+	const [stabilityScope, setStabilityScope] = React.useState<StabilityScope>(
+		revealStability && !isStableJarStability(revealStability) ? 'all' : 'stable',
+	);
+	const [javaFilter, setJavaFilter] = React.useState<JavaCompatibilityFilter>(revealStability ? 'any' : 'compatible');
 
+	// The mount keeps the initial filters (they may be opened up to reveal a
+	// preselected row); only a later tab or provider change starts over.
+	const mountedProvidersRef = React.useRef(providers);
 	React.useEffect(() => {
-		setSearchTerm('');
-		setProviderFilter([]);
-		setStabilityScope('stable');
-		setJavaFilter('compatible');
+		if (mountedProvidersRef.current !== providers) {
+			mountedProvidersRef.current = providers;
+			setSearchTerm('');
+			setProviderFilter([]);
+			setStabilityScope('stable');
+			setJavaFilter('compatible');
+		}
 		onSelectRow(null);
 	}, [providers, onSelectRow]);
 

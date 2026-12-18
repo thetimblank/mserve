@@ -315,12 +315,34 @@ type DownloadJarRowOptions = {
 	downloadId?: string;
 };
 
+/** The hashes a provider published for a jar (any may be missing). */
+export type JarChecksums = { sha256?: string; sha1?: string; md5?: string };
+
+/**
+ * The temporary jar the create wizard downloaded for a version row, kept so
+ * that picking the same row again reuses it instead of downloading a copy.
+ * It lives in the backend's scratch `jar-downloads` folder until the server is
+ * created (the jar is copied into the server then) or the pick changes.
+ */
+export type DownloadedJar = {
+	/** The picker row that produced the jar; it is preselected on returning. */
+	row: JarVersionRow;
+	provider: ProviderName;
+	/** The row's version (the Minecraft version, or the loader version). */
+	version: string;
+	/** The exact build the row resolved to when downloaded. */
+	build: string;
+	path: string;
+	/** The hashes the download was verified against; `null` when none were published. */
+	sha: JarChecksums | null;
+};
+
 /** Resolves a row, downloads its jar, and returns the resolved provider with the
  *  downloaded jar path applied as its `file`. */
 export const downloadAndResolveJarRow = async (
 	row: JarVersionRow,
 	options?: DownloadJarRowOptions,
-): Promise<{ result: DownloadServerJarResult; provider: Provider }> => {
+): Promise<{ result: DownloadServerJarResult; provider: Provider; downloaded: DownloadedJar }> => {
 	// The download would be an installer, which can't run as a server jar.
 	if (providerNeedsInstaller(row.providerId)) {
 		throw new Error(
@@ -340,7 +362,33 @@ export const downloadAndResolveJarRow = async (
 
 	const result = await invoke<DownloadServerJarResult>('download_server_jar', { payload });
 
-	return { result, provider: { ...provider, file: result.path } };
+	return {
+		result,
+		provider: { ...provider, file: result.path },
+		downloaded: {
+			row,
+			provider: row.providerId,
+			version: row.version,
+			build: provider.provider_version,
+			path: result.path,
+			sha: sha256 || sha1 || md5 ? { sha256, sha1, md5 } : null,
+		},
+	};
+};
+
+/** Whether a previously downloaded jar is still there and matches its hash. */
+export const isDownloadedJarIntact = (jar: DownloadedJar): Promise<boolean> =>
+	invoke<boolean>('verify_downloaded_jar', {
+		payload: { path: jar.path, sha256: jar.sha?.sha256, sha1: jar.sha?.sha1, md5: jar.sha?.md5 },
+	});
+
+/** Deletes a downloaded jar. Never throws: a leftover is swept at the next app start. */
+export const discardDownloadedJarFile = async (path: string): Promise<void> => {
+	try {
+		await invoke('discard_downloaded_jar_file', { path });
+	} catch {
+		// Harmless by design.
+	}
 };
 
 /** Raw result returned by the backend `install_loader_server` command. */
@@ -375,6 +423,8 @@ export const installLoaderServer = (params: {
 	});
 
 const STABLE_JAR_STABILITIES: ReadonlySet<JarStability> = new Set(['stable', 'release']);
+
+export const isStableJarStability = (stability: JarStability): boolean => STABLE_JAR_STABILITIES.has(stability);
 
 /**
  * The newest stable row of each provider, which the picker tags **Latest**.
