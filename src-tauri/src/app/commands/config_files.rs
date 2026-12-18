@@ -240,8 +240,8 @@ mod tests {
     use super::test_support::read_saved;
     use super::*;
     use crate::app::commands::new_runtime;
-    use crate::app::support::StdinHandle;
     use crate::app::support::testkit::{FakeMinecraftServer, FakeServerConfig};
+    use crate::app::support::{RconSession, StdinHandle};
     use crate::app::{LifecycleState, RconConfig, RuntimeServerConfig};
     use std::path::Path;
 
@@ -281,7 +281,7 @@ mod tests {
             1,
             state,
         );
-        runtime.rcon = rcon;
+        runtime.rcon = rcon.map(|config| RconSession::new("127.0.0.1", config));
         runtime.stdin = stdin;
         Arc::new(Mutex::new(HashMap::from([(key, runtime)])))
     }

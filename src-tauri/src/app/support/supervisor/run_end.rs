@@ -7,11 +7,10 @@ use super::events::{offline_state_event, remove_if_current, state_event};
 use crate::app::support::auto_backup::{AutoBackupReason, run_auto_backup, try_claim_auto_backup};
 use crate::app::support::playit;
 use crate::app::support::process::{kill_child_process_group, release_child_from_app_lifetime};
+use crate::app::support::rcon::RconSession;
 use crate::app::support::runtime_io::emit_system_line;
 use crate::app::support::sleep_listener::{SleepListenerParams, spawn_sleep_listener};
-use crate::app::{
-    LifecycleState, RconConfig, ServerRuntime, ServerRuntimeStateEvent, TpsCommandState,
-};
+use crate::app::{LifecycleState, ServerRuntime, ServerRuntimeStateEvent, TpsCommandState};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -28,7 +27,7 @@ pub(super) struct Snapshot {
     pub(super) has_child: bool,
     pub(super) host: String,
     pub(super) server_port: u16,
-    pub(super) rcon: Option<RconConfig>,
+    pub(super) rcon: Option<RconSession>,
     pub(super) is_proxy: bool,
     pub(super) server_id: String,
     pub(super) configured_ram: Option<f64>,
@@ -98,6 +97,11 @@ pub(super) fn read_runtime(
                 runtime.stdin = None;
                 runtime.pid = None;
                 runtime.latest_sample = None;
+                // The run's RCON connection ends with it, into sleep too: the
+                // next run (a wake is a fresh start) connects anew.
+                if let Some(session) = runtime.rcon.take() {
+                    session.close();
+                }
                 // Tear the playit tunnel and UPnP forward down with the
                 // server they front, except into sleep, where the wake
                 // listener takes over the port and players must still be
@@ -263,6 +267,73 @@ pub(super) fn enter_sleep(
                 &directory,
                 format!("Could not enter sleep mode: {err}"),
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::commands::new_runtime;
+    use crate::app::support::testkit::{FakeMinecraftServer, FakeServerConfig};
+    use crate::app::{RconConfig, RuntimeServerConfig};
+
+    fn exited_child() -> std::process::Child {
+        #[cfg(windows)]
+        let mut command = std::process::Command::new("cmd");
+        #[cfg(windows)]
+        command.args(["/C", "exit 0"]);
+        #[cfg(not(windows))]
+        let mut command = std::process::Command::new("sh");
+        #[cfg(not(windows))]
+        command.args(["-c", "exit 0"]);
+        let mut child = command.spawn().expect("spawn a short-lived process");
+        child.wait().expect("wait for it to exit");
+        child
+    }
+
+    /// An online run whose JVM exited, with its RCON session connected.
+    fn exited_run(server: &FakeMinecraftServer, sleep: bool) -> (ServerRuntime, RconSession) {
+        let mut runtime = new_runtime(
+            "C:/servers/a".to_string(),
+            "a",
+            &RuntimeServerConfig::default(),
+            "127.0.0.1".to_string(),
+            25565,
+            7,
+            LifecycleState::Online,
+        );
+        runtime.java_executable = Some("java".to_string());
+        runtime.child = Some(exited_child());
+        runtime.stop_requested = true;
+        runtime.sleep_requested = sleep;
+        let session = RconSession::new(
+            server.host.clone(),
+            RconConfig {
+                port: server.rcon_port.unwrap(),
+                password: "secret".to_string(),
+            },
+        );
+        session.command("tps").unwrap();
+        runtime.rcon = Some(session.clone());
+        (runtime, session)
+    }
+
+    #[test]
+    fn the_rcon_session_ends_with_the_run_and_into_sleep() {
+        for sleep in [false, true] {
+            let server = FakeMinecraftServer::start(FakeServerConfig::default());
+            let (runtime, held_by_a_caller) = exited_run(&server, sleep);
+            let mut runtimes = HashMap::from([("a".to_string(), runtime)]);
+
+            let phase = read_runtime(&mut runtimes, "a", 7);
+
+            assert_eq!(matches!(phase, Phase1::Sleep(_)), sleep);
+            assert!(runtimes.get("a").is_none_or(|kept| kept.rcon.is_none()));
+            assert!(!held_by_a_caller.is_connected());
+            // A clone still held somewhere can't reconnect to a later run.
+            assert!(held_by_a_caller.command("tps").is_err());
+            assert_eq!(server.rcon_connection_count(), 1);
         }
     }
 }

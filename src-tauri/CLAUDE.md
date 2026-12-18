@@ -76,7 +76,8 @@ src/app/
     │                      encoding: UTF-8 or Latin-1); RCON provisioning in
     │                      server_properties/rcon_keys.rs
     ├── file_errors.rs     plain-language read/write errors (permission denied, file in use)
-    ├── rcon.rs            hand-rolled Source RCON client
+    ├── rcon.rs            hand-rolled Source RCON client; rcon/session.rs is the one
+    │                      shared connection per run (RconSession, on ServerRuntime::rcon)
     ├── players.rs         `list` + keepInventory over RCON, ops/whitelist lookup (players panel)
     ├── mc_protocol.rs     Minecraft VarInt/String codec, handshake + status packets
     ├── sleep_listener.rs  sleep-mode wake listener (holds the port, answers pings, wakes on join)
@@ -145,8 +146,17 @@ struct RuntimeState { processes: Arc<Mutex<HashMap<String, ServerRuntime>>> }
 - The map is **keyed by the server's directory path** (not its id), so an imported
   server re-using a directory resolves to the same runtime.
 - `ServerRuntime` holds the `Child`, stdin, pid, `LifecycleState`, an stderr tail
-  ring-buffer, RCON config, port/proxy flags, the latest `TelemetrySample`, and a
-  monotonic `generation: u64`.
+  ring-buffer, the run's `RconSession`, port/proxy flags, the latest `TelemetrySample`,
+  and a monotonic `generation: u64`.
+- **RCON goes through the session:** every RCON user (telemetry, players panel,
+  console, whitelist reload, stop) clones `runtime.rcon` under the brief lock and
+  calls `command` / `run` / `query` on it afterwards, instead of connecting itself
+  (each connection is a logged connect/disconnect on the server). `query` is for
+  repeatable reads and reconnects once when the connection breaks; `command` and
+  `run` send again only when a held connection proved dead before any reply.
+  Telemetry uses `try_query`, so the supervisor skips a TPS reading rather than
+  wait behind another caller. The session is closed at run end, and a new run
+  gets a fresh one.
 - **Locking invariant:** holds of the `processes` mutex are *brief* — snapshot,
   mutate, emit, release. The long-running poll/telemetry loop lives in the
   supervisor thread and does **not** hold the lock while sleeping or doing I/O.

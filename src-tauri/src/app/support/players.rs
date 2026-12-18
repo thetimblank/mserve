@@ -4,14 +4,10 @@
 //! operator or whitelisted, so the panel only offers the actions that apply,
 //! and `banned-players.json` lists who can be unbanned.
 
-use super::super::RconConfig;
-use super::rcon::RconClient;
+use super::rcon::{RconClient, RconSession};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::Path;
-use std::time::Duration;
-
-const RCON_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// `list uuids` prints account names (plain `list` prints display names, which
 /// plugins and teams decorate). `minecraft:list uuids` skips a plugin (such as
@@ -163,37 +159,38 @@ fn read_listed_names(path: &Path) -> HashSet<String> {
         .collect()
 }
 
+/// Tries each list command in turn. An error means the connection broke (an
+/// unknown command still replies), so it is returned as is for the session to
+/// retry on a fresh connection.
 fn query_player_list(client: &mut RconClient) -> Result<PlayerList, String> {
-    let mut last_error = None;
     for command in LIST_COMMANDS {
-        match client.command(command) {
-            Ok(response) => {
-                if let Some(list) = parse_player_list(&response) {
-                    return Ok(list);
-                }
-            }
-            Err(err) => last_error = Some(err),
+        if let Some(list) = parse_player_list(&client.command(command)?) {
+            return Ok(list);
         }
     }
-    Err(last_error.unwrap_or_else(|| "The server didn't return a player list.".to_string()))
+    Err("The server didn't return a player list.".to_string())
 }
 
 fn query_keep_inventory(client: &mut RconClient) -> Option<(bool, String)> {
-    KEEP_INVENTORY_RULES.iter().find_map(|rule| {
+    for rule in KEEP_INVENTORY_RULES {
         let response = client.command(&format!("gamerule {rule}")).ok()?;
-        parse_gamerule_bool(&response).map(|value| (value, (*rule).to_string()))
-    })
+        if let Some(value) = parse_gamerule_bool(&response) {
+            return Some((value, (*rule).to_string()));
+        }
+    }
+    None
 }
 
-/// Connects over RCON and reads the online players and the keep inventory rule.
+/// Reads the online players and the keep inventory rule on the server's shared
+/// RCON session (the panel polls this, so it must not connect each time).
 pub(in crate::app) fn query_online_players(
-    host: &str,
-    rcon: &RconConfig,
+    session: &RconSession,
     directory: &Path,
 ) -> Result<OnlinePlayers, String> {
-    let mut client = RconClient::connect(host, rcon.port, &rcon.password, RCON_TIMEOUT)?;
-    let list = query_player_list(&mut client)?;
-    let keep_inventory = query_keep_inventory(&mut client);
+    let (list, keep_inventory) = session.query(|client| {
+        let list = query_player_list(client)?;
+        Ok((list, query_keep_inventory(client)))
+    })?;
 
     let ops = read_listed_names(&directory.join("ops.json"));
     let whitelist = read_listed_names(&directory.join("whitelist.json"));
@@ -223,7 +220,18 @@ pub(in crate::app) fn query_online_players(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::RconConfig;
     use crate::app::support::testkit::{FakeMinecraftServer, FakeServerConfig};
+
+    fn session_for(server: &FakeMinecraftServer) -> RconSession {
+        RconSession::new(
+            server.host.clone(),
+            RconConfig {
+                port: server.rcon_port.unwrap(),
+                password: "secret".to_string(),
+            },
+        )
+    }
 
     fn names(list: &PlayerList) -> Vec<&str> {
         list.names.iter().map(String::as_str).collect()
@@ -345,11 +353,7 @@ mod tests {
         )
         .unwrap();
 
-        let rcon = RconConfig {
-            port: server.rcon_port.unwrap(),
-            password: "secret".to_string(),
-        };
-        let result = query_online_players(&server.host, &rcon, directory.path()).unwrap();
+        let result = query_online_players(&session_for(&server), directory.path()).unwrap();
 
         assert_eq!((result.online, result.max), (2, 20));
         assert_eq!(
@@ -378,11 +382,7 @@ mod tests {
     #[test]
     fn reports_an_error_when_no_list_command_answers() {
         let server = FakeMinecraftServer::start(FakeServerConfig::default());
-        let rcon = RconConfig {
-            port: server.rcon_port.unwrap(),
-            password: "secret".to_string(),
-        };
         let directory = tempfile::tempdir().unwrap();
-        assert!(query_online_players(&server.host, &rcon, directory.path()).is_err());
+        assert!(query_online_players(&session_for(&server), directory.path()).is_err());
     }
 }

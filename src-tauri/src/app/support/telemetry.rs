@@ -71,6 +71,7 @@ mod pipeline_tests {
     use super::{collect_status_ping, collect_tps_via_rcon, probe_port};
     use crate::app::RconConfig;
     use crate::app::TpsCommandState;
+    use crate::app::support::RconSession;
     use crate::app::support::testkit::{ClosedPort, FakeMinecraftServer, FakeServerConfig};
     use std::time::Duration;
 
@@ -125,9 +126,9 @@ mod pipeline_tests {
             password: "secret".to_string(),
         };
         let mut state = TpsCommandState::Unknown;
-        let mut client = None;
+        let session = RconSession::new(server.host.clone(), rcon);
 
-        let tps = collect_tps_via_rcon(&server.host, &rcon, &mut state, &mut client);
+        let tps = collect_tps_via_rcon(&session, &mut state);
         assert_eq!(tps, Some(19.5));
         // Detection is cached after the first success.
         assert_eq!(state, TpsCommandState::Paper);
@@ -145,9 +146,9 @@ mod pipeline_tests {
             password: "secret".to_string(),
         };
         let mut state = TpsCommandState::Unknown;
-        let mut client = None;
+        let session = RconSession::new(server.host.clone(), rcon);
 
-        let tps = collect_tps_via_rcon(&server.host, &rcon, &mut state, &mut client);
+        let tps = collect_tps_via_rcon(&session, &mut state);
         assert_eq!(tps, Some(20.0));
         assert_eq!(state, TpsCommandState::TickQuery);
     }
@@ -164,9 +165,9 @@ mod pipeline_tests {
             password: "secret".to_string(),
         };
         let mut state = TpsCommandState::Unknown;
-        let mut client = None;
+        let session = RconSession::new(server.host.clone(), rcon);
 
-        let tps = collect_tps_via_rcon(&server.host, &rcon, &mut state, &mut client);
+        let tps = collect_tps_via_rcon(&session, &mut state);
         assert_eq!(tps, None);
         assert_eq!(state, TpsCommandState::Unsupported);
     }
