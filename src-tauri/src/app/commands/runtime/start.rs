@@ -6,11 +6,10 @@ use super::launch_args::{
     split_config_flags,
 };
 use super::reservation::{
-    REAP_WAIT, check_start_over_existing, new_runtime, release_reservation,
+    REAP_WAIT, WakeHandoff, check_start_over_existing, new_runtime, release_reservation,
     wait_for_supervisor_reap,
 };
 use super::start_ports::resolve_start_port;
-use super::stop::stop_sleep_listener;
 use super::tunnel::launch_tunnel;
 use super::{Processes, ensure_java_executable_exists, provider_is_proxy, resolve_java_executable};
 use crate::app::commands::{launch_upnp, run_blocking};
@@ -35,6 +34,13 @@ pub(in crate::app) fn default_sleep_motd() -> String {
 
 /// Core start routine, shared by the `start_server` command, the restart flow,
 /// backend auto-restart (supervisor), and sleep-mode wake (sleep listener).
+///
+/// Runs in two steps. **Prepare** is everything up to the launch: the backup
+/// wait, Java resolution, claiming the key, the port checks (which ignore the
+/// server's own wake listener), and the writes to the server's files (a moved
+/// port, RCON). **Spawn** starts Java. A sleeping server's wake listener keeps
+/// its port through prepare, so a player joining then gets the wake message
+/// instead of "Connection refused"; it lets go right before the spawn.
 pub(in crate::app) fn start_server_internal(
     directory: String,
     java_executable: Option<String>,
@@ -61,9 +67,9 @@ pub(in crate::app) fn start_server_internal(
     // Claim the key in the same critical section as the "already running" check,
     // so concurrent starters (this command, a restart thread, auto-restart, a
     // wake) can never both spawn a JVM for one server. A sleeping entry means the
-    // wake listener owns the port — signal it to stop; the port-free wait below
-    // is the "wake" path.
-    let (sleeping_port, server_port, heap, auto_plan) = {
+    // wake listener owns the port: this start takes it over and lets go of it
+    // right before the spawn (the "wake" path).
+    let (wake_handoff, server_port, heap, auto_plan) = {
         let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
         if is_restoring(&key) {
             return Err(
@@ -87,10 +93,14 @@ pub(in crate::app) fn start_server_internal(
                 can_bind_port(listen_ip, port)
             })?;
 
-        if let Some(existing) = guard.get_mut(&key) {
-            stop_sleep_listener(existing);
-            existing.stop_public_access();
-        }
+        let wake_handoff = match (guard.get_mut(&key), sleeping_port) {
+            (Some(existing), Some(port)) => Some(WakeHandoff::take_from(existing, port)),
+            (Some(existing), None) => {
+                existing.stop_public_access();
+                None
+            }
+            (None, _) => None,
+        };
 
         let mut reservation = new_runtime(
             directory.clone(),
@@ -116,14 +126,13 @@ pub(in crate::app) fn start_server_internal(
             .filter(|motd| !motd.trim().is_empty())
             .unwrap_or_else(default_sleep_motd);
         guard.insert(key.clone(), reservation);
-        (sleeping_port, server_port, heap, auto_plan)
+        (wake_handoff, server_port, heap, auto_plan)
     };
 
-    let spawn = || -> Result<u16, String> {
-        if let Some(port) = sleeping_port {
-            wait_for_port_release(&directory_path, port);
-        }
-
+    // The rest of prepare: write what this launch needs into the server's files
+    // and build the command line. Work that changes those files before a start
+    // belongs here, ahead of the RCON provisioning.
+    let prepare = || -> Result<(_, _), String> {
         let args = resolve_server_start_args(&directory_path, &config, &heap);
         let command_str =
             build_server_start_command(&directory_path, &config, &java_executable, &heap);
@@ -174,6 +183,19 @@ pub(in crate::app) fn start_server_internal(
                 })
                 .ok()
         };
+        Ok((args, rcon))
+    };
+
+    let spawn = || -> Result<u16, String> {
+        let (args, rcon) = prepare()?;
+
+        // Let go of the wake listener (and the old run's tunnel and router
+        // forward), wait for the port to free, then start Java right away.
+        if let Some(handoff) = wake_handoff {
+            let port = handoff.port;
+            handoff.release();
+            wait_for_port_release(&directory_path, port);
+        }
 
         let mut command = no_window_command(&java_executable);
         command

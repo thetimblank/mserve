@@ -4,11 +4,15 @@ use super::start::default_sleep_motd;
 use super::{Processes, provider_is_proxy, resolve_server_id, shutdown_commands_for};
 use crate::app::support::{
     ALL_INTERFACES, infer_provider_version, offline_state_event, remove_if_current,
+    wait_for_listener_exit,
 };
 use crate::app::{LifecycleState, RuntimeServerConfig, ServerRuntime, TpsCommandState};
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
+use tokio_util::sync::CancellationToken;
 
 /// A runtime record for `config` with no process attached: the start path
 /// reserves the key with one of these and fills the child in once it spawned;
@@ -107,6 +111,61 @@ pub(super) fn check_start_over_existing(
         return Ok(Some(existing.server_port));
     }
     Ok(None)
+}
+
+/// How long a start waits for the wake listener to close its socket. Covers a
+/// client it is still serving (the handshake and Login Start reads time out).
+const LISTENER_EXIT_WAIT: Duration = Duration::from_secs(6);
+
+/// What kept a sleeping server reachable while it napped: the wake listener on
+/// its port, the playit agent and the UPnP forward. A start that replaces the
+/// sleeping entry takes them over, so they keep working through its prepare
+/// step, and lets go of them right before it spawns Java. Dropping the handoff
+/// lets go too, so a start that fails earlier never leaves the port held.
+pub(super) struct WakeHandoff {
+    /// The port the wake listener holds.
+    pub(super) port: u16,
+    listener_stop: Option<Arc<AtomicBool>>,
+    playit_stop: Option<CancellationToken>,
+    upnp_stop: Option<CancellationToken>,
+}
+
+impl WakeHandoff {
+    pub(super) fn take_from(runtime: &mut ServerRuntime, port: u16) -> Self {
+        WakeHandoff {
+            port,
+            listener_stop: runtime.sleep_stop.take(),
+            playit_stop: runtime.playit_stop.take(),
+            upnp_stop: runtime.upnp_stop.take(),
+        }
+    }
+
+    /// Stops the wake listener and waits (bounded) until it has closed its
+    /// socket, then stops the old run's tunnel and router forward.
+    pub(super) fn release(mut self) {
+        let listener = self.listener_stop.take();
+        if let Some(flag) = &listener {
+            flag.store(true, Ordering::Relaxed);
+        }
+        drop(self);
+        if let Some(flag) = listener {
+            wait_for_listener_exit(&flag, LISTENER_EXIT_WAIT);
+        }
+    }
+}
+
+impl Drop for WakeHandoff {
+    fn drop(&mut self) {
+        if let Some(flag) = self.listener_stop.take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+        if let Some(stop) = self.playit_stop.take() {
+            stop.cancel();
+        }
+        if let Some(stop) = self.upnp_stop.take() {
+            stop.cancel();
+        }
+    }
 }
 
 /// How long a start waits for a supervisor to reap its exiting child. The
@@ -225,5 +284,81 @@ mod tests {
             .insert("a".to_string(), runtime_with_exited_child());
         wait_for_supervisor_reap(&processes, "a", Duration::from_millis(200));
         assert!(processes.lock().unwrap()["a"].child.is_some());
+    }
+
+    /// A sleeping runtime plus a stand-in wake listener: a thread that holds the
+    /// listener flag until it is set, like the real one, then sets `exited`.
+    struct Sleeping {
+        runtime: ServerRuntime,
+        listener: std::thread::JoinHandle<()>,
+        exited: Arc<AtomicBool>,
+        playit: CancellationToken,
+        upnp: CancellationToken,
+    }
+
+    fn sleeping_runtime() -> Sleeping {
+        let mut runtime = new_runtime(
+            "C:/servers/a".to_string(),
+            "a",
+            &super::super::test_support::config(Some("manual")),
+            "127.0.0.1".to_string(),
+            25565,
+            1,
+            LifecycleState::Sleeping,
+        );
+        let flag = Arc::new(AtomicBool::new(false));
+        let exited = Arc::new(AtomicBool::new(false));
+        let (thread_flag, thread_exited) = (flag.clone(), exited.clone());
+        let listener = std::thread::spawn(move || {
+            while !thread_flag.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // The real listener closes its socket here, before the flag goes.
+            std::thread::sleep(Duration::from_millis(50));
+            thread_exited.store(true, Ordering::Relaxed);
+        });
+        let (playit, upnp) = (CancellationToken::new(), CancellationToken::new());
+        runtime.sleep_stop = Some(flag);
+        runtime.playit_stop = Some(playit.clone());
+        runtime.upnp_stop = Some(upnp.clone());
+        Sleeping {
+            runtime,
+            listener,
+            exited,
+            playit,
+            upnp,
+        }
+    }
+
+    #[test]
+    fn a_wake_keeps_the_listener_until_the_handoff_lets_go() {
+        let mut sleeping = sleeping_runtime();
+        let handoff = WakeHandoff::take_from(&mut sleeping.runtime, 25565);
+        // The entry gives everything up (the reservation replaces it), but the
+        // listener, tunnel and forward keep running through prepare.
+        assert!(sleeping.runtime.sleep_stop.is_none());
+        assert!(sleeping.runtime.playit_stop.is_none());
+        assert!(sleeping.runtime.upnp_stop.is_none());
+        drop(sleeping.runtime);
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(!sleeping.exited.load(Ordering::Relaxed));
+        assert!(!sleeping.playit.is_cancelled() && !sleeping.upnp.is_cancelled());
+
+        assert_eq!(handoff.port, 25565);
+        handoff.release();
+        // Returns only once the listener let go of its socket.
+        assert!(sleeping.exited.load(Ordering::Relaxed));
+        assert!(sleeping.playit.is_cancelled() && sleeping.upnp.is_cancelled());
+        sleeping.listener.join().unwrap();
+    }
+
+    #[test]
+    fn a_start_that_fails_before_the_spawn_still_frees_the_port() {
+        let mut sleeping = sleeping_runtime();
+        let handoff = WakeHandoff::take_from(&mut sleeping.runtime, 25565);
+        drop(handoff);
+        assert!(sleeping.playit.is_cancelled() && sleeping.upnp.is_cancelled());
+        sleeping.listener.join().unwrap();
+        assert!(sleeping.exited.load(Ordering::Relaxed));
     }
 }
