@@ -35,22 +35,22 @@ Sizes: **S** small, one area · **M** a few hundred lines or one new IPC command
 | Timers | Backend, persisted, run by the supervisor like auto-backups. |
 | Whitelist prompt | Stays until handled by default. Per-server setting on the whitelist.json page: Off / Until handled / Auto-hide after 1 min. |
 | Player tables | Key columns + expandable row, no horizontal scroll. |
+| Sleep wake UX | Polish the current wake (U24), plus an opt-in **Seamless wake** relay for Paper/Purpur/Folia (U25). |
+| Wake on ping | No. Only a join attempt wakes a sleeping server. |
 
-## Open items
+## Confirmed after the interview
 
-- **[C5b] MOTD spacing:** the screenshot didn't come through. Re-attach it before U11
-  starts; the other MOTD fixes don't wait on it.
-- **[C1] Which status:** the Settings tab has no status display. This plan assumes the
-  big status on the Overview card (`components/server-status.tsx`, also used on server
-  cards). Correct this if you meant a different one.
+- **[C1]** The status to animate is the circle + label (e.g. "Online") on the Overview
+  card (`components/server-status.tsx`, also used on server cards).
+- **[C5b]** The MOTD spacing screenshot was received, and the fix is specified in U11.
 
 ## Order at a glance
 
-```
-Wave 1 (quick fixes, any order):   U1 · U2 · U3 · U4 · U5
+```text
+Wave 1 (quick fixes, any order):   U1 · U2 · U3 · U4 · U5 · U24
 Wave 2 (wizard + shared widgets):  U6 · U7 · U8 · U9
 Wave 3 (server settings):          U10 → U11 → (U12 · U13 · U14) → U15a → U15b
-Wave 4 (dashboard):                U16 · U17 · U18
+Wave 4 (dashboard + sleep):        U16 · U17 · U18 · U25
 Wave 5 (Toybox):                   U19 → (U20 · U21) → U22 → U23
 ```
 
@@ -80,6 +80,8 @@ Wave 5 (Toybox):                   U19 → (U20 · U21) → U22 → U23
 | U21 | `feat/toybox-players` | M | F1 | U19 | [ ] |
 | U22 | `feat/toybox-messages-timers` | L | F1 | U1, U19 | [ ] |
 | U23 | `feat/toybox-fun-custom` | M/L | F1 | U22 | [ ] |
+| U24 | `fix/sleep-wake-polish` | S/M | G1 | none | [ ] |
+| U25 | `feat/seamless-wake` | L | G1 | U13, U15a, U24 | [ ] |
 
 ---
 
@@ -97,6 +99,7 @@ connection per call and drops it, and Paper logs `Thread RCON Client … started
   `commands/runtime/stop.rs`.
 
 **Fix**
+
 - Add a shared `RconSession` (`Arc<Mutex<Option<RconClient>>>`) to `ServerRuntime`.
   Every RCON user clones it out under the brief `processes` lock, then does I/O on the
   session lock only (keeps the locking invariant).
@@ -106,6 +109,7 @@ connection per call and drops it, and Paper logs `Thread RCON Client … started
   turned off.
 
 **Done when**
+
 - A fresh Paper server shows exactly one `started` line after boot and one
   `shutting down` at stop. That pair is Paper's normal logging and is expected.
 - Fake-server test: N telemetry polls + M player queries = 1 accepted connection.
@@ -118,6 +122,7 @@ divides by `-Xmx`, then `clamp_percentage` caps it at 100. RSS includes off-heap
 normal. That is why it showed "100% 3412mb / 3072mb".
 
 **Fix**
+
 - Backend: stop clamping RAM percent (keep a sanity bound like 999). CPU keeps its
   clamp. Old history points stay at ≤100; no migration.
 - Statistics: move the unit toggle from the top of the tab into the **Memory** chart
@@ -170,6 +175,7 @@ downloads a new copy (`foo-1.jar`, `foo-2.jar`…) and orphans the old one in
 `scratch_dir("jar-downloads")`, which is never cleaned.
 
 **Fix**
+
 - Record which row produced the jar: `downloadedJar: { provider, version, build, path, sha }`
   in the create-server context.
 - Same row selected again and the file still exists (hash re-checked when known): reuse it.
@@ -178,6 +184,39 @@ downloads a new copy (`foo-1.jar`, `foo-2.jar`…) and orphans the old one in
 - On return to the slide, preselect the row that produced the jar.
 - Cleanup: delete the temp jar after a successful create, and sweep `jar-downloads`
   entries older than 24 h at app start.
+
+### U24 · Sleep wake polish `[G1]`
+
+**What happens today** (`support/sleep_listener.rs`): a join attempt gets a login
+Disconnect ("Waking the server up… Rejoin in ~30 seconds") and then the server starts.
+Players often see a connection error instead, for two reasons:
+- **Lost message:** the listener answers right after the handshake, without reading the
+  client's Login Start packet, then closes the socket. Closing with unread data sends a
+  TCP reset, which can make the client discard the Disconnect and show a generic error.
+- **Startup gap:** the listener frees the port before any pre-start work, so the port is
+  closed for the whole startup. During that time the list shows "Can't connect to
+  server" and a rejoin gets "Connection refused: getsockopt".
+
+**Fix**
+
+- **Graceful kick:** read the Login Start (bounded, short timeout), send the Disconnect,
+  flush, shut down the write side, and wait briefly for the client to close before
+  dropping the socket. This applies to transfer intent (3) too.
+- **Learned estimate:** record each server's start time (spawn → online), averaged over
+  the last 5 starts. The message reads "Rejoin in about N seconds", rounded up to 5 s;
+  with no history it stays at 30.
+- **Shorter gap:** split the start path into prepare (Java resolution, pending settings
+  from U15a, RCON provisioning, port checks that ignore our own listener) and spawn.
+  Run prepare while the listener still holds the port, then release, wait for the
+  release, and spawn right away.
+
+**Done when**
+
+- A test client that sends handshake + Login Start reads the whole Disconnect packet
+  and then a clean close.
+- A manual check with a real 1.21.x client shows the message.
+- A short "Can't connect" window during Java's own startup is expected here; U25
+  removes it.
 
 ---
 
@@ -245,6 +284,7 @@ widths, a Tooltip wrapper only when online, and a conditional TPS line. That is 
 source of the shifts.
 
 **Fix**
+
 - One stable structure for every state: a fixed-size glyph slot, a label slot whose
   width is the widest label (all labels stacked in one grid cell, only the current one
   visible), and a reserved TPS/sub-line slot.
@@ -281,9 +321,26 @@ sleeping) on the Overview card moves nothing next to it, at every size variant.
   `applyMotdAlignment` and pad only that line. Both lines are still parsed together
   because line 2 inherits bold from line 1. With no caret in the editor, it aligns the
   first line.
-- **[C5b] Spacing.** Waiting on the screenshot (see Open items). Suspects: the
-  hard-coded 6 px / 4 px advance table vs the rendered font, and the line padding
-  `pr-8 pl-1.5` vs the title line.
+- **[C5b] Spacing.** The preview uses generic Tailwind sizes instead of the vanilla
+  server-list grid:
+
+  | | Vanilla at GUI scale 2 | Today |
+  | --- | --- | --- |
+  | Font size | 16 px (8 px glyphs × 2) | 14 px `text-sm` (off the pixel grid, so the font renders blurry/uneven) |
+  | Line pitch | 18 px (9 × 2) | 24 px `leading-6` |
+  | Gap between icon and text | 6 px (3 × 2) | 12 px `gap-3` + `pl-1.5` on every line |
+  | Top offsets | name at +2 px, MOTD line 1 at +24 px, line 2 at +42 px, so the three rows fill the 64 px icon height | rows drift below the icon |
+  | Player count + ping bars | on the name row, right-aligned | same |
+
+  Fix:
+  - Lay the preview out on vanilla's grid (vanilla's entry: icon 32 px, text at x + 35,
+    name at y + 1, MOTD at y + 12 and y + 21), scaled by 2.
+  - Move the editing affordances (caret padding, the remaining-characters hint) out of
+    the text flow so they don't shift it.
+  - Re-check the 264 px width budget in `motd-style.ts` against the same geometry.
+  - Compare against the screenshot (icon, `10.0.0.198`, `0/20`, a red bold italic
+    underlined line, a gray line): the text rows should sit flush with the icon's top
+    and bottom.
 - **[C5c] Background.** Remove the dirt texture (`motd-background.ts`) and use solid
   black. Delete the now-unused generator and its test.
 - **[C5d] Color picker.** Custom color pickers match the other toolbar buttons'
@@ -319,6 +376,7 @@ sleeping) on the Overview card moves nothing next to it, at every size variant.
 ### U14 · Player list tables (ops, whitelist, bans) `[C11]`
 
 **Add by name**
+
 - The UUID is optional when saving a row. New command
   `resolve_player_profiles(directory, names[])` returns the canonical name + UUID,
   tried in order:
@@ -333,6 +391,7 @@ sleeping) on the Overview card moves nothing next to it, at every size variant.
     `reason` = "Banned by an operator.".
 
 **Layout (no horizontal scroll)**
+
 - Visible columns: Name, plus Level + Bypass for ops, or Reason + Expires for bans.
   banned-ips shows IP, Reason, Expires.
 - UUID (monospace + copy), Created and Source move into an expandable row.
@@ -403,6 +462,7 @@ sleeping) on the Overview card moves nothing next to it, at every size variant.
 ### U17 · Ban-IP + "not whitelisted" join prompt `[B4, B5]`
 
 **Ban-IP**
+
 - New per-player action under Ban, with a confirm dialog: `ban-ip <name>`.
 - Afterward, mserve reads the new entries in `banned-ips.json` and records `ip → name`
   in `.mserve-ip-bans.json`.
@@ -414,6 +474,7 @@ sleeping) on the Overview card moves nothing next to it, at every size variant.
 - `get_online_players` returns `ipBans: [{ ip, name? }]`.
 
 **Join prompt**
+
 - The "not whitelisted" console detection (`lib/console-events.ts`) already exists, but
   only feeds the beginner activity feed. Run it for every tier on live `server-output`
   lines.
@@ -443,6 +504,49 @@ sleeping) on the Overview card moves nothing next to it, at every size variant.
 - Extract `StatusDot` / `Metric` from `pages/network/nodes.tsx` into shared components
   instead of copying them.
 
+### U25 · Seamless wake (opt-in) `[G1]`
+
+**Setting:** a "Seamless wake" checkbox in Sleep mode, off by default. Only for
+Paper/Purpur/Folia (they support the PROXY protocol), and not for servers that are a
+member of a network (the proxy is already in front). Hidden or disabled with a reason
+elsewhere.
+
+**How it works:** mserve holds the public port for the whole managed run, and the
+server listens on an internal loopback port.
+- **Sleeping:** pings get the sleeping MOTD + icon (U13).
+- **Join while sleeping:** mserve starts the wake and **holds** the connection,
+  buffering the handshake + Login Start. Once the server answers a status ping on the
+  internal port, mserve connects, sends a PROXY v2 header carrying the player's real
+  address, replays the buffered bytes, and relays both ways. The player sits on
+  "Connecting…" and gets in without rejoining.
+- **Pings during the wake:** "Waking up… about N s" (the U24 estimate).
+- **Hold timeout:** about 25 s, because the client gives up around 30 s. After that,
+  fall back to the U24 graceful kick.
+- **Online:** every connection (status too) is relayed transparently, so the real MOTD
+  and player count show.
+- **Server config:**
+  - At start, mserve writes `server-port` = internal port, `server-ip=127.0.0.1`, and
+    `proxies.proxy-protocol: true` in Paper's global config (older Paper:
+    `settings.proxy-protocol` in paper.yml).
+  - At run end it restores the user's values. mserve.json keeps the public port as the
+    source of truth, and the UI always shows the public port.
+- **Backend:** a new `support/wake_relay.rs` (tokio listener + `copy_bidirectional`)
+  takes over the sleep listener's job for these servers.
+  - Runtime state separates the public port from the internal one, so port probes,
+    status pings, RCON and telemetry use the internal port, while firewall, UPnP and
+    playit keep pointing at the public one.
+  - On a manual stop the relay releases the public port.
+
+**Done when**
+
+- Fake-server tests: the PROXY header arrives with the client's address, and a held
+  join is forwarded after a delayed backend start.
+- Timeout fallback: the client gets the kick.
+- Gated real-Paper E2E: a join during sleep lands in the world, and `ban-ip` sees the
+  real IP.
+- The README documents the setting and its limits (all game traffic goes through
+  mserve; boot over ~25 s falls back to rejoining).
+
 ---
 
 ## Wave 5: Toybox
@@ -459,6 +563,7 @@ and hash deep links. The left pane is sorted into four groups:
 | Yours | Custom buttons |
 
 **Shared rules**
+
 - **Actions:** every action comes from one registry (`lib/toybox/actions.ts`): id,
   section, label, inputs, command builder, `minVersion`, needs-a-player, confirm, and
   pinnable.
@@ -565,4 +670,4 @@ and hash deep links. The left pane is sorted into four groups:
 | C2 pending settings | U15a, U15b | D5 export folder | U16 |
 | C3 remove Server icon row | U12 | D6 backups box border | U4 |
 | C4 proxy MOTD in Server list | U12 | E1 proxy Network tab | U18 |
-| | | F1 Toybox | U19–U23 |
+| G1 sleep wake UX | U24, U25 | F1 Toybox | U19–U23 |
