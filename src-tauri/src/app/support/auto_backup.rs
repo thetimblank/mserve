@@ -14,7 +14,7 @@ use tauri::Emitter;
 
 pub(in crate::app) const BACKUPS_CHANGED_EVENT: &str = "server-backups-changed";
 
-/// The default interval, matching `default_auto_backup_interval` in mserve.json.
+/// The default interval, matching `default_synced_config` in `mserve_config.rs`.
 const DEFAULT_INTERVAL_MINUTES: u32 = 120;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

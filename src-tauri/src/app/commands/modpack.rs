@@ -27,10 +27,6 @@ const ALLOWED_MRPACK_HOSTS: [&str; 4] = [
     "gitlab.com",
 ];
 
-// ---------------------------------------------------------------------------
-// Boundary structs
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::app) struct InstallModpackPayload {
@@ -76,10 +72,6 @@ struct ModpackProgressEvent {
     progress: f64,
     done: bool,
 }
-
-// ---------------------------------------------------------------------------
-// mrpack index (modrinth.index.json)
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -177,10 +169,6 @@ fn is_allowed_mrpack_host(url: &str) -> bool {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Loader installation
-// ---------------------------------------------------------------------------
-
 fn install_fabric_loader(
     client: &reqwest::blocking::Client,
     directory: &Path,
@@ -246,10 +234,6 @@ fn install_loader(
             .to_string(),
     )
 }
-
-// ---------------------------------------------------------------------------
-// Pack content
-// ---------------------------------------------------------------------------
 
 /// Extracts a zip subtree (e.g. "overrides/") of the .mrpack into the server
 /// directory, preserving relative structure and skipping unsafe paths.
@@ -377,10 +361,6 @@ fn download_pack_files(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Command
-// ---------------------------------------------------------------------------
-
 #[tauri::command]
 pub(in crate::app) async fn install_modrinth_modpack(
     app: tauri::AppHandle,
@@ -437,7 +417,6 @@ fn install_into_directory(
 
     let client = http_client(DOWNLOAD_TIMEOUT)?;
 
-    // 1. Download the .mrpack itself.
     emit("downloading-pack", "Downloading modpack…", 0, 0, 0.0);
     let staging_dir = scratch_dir("modpack-downloads")?;
     let safe_id: String = install_id
@@ -476,7 +455,6 @@ fn install_from_mrpack(
     mrpack_path: &Path,
     emit: &(impl Fn(&str, &str, usize, usize, f64) + Sync),
 ) -> Result<InstallModpackResult, String> {
-    // 2. Parse the index.
     emit("extracting", "Reading modpack contents…", 0, 0, 0.0);
     let mrpack_file = fs::File::open(mrpack_path).map_err(|err| err.to_string())?;
     let mut archive = zip::ZipArchive::new(mrpack_file).map_err(|err| err.to_string())?;
@@ -513,7 +491,6 @@ fn install_from_mrpack(
         ));
     }
 
-    // 3. Download server-side files.
     let server_files: Vec<MrpackFile> = index
         .files
         .into_iter()
@@ -529,12 +506,11 @@ fn install_from_mrpack(
     );
     download_pack_files(directory, server_files, emit)?;
 
-    // 4. Apply overrides (server-overrides win over shared overrides).
+    // In this order: server-overrides win over shared overrides.
     emit("extracting", "Applying modpack overrides…", 0, 0, 0.0);
     extract_override_tree(&mut archive, "overrides/", directory)?;
     extract_override_tree(&mut archive, "server-overrides/", directory)?;
 
-    // 5. Install the loader.
     emit("installing-loader", "Installing the mod loader…", 0, 0, 0.0);
     let loader = install_loader(
         client,

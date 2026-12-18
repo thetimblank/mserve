@@ -136,7 +136,6 @@ pub(in crate::app) fn terminate_runtime(runtime: &mut ServerRuntime) -> Result<(
     if let Some(flag) = runtime.sleep_stop.take() {
         flag.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    // Stop the playit tunnel agent and UPnP mapping alongside the server.
     runtime.stop_public_access();
 
     if let Some(stop) = stop_request(runtime) {

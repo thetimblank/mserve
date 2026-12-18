@@ -1,7 +1,7 @@
 //! Persisted time-series store for telemetry samples (SQLite via rusqlite).
 //!
-//! Every running server contributes one row per sample. This is the foundation
-//! for the future timeline graph: `query_range` returns bucket-averaged points
+//! Every running server contributes one row per sample. For the history charts
+//! (Statistics tab, dashboard) `query_range` returns bucket-averaged points
 //! over an interval so a chart can request, say, 200 points across the last 24h
 //! without pulling every raw row. A single connection guarded by a Mutex is
 //! plenty for this write-light workload.
@@ -54,12 +54,10 @@ pub(in crate::app) fn init_telemetry_store(db_path: &Path) -> Result<(), String>
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
 // Connection-scoped helpers. The SQL logic lives here, taking an explicit
 // `&Connection`, so it can be exercised hermetically against an in-memory DB in
 // tests without touching the process-wide `STORE` singleton. The public
 // functions above/below are thin wrappers that grab the shared connection.
-// ---------------------------------------------------------------------------
 
 /// Creates the samples table + index if they don't exist, then applies
 /// incremental column migrations for databases created by older versions.
@@ -250,7 +248,7 @@ pub(in crate::app) fn insert_sample(server_id: &str, sample: &TelemetrySample) {
 }
 
 /// Returns bucket-averaged history points over `[from_ts, to_ts]`, at most
-/// roughly `max_points` of them. Used by the (future) telemetry graph.
+/// roughly `max_points` of them. Used by the history charts.
 pub(in crate::app) fn query_range(
     server_id: &str,
     from_ts: i64,

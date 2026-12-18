@@ -1156,8 +1156,6 @@ mod tests {
         assert!(sanitize_custom_flags(Some(&value)).is_empty());
     }
 
-    // --- provider name inference / normalization ---
-
     #[test]
     fn infers_provider_from_jar_filename() {
         assert_eq!(
@@ -1277,7 +1275,7 @@ mod tests {
         }
         let unversioned = default_provider_for_file("velocity-500.jar");
         assert_eq!(unversioned.provider_version, "");
-        // Other providers store the Minecraft version, as before.
+        // Other providers store the Minecraft version.
         let paper = default_provider_for_file("paper-1.20.1-196.jar");
         assert_eq!(paper.provider_version, "1.20.1");
     }
