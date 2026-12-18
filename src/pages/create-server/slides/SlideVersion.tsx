@@ -9,7 +9,9 @@ import { useExperience } from '@/data/user';
 import { useJavaRuntimes } from '@/data/java-runtimes';
 import EmptyState from '@/components/empty-state';
 import {
+	discardDownloadedJarFile,
 	downloadAndResolveJarRow,
+	isDownloadedJarIntact,
 	resolveJarRow,
 	type DownloadServerJarProgressEvent,
 	type JarVersionRow,
@@ -18,6 +20,7 @@ import { getProviderDisplayName, providerNeedsInstaller } from '@/lib/server-pro
 import ModrinthBrowser from '@/components/modrinth/modrinth-browser';
 import { useCreateServer } from '../CreateServerContext';
 import type { PathValidationResult } from '../create-server-form';
+import { decideJarDownload } from '../jar-reuse';
 import { MODPACK_ICON } from '../provider-options';
 import WizardJavaSection from '../wizard-java-section';
 import JarBrowser from '@/components/jar-browser/jar-browser';
@@ -36,6 +39,9 @@ const SlideVersion: React.FC = () => {
 		modpack,
 		setModpack,
 		providerChoice,
+		downloadedJar,
+		setDownloadedJar,
+		discardDownloadedJar,
 	} = useCreateServer();
 	const sourceMode = providerChoice?.source ?? null;
 	const chosenProvider = providerChoice?.source === 'software' ? providerChoice.provider : null;
@@ -46,6 +52,11 @@ const SlideVersion: React.FC = () => {
 	// Forge has no server jar to download: its installer runs when the server is created.
 	const installsOnCreate = chosenProvider !== null && providerNeedsInstaller(chosenProvider);
 	const rowInstallsOnCreate = selectedRow !== null && providerNeedsInstaller(selectedRow.providerId);
+	// Picking the row that already produced the jar again needs no download.
+	const reusesJar =
+		selectedRow !== null &&
+		!rowInstallsOnCreate &&
+		decideJarDownload(selectedRow, downloadedJar, form.file) === 'reuse';
 	const { runtimes, isLoading: isCheckingJavaCompatibility } = useJavaRuntimes();
 
 	const installedMajors = React.useMemo(
@@ -88,6 +99,8 @@ const SlideVersion: React.FC = () => {
 				setIsDownloading(true);
 				try {
 					const { provider } = await resolveJarRow(selectedRow);
+					// An earlier row's temporary jar is no longer the pick.
+					discardDownloadedJar();
 					setModpack(null);
 					updateField('file', '');
 					updateField('provider', provider);
@@ -97,6 +110,23 @@ const SlideVersion: React.FC = () => {
 					setIsDownloading(false);
 				}
 				return;
+			}
+
+			if (selectedRow && downloadedJar && reusesJar) {
+				// Same row, same file: reuse it when it is still intact (a missing or
+				// changed file falls through to a fresh download below).
+				setIsDownloading(true);
+				try {
+					const intact = await isDownloadedJarIntact(downloadedJar).catch(() => false);
+					if (intact) {
+						setModpack(null);
+						clearError();
+						nextSlide();
+						return;
+					}
+				} finally {
+					setIsDownloading(false);
+				}
 			}
 
 			if (selectedRow) {
@@ -122,7 +152,9 @@ const SlideVersion: React.FC = () => {
 						},
 					);
 
-					const { result, provider } = await downloadAndResolveJarRow(selectedRow, { downloadId });
+					const { result, provider, downloaded } = await downloadAndResolveJarRow(selectedRow, {
+						downloadId,
+					});
 					const fileValidation = await invoke<PathValidationResult>('validate_path', {
 						path: result.path,
 					});
@@ -133,6 +165,12 @@ const SlideVersion: React.FC = () => {
 
 					setDownloadProgress(1);
 					setModpack(null);
+					// A different row replaces the previous temporary jar, but only once
+					// the new one is in place, so a failed download loses nothing.
+					if (downloadedJar && downloadedJar.path !== result.path) {
+						void discardDownloadedJarFile(downloadedJar.path);
+					}
+					setDownloadedJar(downloaded);
 					updateField('file', result.path);
 					updateField('provider', provider);
 					clearError();
@@ -179,6 +217,8 @@ const SlideVersion: React.FC = () => {
 				return;
 			}
 
+			// A hand-picked jar replaces any earlier row's temporary download.
+			if (downloadedJar && downloadedJar.path !== file) discardDownloadedJar();
 			setModpack(null);
 			updateField('provider', provider);
 			clearError();
@@ -213,7 +253,7 @@ const SlideVersion: React.FC = () => {
 					onClick={onContinue}
 					disabled={!sourceMode || isDownloading || (sourceMode === 'software' && isLoadingRows)}
 					className='relative overflow-hidden'>
-					{sourceMode === 'modpack' || (!selectedRow && form.file.length > 0) ? (
+					{sourceMode === 'modpack' || reusesJar || (!selectedRow && form.file.length > 0) ? (
 						<>
 							Continue <ArrowRight />
 						</>
@@ -230,7 +270,7 @@ const SlideVersion: React.FC = () => {
 							<Download /> Download & Continue
 						</>
 					)}
-					{isDownloading && !rowInstallsOnCreate && (
+					{isDownloading && !rowInstallsOnCreate && !reusesJar && (
 						<span className='pointer-events-none absolute inset-x-0 bottom-0 h-1 w-full bg-accent/20'>
 							<span
 								className='block h-full bg-accent transition-[width] duration-150 ease-linear'
@@ -296,6 +336,7 @@ const SlideVersion: React.FC = () => {
 						<JarBrowser
 							provider={chosenProvider}
 							selectedRowId={selectedRow?.id ?? null}
+							preselectRow={downloadedJar?.row ?? null}
 							onSelectRow={setSelectedRow}
 							onLoadingChange={setIsLoadingRows}
 							onLoadError={setError}

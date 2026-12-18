@@ -3,8 +3,9 @@ use super::super::support::forward_port_linux_firewall;
 #[cfg(target_os = "windows")]
 use super::super::support::forward_port_windows_firewall;
 use super::super::support::{
-    Checksum, download_to_file, http_client, move_file_with_fallback, resolve_default_gateway,
-    resolve_local_ip, resolve_public_ip, scratch_dir,
+    Checksum, JAR_DOWNLOADS_DIR, discard_downloaded_jar, download_to_file, http_client,
+    is_downloaded_jar_intact, move_file_with_fallback, resolve_default_gateway, resolve_local_ip,
+    resolve_public_ip, scratch_dir,
 };
 use super::super::{DownloadServerJarPayload, DownloadServerJarResult, PathValidationResult};
 use super::run_blocking;
@@ -179,9 +180,56 @@ pub(in crate::app) async fn download_server_jar(
 
 /// The strongest hash the provider published for the jar, if any.
 fn strongest_checksum(payload: &DownloadServerJarPayload) -> Option<Checksum> {
-    Checksum::from_hex(Checksum::Sha256, payload.sha256.as_deref())
-        .or_else(|| Checksum::from_hex(Checksum::Sha1, payload.sha1.as_deref()))
-        .or_else(|| Checksum::from_hex(Checksum::Md5, payload.md5.as_deref()))
+    strongest_of(
+        payload.sha256.as_deref(),
+        payload.sha1.as_deref(),
+        payload.md5.as_deref(),
+    )
+}
+
+fn strongest_of(sha256: Option<&str>, sha1: Option<&str>, md5: Option<&str>) -> Option<Checksum> {
+    Checksum::from_hex(Checksum::Sha256, sha256)
+        .or_else(|| Checksum::from_hex(Checksum::Sha1, sha1))
+        .or_else(|| Checksum::from_hex(Checksum::Md5, md5))
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::app) struct VerifyDownloadedJarPayload {
+    path: String,
+    sha256: Option<String>,
+    sha1: Option<String>,
+    md5: Option<String>,
+}
+
+/// Whether a jar the wizard downloaded earlier can be reused as it is: still in
+/// the downloads folder, not empty and, when the provider's hash is known, still
+/// matching it. Anything else means it must be downloaded again.
+#[tauri::command]
+pub(in crate::app) async fn verify_downloaded_jar(
+    payload: VerifyDownloadedJarPayload,
+) -> Result<bool, String> {
+    run_blocking(move || {
+        let checksum = strongest_of(
+            payload.sha256.as_deref(),
+            payload.sha1.as_deref(),
+            payload.md5.as_deref(),
+        );
+        is_downloaded_jar_intact(&payload.path, checksum.as_ref())
+    })
+    .await
+}
+
+/// Deletes a jar the wizard downloaded (no longer needed, or replaced by another
+/// pick). Only files inside the downloads folder are touched, and a failure to
+/// delete is harmless: the 24 hour sweep at app start catches leftovers.
+#[tauri::command]
+pub(in crate::app) async fn discard_downloaded_jar_file(path: String) -> Result<(), String> {
+    run_blocking(move || {
+        discard_downloaded_jar(&path);
+        Ok(())
+    })
+    .await
 }
 
 fn download_server_jar_blocking(
@@ -218,7 +266,7 @@ fn download_server_jar_blocking(
             format!("jar-download-{millis}")
         });
 
-    let destination_dir = scratch_dir("jar-downloads")?;
+    let destination_dir = scratch_dir(JAR_DOWNLOADS_DIR)?;
     let destination_path = unique_destination_path(&destination_dir, &file_name);
     let temp_path = destination_path.with_extension("jar.part");
 

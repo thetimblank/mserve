@@ -101,6 +101,24 @@ impl Hasher {
     }
 }
 
+/// Hashes the file at `path` and compares it with `checksum`.
+pub(in crate::app) fn file_matches_checksum(
+    path: &Path,
+    checksum: &Checksum,
+) -> Result<bool, String> {
+    let (mut hasher, expected) = Hasher::for_checksum(checksum);
+    let mut file = fs::File::open(path).map_err(|err| err.to_string())?;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|err| err.to_string())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize_hex().eq_ignore_ascii_case(expected))
+}
+
 /// Streams `url` into `destination` (creating its parent), reporting
 /// `(downloaded, total)` after each chunk. Fails on a non-success status, an
 /// empty body, or a checksum mismatch, and removes the partial file whenever it

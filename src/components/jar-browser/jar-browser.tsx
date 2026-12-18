@@ -1,7 +1,13 @@
 import * as React from 'react';
 import { CircleHelp } from 'lucide-react';
 import { SegmentedControl, type SegmentedControlOption } from '@/components/ui/segmented-control';
-import { fetchJarRows, getJarTabs, type JarTab, type JarVersionRow } from '@/lib/jar-download-service';
+import {
+	fetchJarRows,
+	getJarTabs,
+	isStableJarStability,
+	type JarTab,
+	type JarVersionRow,
+} from '@/lib/jar-download-service';
 import type { ProviderName } from '@/lib/mserve-schema';
 import { getProviderDescriptor } from '@/lib/server-provider';
 import { getErrorMessage } from '@/lib/utils';
@@ -14,6 +20,11 @@ type JarBrowserProps = {
 	 */
 	provider?: ProviderName;
 	selectedRowId: string | null;
+	/**
+	 * A row to select once the rows first load (read on mount only). Its release
+	 * channel is shown even when the filters would hide it by default.
+	 */
+	preselectRow?: JarVersionRow | null;
 	/** Must keep one identity: the pane clears the selection through it. */
 	onSelectRow: (row: JarVersionRow | null) => void;
 	onTabChange?: (tab: JarTab) => void;
@@ -34,6 +45,7 @@ type JarBrowserProps = {
 const JarBrowser: React.FC<JarBrowserProps> = ({
 	provider,
 	selectedRowId,
+	preselectRow = null,
 	onSelectRow,
 	onTabChange,
 	onLoadingChange,
@@ -60,7 +72,11 @@ const JarBrowser: React.FC<JarBrowserProps> = ({
 	const lockedTab = provider ? getProviderDescriptor(provider)?.tab : undefined;
 	const [selectedTab, setActiveTab] = React.useState<JarTab>('plugin');
 	const activeTab = lockedTab ?? selectedTab;
-	const [includeUnstable, setIncludeUnstable] = React.useState(false);
+	// Taken once: a later pick must not be overridden by the first load's preselection.
+	const pendingPreselectRef = React.useRef(preselectRow);
+	const [includeUnstable, setIncludeUnstable] = React.useState(
+		() => preselectRow !== null && !isStableJarStability(preselectRow.stability),
+	);
 	const [rows, setRows] = React.useState<JarVersionRow[]>([]);
 	const [isLoading, setIsLoading] = React.useState(false);
 
@@ -81,7 +97,12 @@ const JarBrowser: React.FC<JarBrowserProps> = ({
 
 		void fetchJarRows(activeTab, includeUnstable)
 			.then((result) => {
-				if (!cancelled) setRows(result);
+				if (cancelled) return;
+				setRows(result);
+				const preselect = pendingPreselectRef.current;
+				pendingPreselectRef.current = null;
+				const match = preselect && result.find((row) => row.id === preselect.id);
+				if (match) callbacksRef.current.onSelectRow(match);
 			})
 			.catch((error) => {
 				if (cancelled) return;
@@ -126,6 +147,7 @@ const JarBrowser: React.FC<JarBrowserProps> = ({
 			<JarVersionSelectorPane
 				tab={activeTab}
 				provider={provider}
+				revealStability={preselectRow?.stability}
 				rows={visibleRows}
 				isLoading={isLoading}
 				installedMajors={installedMajors}
