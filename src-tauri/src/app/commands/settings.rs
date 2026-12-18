@@ -131,14 +131,18 @@ pub(in crate::app) fn set_server_rcon(
 ) -> Result<(), String> {
     let directory_path = managed_server_directory(&directory)?;
     {
-        let processes = state.processes.lock().map_err(|_| "Runtime lock failed.")?;
-        let running = processes
-            .get(&server_key(&directory))
-            .is_some_and(|runtime| {
-                runtime.state.is_active() && runtime.state != LifecycleState::Sleeping
-            });
+        let mut processes = state.processes.lock().map_err(|_| "Runtime lock failed.")?;
+        let runtime = processes.get_mut(&server_key(&directory));
+        let running = runtime.as_ref().is_some_and(|runtime| {
+            runtime.state.is_active() && runtime.state != LifecycleState::Sleeping
+        });
         if running {
             return Err("Stop the server before changing RCON.".to_string());
+        }
+        // A sleeping server's run already closed its session; this makes sure
+        // nothing tracked keeps an RCON link the user just turned off.
+        if !enabled && let Some(session) = runtime.and_then(|runtime| runtime.rcon.take()) {
+            session.close();
         }
     }
     set_server_rcon_blocking(&directory_path, enabled)

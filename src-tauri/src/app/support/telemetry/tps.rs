@@ -1,8 +1,7 @@
 //! TPS over RCON, from the Paper or TickQuery command.
 
-use crate::app::support::rcon::RconClient;
-use crate::app::{RconConfig, TpsCommandState};
-use std::time::Duration;
+use crate::app::TpsCommandState;
+use crate::app::support::rcon::RconSession;
 
 fn strip_minecraft_formatting(input: &str) -> String {
     let mut output = String::with_capacity(input.len());
@@ -73,57 +72,31 @@ fn parse_tick_query_tps(response: &str) -> Option<f64> {
     Some((1000.0 / mspt).min(20.0))
 }
 
-const RCON_TIMEOUT: Duration = Duration::from_millis(900);
-
-/// Runs `command` on the persistent RCON client, lazily (re)connecting. If the
-/// connection is missing or the server closed it after a previous command (some
-/// servers do this), it reconnects once and retries. Returns `None` only on a
-/// genuine connection failure — never conflate "can't reach RCON right now" with
-/// "this command is unsupported", or detection will give up prematurely.
-fn rcon_run(
-    host: &str,
-    rcon: &RconConfig,
-    client_slot: &mut Option<RconClient>,
-    command: &str,
-) -> Option<String> {
-    for _ in 0..2 {
-        if client_slot.is_none() {
-            match RconClient::connect(host, rcon.port, &rcon.password, RCON_TIMEOUT) {
-                Ok(client) => *client_slot = Some(client),
-                Err(_) => return None,
-            }
-        }
-        match client_slot
-            .as_mut()
-            .and_then(|client| client.command(command).ok())
-        {
-            Some(response) => return Some(response),
-            // Connection went away mid-command: drop it and retry once fresh.
-            None => *client_slot = None,
-        }
-    }
-    None
+/// Runs `command` on the server's shared RCON session, reconnecting once if
+/// the connection broke mid-command (some servers close it after a command).
+/// While another caller holds the session, the sample goes without TPS instead
+/// of making the supervisor wait. Returns `None` only when RCON can't be
+/// reached or is busy: never conflate "can't reach RCON right now" with "this
+/// command is unsupported", or detection will give up prematurely.
+fn rcon_run(session: &RconSession, command: &str) -> Option<String> {
+    session.try_query(|client| client.command(command))?.ok()
 }
 
-/// Retrieves TPS over RCON (no external protocol exposes it), reusing a
-/// persistent connection (`client_slot`) to avoid reconnecting every poll. The
-/// command differs by server software, so we detect which one works once and
-/// cache it. Each detection probe uses
-/// `rcon_run`'s reconnect-once behavior so a server that closes the socket after
-/// the first command can't make us wrongly conclude TPS is unsupported.
+/// Retrieves TPS over RCON (no external protocol exposes it) on the server's
+/// shared session, so polls don't reconnect every cycle. The command differs by
+/// server software, so we detect which one works once and cache it. Each
+/// detection probe uses `rcon_run`'s reconnect-once behavior so a server that
+/// closes the socket after the first command can't make us wrongly conclude
+/// TPS is unsupported.
 pub(in crate::app) fn collect_tps_via_rcon(
-    host: &str,
-    rcon: &RconConfig,
+    session: &RconSession,
     state: &mut TpsCommandState,
-    client_slot: &mut Option<RconClient>,
 ) -> Option<f64> {
     match *state {
         TpsCommandState::Unsupported => None,
-        TpsCommandState::Paper => {
-            rcon_run(host, rcon, client_slot, "tps").and_then(|r| parse_paper_tps(&r))
-        }
+        TpsCommandState::Paper => rcon_run(session, "tps").and_then(|r| parse_paper_tps(&r)),
         TpsCommandState::TickQuery => {
-            rcon_run(host, rcon, client_slot, "tick query").and_then(|r| parse_tick_query_tps(&r))
+            rcon_run(session, "tick query").and_then(|r| parse_tick_query_tps(&r))
         }
         TpsCommandState::Unknown => {
             // Probe each known command in order; the first that reaches the server
@@ -140,7 +113,7 @@ pub(in crate::app) fn collect_tps_via_rcon(
             ];
 
             for (command, parse, detected) in PROBES {
-                let response = rcon_run(host, rcon, client_slot, command)?;
+                let response = rcon_run(session, command)?;
                 if let Some(tps) = parse(&response) {
                     *state = detected;
                     return Some(tps);

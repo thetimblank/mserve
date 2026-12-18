@@ -20,7 +20,6 @@ use super::super::{
     LifecycleState, ServerRuntime, ServerRuntimeStateEvent, ServerTelemetryEvent, TelemetrySample,
 };
 use super::auto_backup::{AutoBackupReason, AutoBackupSettings, spawn_auto_backup};
-use super::rcon::RconClient;
 use super::runtime_io::{emit_system_line, stop_request};
 use super::telemetry::{
     StatusPingResult, collect_process_metrics, collect_status_ping, collect_tps_via_rcon,
@@ -66,9 +65,6 @@ pub(in crate::app) fn spawn_supervisor(
 ) {
     std::thread::spawn(move || {
         let mut external_miss_streak: u32 = 0;
-        // Persistent RCON connection for TPS, reused across polls so we don't
-        // reconnect (and spam the server log with connect/disconnect) every cycle.
-        let mut rcon_client: Option<RconClient> = None;
         // When the server first went empty (for sleep mode). Reset on any player
         // or an unknown reading; set once players hit zero while online.
         let mut idle_since: Option<Instant> = None;
@@ -129,14 +125,10 @@ pub(in crate::app) fn spawn_supervisor(
                 let tps = if snapshot.is_proxy {
                     None
                 } else {
-                    snapshot.rcon.as_ref().and_then(|rcon| {
-                        collect_tps_via_rcon(
-                            &snapshot.host,
-                            rcon,
-                            &mut local_tps_state,
-                            &mut rcon_client,
-                        )
-                    })
+                    snapshot
+                        .rcon
+                        .as_ref()
+                        .and_then(|session| collect_tps_via_rcon(session, &mut local_tps_state))
                 };
 
                 let metrics = snapshot
@@ -260,8 +252,10 @@ pub(in crate::app) fn spawn_supervisor(
                 }
                 // An adopted server that stopped answering is done: drop the
                 // entry (see the terminal-exit removal in phase 1).
-                if external_terminal {
-                    guard.remove(&key);
+                if external_terminal
+                    && let Some(session) = guard.remove(&key).and_then(|runtime| runtime.rcon)
+                {
+                    session.close();
                 }
             }
 

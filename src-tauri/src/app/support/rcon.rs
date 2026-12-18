@@ -3,8 +3,16 @@
 //! dependency. We connect to the server's telemetry host (loopback unless the
 //! server pins `server-ip`). Used for command execution and reliable TPS
 //! retrieval (a real request/response instead of stdout scraping).
+//!
+//! The server logs a "Thread RCON Client … started" / "… shutting down" pair
+//! for every connection, so callers don't connect themselves: they go through
+//! the run's shared [`RconSession`] (`rcon/session.rs`).
 
-use std::io::{Read, Write};
+mod session;
+
+pub(in crate::app) use session::*;
+
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
@@ -26,6 +34,15 @@ pub(in crate::app) struct RconClient {
     stream: TcpStream,
     next_id: i32,
     timeout: Duration,
+    /// A command failed on this connection: the stream may hold half a packet,
+    /// so it must not be used again.
+    broken: bool,
+    /// The last command failed before the server sent a single byte back: the
+    /// write failed, or the server had closed the connection. A server that
+    /// ran a command replies before closing (only a shutdown may not).
+    unanswered: bool,
+    /// Commands the server started answering on this connection.
+    replies: u64,
 }
 
 impl RconClient {
@@ -54,6 +71,9 @@ impl RconClient {
             stream,
             next_id: 1,
             timeout,
+            broken: false,
+            unanswered: false,
+            replies: 0,
         };
         client.authenticate(password)?;
         Ok(client)
@@ -86,8 +106,43 @@ impl RconClient {
     /// response) are skipped rather than mistaken for this reply. A body that
     /// fills a whole fragment may continue in follow-up packets, which are
     /// collected until the server goes quiet.
+    ///
+    /// Any failure marks the connection broken, and later commands on it fail
+    /// at once (its session then drops it and connects afresh).
     pub(in crate::app) fn command(&mut self, command: &str) -> Result<String, String> {
-        let request_id = self.send_packet(TYPE_EXEC, command)?;
+        if self.broken {
+            return Err("The RCON connection was lost.".to_string());
+        }
+        self.unanswered = false;
+        let result = self.exchange(command);
+        if result.is_err() {
+            self.broken = true;
+        }
+        result
+    }
+
+    /// Whether this idle connection can take another command: nothing failed
+    /// on it and a non-blocking peek finds it quiet. EOF means the server closed
+    /// it. Bytes waiting while no command is in flight are a late fragment, and
+    /// a close may hide behind them, so that counts as unusable too (rare: the
+    /// session just reconnects).
+    fn is_usable(&self) -> bool {
+        if self.broken || self.stream.set_nonblocking(true).is_err() {
+            return false;
+        }
+        let mut probe = [0u8; 1];
+        let quiet = matches!(
+            self.stream.peek(&mut probe),
+            Err(err) if err.kind() == ErrorKind::WouldBlock
+        );
+        self.stream.set_nonblocking(false).is_ok() && quiet
+    }
+
+    fn exchange(&mut self, command: &str) -> Result<String, String> {
+        let request_id = self.send_packet(TYPE_EXEC, command).inspect_err(|_| {
+            self.unanswered = true;
+        })?;
+        self.await_reply()?;
 
         let mut body = None;
         for _ in 0..MAX_PACKETS_PER_COMMAND {
@@ -112,6 +167,29 @@ impl RconClient {
         }
 
         Ok(body)
+    }
+
+    /// Waits for the first byte of a reply without consuming it, flagging
+    /// `unanswered` when the server closed the connection instead.
+    fn await_reply(&mut self) -> Result<(), String> {
+        let mut probe = [0u8; 1];
+        match self.stream.peek(&mut probe) {
+            Ok(0) => {
+                self.unanswered = true;
+                Err("The server closed the RCON connection without replying.".to_string())
+            }
+            Ok(_) => {
+                self.replies += 1;
+                Ok(())
+            }
+            Err(err) => {
+                self.unanswered = matches!(
+                    err.kind(),
+                    ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted
+                );
+                Err(err.to_string())
+            }
+        }
     }
 
     /// Waits briefly for the start of another packet without consuming any of
@@ -203,7 +281,7 @@ mod tests {
     }
 
     /// Reads one client packet, returning its id.
-    fn read_request(stream: &mut TcpStream) -> i32 {
+    pub(super) fn read_request(stream: &mut TcpStream) -> i32 {
         let mut len = [0u8; 4];
         stream.read_exact(&mut len).unwrap();
         let mut buf = vec![0u8; i32::from_le_bytes(len) as usize];
@@ -213,7 +291,7 @@ mod tests {
 
     /// Writes one server packet. Type 2 doubles as the auth-response type; the
     /// client ignores the type for command replies.
-    fn write_response(stream: &mut TcpStream, id: i32, body: &str) {
+    pub(super) fn write_response(stream: &mut TcpStream, id: i32, body: &str) {
         let length = (4 + 4 + body.len() + 2) as i32;
         let mut packet = length.to_le_bytes().to_vec();
         packet.extend_from_slice(&id.to_le_bytes());

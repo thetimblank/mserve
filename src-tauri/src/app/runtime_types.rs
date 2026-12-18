@@ -136,7 +136,12 @@ pub(super) struct ServerRuntime {
     pub(super) state: LifecycleState,
     pub(super) exit_code: Option<i32>,
     pub(super) stderr_tail: VecDeque<String>,
-    pub(super) rcon: Option<RconConfig>,
+    /// The run's one RCON connection, shared by every RCON user (telemetry,
+    /// players panel, console, whitelist reload, stop). `None` without RCON
+    /// (proxies, RCON off, or not provisioned yet). Clone it out under the
+    /// `processes` lock and do the I/O after releasing that lock. Closed at
+    /// run end; a new run (new `generation`) gets a fresh one.
+    pub(super) rcon: Option<support::RconSession>,
     /// Where mserve connects to for telemetry and RCON.
     pub(super) host: String,
     /// Where the server accepts players; unspecified means every interface.

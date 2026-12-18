@@ -5,12 +5,10 @@ use super::reservation::is_start_reservation;
 use super::stop::{mark_stopping, mark_stopping_if_current};
 use crate::app::commands::run_blocking;
 use crate::app::support::{
-    OnlinePlayers, RconClient, is_rcon_managed, query_online_players, server_key, state_event,
-    write_stdin_line,
+    OnlinePlayers, is_rcon_managed, query_online_players, server_key, state_event, write_stdin_line,
 };
 use crate::app::{LifecycleState, RuntimeState};
 use std::path::Path;
-use std::time::Duration;
 use tauri::{Emitter, State};
 
 /// When a console command is a graceful shutdown for this server (see
@@ -96,17 +94,16 @@ fn send_server_command_blocking(
                 .to_string(),
         );
     };
-    let host = runtime.host.clone();
     let generation = runtime.generation;
     drop(guard);
-    let mut client =
-        RconClient::connect(&host, rcon.port, &rcon.password, Duration::from_millis(900))?;
-    // Mark before sending: a shutdown command can close the socket before it
-    // replies (see `stop_server_blocking`).
-    if is_stop {
-        mark_stopping_if_current(processes, &key, generation, app);
-    }
-    client.command(&line)?;
+    rcon.run(|client| {
+        // Mark before sending: a shutdown command can close the socket before
+        // it replies (see `stop_server_blocking`).
+        if is_stop {
+            mark_stopping_if_current(processes, &key, generation, app);
+        }
+        client.command(&line)
+    })?;
     Ok(())
 }
 
@@ -156,11 +153,8 @@ pub(in crate::app) fn reload_whitelist_blocking(
     let Some(rcon) = runtime.rcon.clone() else {
         return Err("mserve has no console or RCON connection to this server".to_string());
     };
-    let host = runtime.host.clone();
     drop(guard);
-    let mut client =
-        RconClient::connect(&host, rcon.port, &rcon.password, Duration::from_millis(900))?;
-    let reply = client.command(WHITELIST_RELOAD_COMMAND)?;
+    let reply = rcon.command(WHITELIST_RELOAD_COMMAND)?;
     // Vanilla answers "Unknown or incomplete command", Bukkit "Unknown command".
     if reply.to_lowercase().contains("unknown") {
         return Err(format!("the server answered: {}", reply.trim()));
@@ -173,12 +167,12 @@ fn get_online_players_blocking(
     processes: &Processes,
 ) -> Result<OnlinePlayers, String> {
     let key = server_key(directory);
-    let (rcon, host, is_proxy) = {
+    let (rcon, is_proxy) = {
         let guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
         let runtime = guard
             .get(&key)
             .ok_or_else(|| "Server is not running.".to_string())?;
-        (runtime.rcon.clone(), runtime.host.clone(), runtime.is_proxy)
+        (runtime.rcon.clone(), runtime.is_proxy)
     };
     if is_proxy {
         return Err("Proxies don't have a player list.".to_string());
@@ -190,7 +184,7 @@ fn get_online_players_blocking(
             "It needs RCON, which is off for this server. Turn on \"Let mserve use RCON\" in Settings > RCON.".to_string()
         }
     })?;
-    query_online_players(&host, &rcon, Path::new(directory))
+    query_online_players(&rcon, Path::new(directory))
 }
 
 /// Who is online (names, op and whitelist status) plus the keep inventory rule,
