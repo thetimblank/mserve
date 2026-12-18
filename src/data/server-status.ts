@@ -53,7 +53,7 @@ export const startActionLabel = (status: ServerStatus): string =>
 
 /** Stop button label — stopping a sleeping server tears down its wake listener. */
 export const stopActionLabel = (status: ServerStatus): string =>
-	status === 'sleeping' ? 'Stop sleeping' : 'Stop';
+	status === 'sleeping' ? 'Stop Server' : 'Stop';
 
 /** Force-kill button label — a sleeping server has no process to kill, only state to drop. */
 export const forceKillActionLabel = (status: ServerStatus): string =>
