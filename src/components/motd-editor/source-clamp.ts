@@ -1,0 +1,97 @@
+/** Keeps raw source lines within the width the game shows. */
+
+import { motdCharAdvance, MOTD_LINE_PIXEL_BUDGET, MOTD_MAX_LINES, type MotdFormat } from '@/lib/motd-format';
+import { SECTION_SIGN } from './serialize';
+
+// A legacy color/reset code clears active formatting; `§l` turns bold on. Track
+// that so the source-editor clamp honours the narrower bold line budget.
+const nextLegacyBold = (bold: boolean, code: string) => {
+	const lower = code.toLowerCase();
+	if (lower === 'l') return true;
+	if (lower === 'r' || /[0-9a-f]/.test(lower)) return false;
+	return bold;
+};
+
+const clampRawLegacyLine = (line: string, isFirstLine: boolean) => {
+	let output = '';
+	let used = 0;
+	let bold = false;
+
+	for (let index = 0; index < line.length; index += 1) {
+		const char = line[index];
+
+		// The hidden leading alignment backslash is an escape, not visible text.
+		if (
+			isFirstLine &&
+			index === 0 &&
+			char === '\\' &&
+			(line.length === 1 || line[1] === ' ' || line[1] === '\t')
+		) {
+			output += char;
+			continue;
+		}
+
+		if (char === SECTION_SIGN && index + 1 < line.length) {
+			output += `${char}${line[index + 1]}`;
+			bold = nextLegacyBold(bold, line[index + 1]);
+			index += 1;
+			continue;
+		}
+
+		if (used >= MOTD_LINE_PIXEL_BUDGET) break;
+
+		output += char;
+		used += motdCharAdvance(char, bold);
+	}
+
+	return output;
+};
+
+const clampRawMiniMessageLine = (line: string) => {
+	let output = '';
+	let used = 0;
+	let bold = false;
+
+	for (let index = 0; index < line.length; index += 1) {
+		const char = line[index];
+
+		if (char === '\\' && index + 1 < line.length) {
+			if (used >= MOTD_LINE_PIXEL_BUDGET) break;
+
+			output += `${char}${line[index + 1]}`;
+			used += motdCharAdvance(line[index + 1], bold);
+			index += 1;
+			continue;
+		}
+
+		if (char === '<') {
+			const closeIndex = line.indexOf('>', index + 1);
+			if (closeIndex !== -1) {
+				const token = line.slice(index, closeIndex + 1);
+				const tag = token.slice(1, -1).trim().toLowerCase();
+				if (tag === 'bold' || tag === 'b') bold = true;
+				else if (tag === '/bold' || tag === '/b' || tag === 'reset') bold = false;
+				output += token;
+				index = closeIndex;
+				continue;
+			}
+		}
+
+		if (used >= MOTD_LINE_PIXEL_BUDGET) break;
+
+		output += char;
+		used += motdCharAdvance(char, bold);
+	}
+
+	return output;
+};
+
+export const clampRawSourceValue = (value: string, format: MotdFormat) =>
+	value
+		.replace(/\r\n?/g, '\n')
+		.split('\n')
+		.slice(0, MOTD_MAX_LINES)
+		.map((line, index) =>
+			format === 'legacy' ? clampRawLegacyLine(line, index === 0) : clampRawMiniMessageLine(line),
+		)
+		.join('\n');

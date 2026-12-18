@@ -1,0 +1,268 @@
+//! How a run ends: spotting that the process exited, then finishing a stop or
+//! crash, or handing the port to the sleep listener.
+
+use super::auto_restart::maybe_auto_restart;
+use super::decisions::{backs_up_on_close, terminal_state};
+use super::events::{offline_state_event, remove_if_current, state_event};
+use crate::app::support::auto_backup::{AutoBackupReason, run_auto_backup, try_claim_auto_backup};
+use crate::app::support::playit;
+use crate::app::support::process::{kill_child_process_group, release_child_from_app_lifetime};
+use crate::app::support::runtime_io::emit_system_line;
+use crate::app::support::sleep_listener::{SleepListenerParams, spawn_sleep_listener};
+use crate::app::{
+    LifecycleState, RconConfig, ServerRuntime, ServerRuntimeStateEvent, TpsCommandState,
+};
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::Emitter;
+
+/// How long to wait for a graceful `stop` before force-killing the process.
+pub(super) const STOP_GRACE: Duration = Duration::from_secs(10);
+
+pub(super) struct Snapshot {
+    pub(super) directory: String,
+    pub(super) state: LifecycleState,
+    pub(super) pid: Option<u32>,
+    pub(super) has_child: bool,
+    pub(super) host: String,
+    pub(super) server_port: u16,
+    pub(super) rcon: Option<RconConfig>,
+    pub(super) is_proxy: bool,
+    pub(super) server_id: String,
+    pub(super) configured_ram: Option<f64>,
+    pub(super) provider_version: Option<String>,
+    pub(super) started_at: chrono::DateTime<chrono::Utc>,
+    pub(super) tps_state: TpsCommandState,
+    pub(super) sleep_enabled: bool,
+    pub(super) sleep_idle_minutes: u32,
+}
+
+/// A terminal exit of an owned child, carrying both the state event to emit and
+/// the inputs the auto-restart decision needs (captured before the entry is
+/// dropped from the map).
+pub(super) struct TerminalOutcome {
+    pub(super) event: ServerRuntimeStateEvent,
+    pub(super) directory: String,
+    pub(super) auto_restart: bool,
+    pub(super) requested: bool,
+    pub(super) ever_online: bool,
+    pub(super) force_killed: bool,
+    pub(super) java_executable: Option<String>,
+}
+
+/// The server exited to enter sleep mode: the map entry is kept and a wake
+/// listener is spawned instead of tearing everything down.
+pub(super) struct SleepOutcome {
+    pub(super) event: ServerRuntimeStateEvent,
+    pub(super) params: SleepListenerParams,
+    pub(super) back_up: bool,
+}
+
+pub(super) enum Phase1 {
+    Stop,
+    Terminal(TerminalOutcome),
+    Sleep(SleepOutcome),
+    Continue(Snapshot),
+}
+
+/// Phase 1 of a supervisor poll: reads the runtime and detects a process exit.
+/// Runs under the `processes` lock, so it must stay brief.
+pub(super) fn read_runtime(
+    runtimes: &mut HashMap<String, ServerRuntime>,
+    key: &str,
+    generation: u64,
+) -> Phase1 {
+    let phase = match runtimes.get_mut(key) {
+        None => Phase1::Stop,
+        Some(runtime) if runtime.generation != generation => Phase1::Stop,
+        Some(runtime) => {
+            // Capture the exit status first so the mutable borrow of
+            // `runtime.child` is released before we mutate `runtime`.
+            let exited = runtime
+                .child
+                .as_mut()
+                .and_then(|child| child.try_wait().ok().flatten());
+
+            if let Some(status) = exited {
+                let code = status.code();
+                let requested = runtime.stop_requested || runtime.state == LifecycleState::Stopping;
+                let sleep_requested = runtime.sleep_requested;
+                let next = terminal_state(requested, sleep_requested, code);
+                if let Some(pid) = runtime.pid {
+                    release_child_from_app_lifetime(pid);
+                }
+                runtime.exit_code = code;
+                runtime.child = None;
+                runtime.stdin = None;
+                runtime.pid = None;
+                runtime.latest_sample = None;
+                // Tear the playit tunnel and UPnP forward down with the
+                // server they front, except into sleep, where the wake
+                // listener takes over the port and players must still be
+                // able to reach it to wake the server.
+                if !matches!(next, LifecycleState::Sleeping) {
+                    runtime.stop_public_access();
+                }
+
+                if matches!(next, LifecycleState::Sleeping) {
+                    // Enter sleep: keep the entry, clear the stop flags,
+                    // and hand off to a wake listener (spawned by `enter_sleep`,
+                    // outside the lock).
+                    runtime.state = LifecycleState::Sleeping;
+                    runtime.stop_requested = false;
+                    runtime.stop_requested_at = None;
+                    runtime.sleep_requested = false;
+                    let params = SleepListenerParams {
+                        key: key.to_string(),
+                        directory: runtime.directory.clone(),
+                        server_id: runtime.server_id.clone(),
+                        server_port: runtime.server_port,
+                        motd: runtime.sleep_motd.clone(),
+                        java_executable: runtime.java_executable.clone(),
+                        generation,
+                    };
+                    Phase1::Sleep(SleepOutcome {
+                        event: state_event(runtime),
+                        params,
+                        back_up: backs_up_on_close(runtime.ever_online, runtime.force_killed),
+                    })
+                } else {
+                    runtime.state = next;
+                    Phase1::Terminal(TerminalOutcome {
+                        event: state_event(runtime),
+                        directory: runtime.directory.clone(),
+                        auto_restart: runtime.auto_restart,
+                        requested,
+                        ever_online: runtime.ever_online,
+                        force_killed: runtime.force_killed,
+                        java_executable: runtime.java_executable.clone(),
+                    })
+                }
+            } else {
+                // Escalate a graceful stop that has overstayed its grace.
+                if runtime.stop_requested
+                    && runtime
+                        .stop_requested_at
+                        .is_some_and(|at| at.elapsed() >= STOP_GRACE)
+                    && let Some(child) = runtime.child.as_mut()
+                {
+                    kill_child_process_group(child);
+                    let _ = child.kill();
+                    // The save was cut off: skip the on-close backup.
+                    runtime.force_killed = true;
+                }
+                Phase1::Continue(Snapshot {
+                    directory: runtime.directory.clone(),
+                    state: runtime.state,
+                    pid: runtime.pid,
+                    has_child: runtime.child.is_some(),
+                    host: runtime.host.clone(),
+                    server_port: runtime.server_port,
+                    rcon: runtime.rcon.clone(),
+                    is_proxy: runtime.is_proxy,
+                    server_id: runtime.server_id.clone(),
+                    configured_ram: runtime.configured_ram,
+                    provider_version: runtime.provider_version.clone(),
+                    started_at: runtime.started_at,
+                    tps_state: runtime.tps_state,
+                    sleep_enabled: runtime.sleep_enabled,
+                    sleep_idle_minutes: runtime.sleep_idle_minutes,
+                })
+            }
+        }
+    };
+
+    // A terminal exit is the end of this runtime: drop it from the
+    // map so it holds no dead entries and the server can be probed
+    // (and re-adopted) fresh on the next runtime query. A sleep exit
+    // keeps its entry (the wake listener owns it).
+    if matches!(phase, Phase1::Terminal(_)) {
+        runtimes.remove(key);
+    }
+    phase
+}
+
+/// Announces a stop or crash, backs the server up, then restarts it if it should.
+pub(super) fn finish_exit(
+    outcome: &TerminalOutcome,
+    key: &str,
+    processes: &Arc<Mutex<HashMap<String, ServerRuntime>>>,
+    app: &tauri::AppHandle,
+) {
+    let directory = outcome.event.directory.clone();
+    // Claim the backup slot before announcing the exit, so a restart
+    // can't start a JVM under the copy.
+    let back_up = backs_up_on_close(outcome.ever_online, outcome.force_killed);
+    let early_claim = back_up.then(|| try_claim_auto_backup(&directory)).flatten();
+    let _ = app.emit("server-runtime-state", outcome.event.clone());
+    playit::emit_tunnel_state(app, &directory, "offline", None, None);
+    // Back up the stopped (or crashed) server before any auto-restart.
+    if back_up {
+        run_auto_backup(app, &directory, AutoBackupReason::OnClose, early_claim);
+    }
+    maybe_auto_restart(key, outcome, processes, app);
+}
+
+/// Hands the port of a server that stopped into sleep to a wake listener.
+pub(super) fn enter_sleep(
+    sleep: SleepOutcome,
+    key: &str,
+    generation: u64,
+    processes: &Arc<Mutex<HashMap<String, ServerRuntime>>>,
+    app: &tauri::AppHandle,
+) {
+    let directory = sleep.event.directory.clone();
+    let server_port = sleep.params.server_port;
+    // Hand the port to a wake listener. On bind failure, fall back
+    // to plain offline so the server never gets stuck "sleeping"
+    // with nothing holding the port.
+    match spawn_sleep_listener(processes.clone(), app.clone(), sleep.params) {
+        Ok(handle) => {
+            // Attach the listener to *this* sleeping runtime only; if
+            // a start replaced it meanwhile, shut the listener down.
+            let attached = processes
+                .lock()
+                .is_ok_and(|mut guard| match guard.get_mut(key) {
+                    Some(runtime) if runtime.generation == generation => {
+                        runtime.sleep_stop = Some(handle.clone());
+                        true
+                    }
+                    _ => false,
+                });
+            if !attached {
+                handle.store(true, Ordering::Relaxed);
+                return;
+            }
+            let _ = app.emit("server-runtime-state", sleep.event);
+            emit_system_line(
+                app,
+                &directory,
+                "No players online. The server is now sleeping and will wake automatically when someone joins.",
+            );
+            // The process saved and exited, like a graceful stop
+            // (unless the stop grace ran out and it was killed).
+            if sleep.back_up {
+                run_auto_backup(app, &directory, AutoBackupReason::OnClose, None);
+            }
+        }
+        Err(err) => {
+            let Some(mut removed) = remove_if_current(processes, key, generation) else {
+                // A start already replaced this runtime.
+                return;
+            };
+            removed.stop_public_access();
+            let _ = app.emit(
+                "server-runtime-state",
+                offline_state_event(directory.clone(), server_port),
+            );
+            playit::emit_tunnel_state(app, &directory, "offline", None, None);
+            emit_system_line(
+                app,
+                &directory,
+                format!("Could not enter sleep mode: {err}"),
+            );
+        }
+    }
+}

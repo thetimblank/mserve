@@ -1,0 +1,201 @@
+//! Uploads a plugin, mod, datapack or world into a server.
+
+use super::replace::{SystemTrash, install_staged};
+use super::world_zip::world_zip_plan;
+use super::{has_zip_extension, remove_path};
+use crate::app::commands::run_blocking;
+use crate::app::support::{
+    copy_dir_filtered, extract_zip_to_directory, forget_content_meta, is_simple_relative_name,
+    item_roots,
+};
+use crate::app::{UploadItemPayload, UploadPreview};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+#[tauri::command]
+pub(in crate::app) async fn preview_server_item_upload(
+    payload: UploadItemPayload,
+) -> Result<UploadPreview, String> {
+    run_blocking(move || preview_server_item_upload_blocking(&payload)).await
+}
+
+#[tauri::command]
+pub(in crate::app) async fn upload_server_item(payload: UploadItemPayload) -> Result<(), String> {
+    run_blocking(move || upload_server_item_blocking(&payload)).await
+}
+
+/// A validated upload request: where it goes and under which name.
+struct UploadTarget {
+    server_directory: PathBuf,
+    source_path: PathBuf,
+    target_root: PathBuf,
+    /// The source's name, without `.zip` for a world zip.
+    target_name: String,
+    is_world_zip: bool,
+}
+
+fn resolve_upload(payload: &UploadItemPayload) -> Result<UploadTarget, String> {
+    let server_directory = PathBuf::from(payload.directory.trim());
+    if !server_directory.exists() || !server_directory.is_dir() {
+        return Err("Server directory does not exist.".to_string());
+    }
+
+    let source_path = PathBuf::from(payload.source_path.trim());
+    if !source_path.exists() {
+        return Err("Source item does not exist.".to_string());
+    }
+
+    let item_type = payload.item_type.as_str();
+    let (target_root, _) = item_roots(&server_directory, item_type)?;
+
+    let source_name = source_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "Invalid source file name.".to_string())?;
+
+    let is_world_zip =
+        item_type == "world" && !source_path.is_dir() && has_zip_extension(source_name);
+    let target_name = if is_world_zip {
+        &source_name[..source_name.len() - ".zip".len()]
+    } else {
+        source_name
+    };
+    if !is_simple_relative_name(target_name) {
+        return Err("Invalid item name.".to_string());
+    }
+    let target_name = target_name.to_string();
+
+    Ok(UploadTarget {
+        server_directory,
+        source_path,
+        target_root,
+        target_name,
+        is_world_zip,
+    })
+}
+
+/// What `upload` installs: each pair is a path inside the staged upload (empty
+/// for the whole of it) and the name it gets at the target root.
+fn upload_plan(upload: &UploadTarget) -> Result<Vec<(PathBuf, String)>, String> {
+    if upload.is_world_zip {
+        world_zip_plan(&upload.source_path, &upload.target_name)
+    } else {
+        Ok(vec![(PathBuf::new(), upload.target_name.clone())])
+    }
+}
+
+/// Lists what an upload would install and replace, without changing anything,
+/// so the UI can ask before an existing world is replaced.
+pub(super) fn preview_server_item_upload_blocking(
+    payload: &UploadItemPayload,
+) -> Result<UploadPreview, String> {
+    let upload = resolve_upload(payload)?;
+    let names: Vec<String> = upload_plan(&upload)?
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    let replaces = names
+        .iter()
+        .filter(|name| upload.target_root.join(name).exists())
+        .cloned()
+        .collect();
+    Ok(UploadPreview { names, replaces })
+}
+
+pub(super) fn upload_server_item_blocking(payload: &UploadItemPayload) -> Result<(), String> {
+    let upload = resolve_upload(payload)?;
+    let plan = upload_plan(&upload)?;
+    let target_root = &upload.target_root;
+    fs::create_dir_all(target_root).map_err(|err| err.to_string())?;
+
+    // Build the new item next to its destination first, so a failed copy or
+    // extraction never costs the existing item.
+    let staging = target_root.join(format!(".{}.mserve-upload", upload.target_name));
+    let _claim = StagingClaim::claim(&staging)?;
+    clean_upload_leftovers(target_root);
+    remove_path(&staging);
+    let staged = if upload.source_path.is_dir() {
+        copy_dir_filtered(&upload.source_path, &staging)
+    } else if upload.is_world_zip {
+        extract_zip_to_directory(&upload.source_path, &staging)
+    } else {
+        fs::copy(&upload.source_path, &staging)
+            .map(|_| ())
+            .map_err(|err| err.to_string())
+    };
+    if let Err(err) = staged {
+        remove_path(&staging);
+        return Err(err);
+    }
+
+    let items: Vec<(PathBuf, String)> = plan
+        .into_iter()
+        .map(|(inner, name)| {
+            let staged = if inner.as_os_str().is_empty() {
+                staging.clone()
+            } else {
+                staging.join(inner)
+            };
+            (staged, name)
+        })
+        .collect();
+    let installed = install_staged(target_root, &items, &SystemTrash::default());
+    // Whatever was not installed: a wrapper folder, `__MACOSX`, loose files.
+    remove_path(&staging);
+    installed?;
+
+    // Any catalog provenance recorded for the old files no longer applies.
+    for (_, name) in &items {
+        forget_content_meta(&upload.server_directory, &payload.item_type, name);
+    }
+    Ok(())
+}
+
+/// Staging folders of uploads still running, which cleanup must not touch.
+static ACTIVE_STAGING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Marks a staging folder as in use by this upload until dropped.
+struct StagingClaim(PathBuf);
+
+impl StagingClaim {
+    fn claim(staging: &Path) -> Result<Self, String> {
+        let mut active = ACTIVE_STAGING.lock().unwrap_or_else(|err| err.into_inner());
+        if !active.insert(staging.to_path_buf()) {
+            return Err("This item is already being uploaded.".to_string());
+        }
+        Ok(StagingClaim(staging.to_path_buf()))
+    }
+}
+
+impl Drop for StagingClaim {
+    fn drop(&mut self) {
+        let mut active = ACTIVE_STAGING.lock().unwrap_or_else(|err| err.into_inner());
+        active.remove(&self.0);
+    }
+}
+
+/// Best-effort cleanup of what an interrupted upload can leave in
+/// `target_root`: a `.<name>.mserve-upload` staging folder no running upload
+/// owns, or a `.mserve-replaced` holding folder from an earlier build of this
+/// code, which may hold an old world and so goes to the trash instead.
+fn clean_upload_leftovers(target_root: &Path) {
+    let Ok(entries) = fs::read_dir(target_root) else {
+        return;
+    };
+    // Held throughout, so no upload can claim a folder while it is removed.
+    let active = ACTIVE_STAGING.lock().unwrap_or_else(|err| err.into_inner());
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with('.') || active.contains(&entry.path()) {
+            continue;
+        }
+        if name.ends_with(".mserve-upload") {
+            remove_path(&entry.path());
+        } else if name.starts_with(".mserve-replaced") || name.ends_with(".mserve-replaced") {
+            let _ = trash::delete(entry.path());
+        }
+    }
+}

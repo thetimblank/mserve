@@ -1,0 +1,271 @@
+//! Graceful stop, sleep and restart.
+
+use super::Processes;
+use super::reservation::{ADOPTED_SERVER_ERROR, is_adopted, is_start_reservation};
+use super::start::start_server_internal;
+use crate::app::commands::run_blocking;
+use crate::app::support::{
+    RconClient, emit_system_line, offline_state_event, playit, server_key, state_event,
+    stop_request,
+};
+use crate::app::{LifecycleState, RuntimeState, ServerRuntime, ServerRuntimeStateEvent};
+use std::time::{Duration, Instant};
+use tauri::{Emitter, State};
+
+/// Signals a sleeping server's wake listener to shut down (releasing the port).
+/// No-op for a server that isn't sleeping.
+pub(super) fn stop_sleep_listener(runtime: &mut ServerRuntime) {
+    if let Some(flag) = runtime.sleep_stop.take() {
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Tears down a sleeping server's wake listener and the tunnel agent that kept
+/// fronting it, returning the offline event to emit once the entry is removed.
+pub(in crate::app) fn release_sleeping(runtime: &mut ServerRuntime) -> ServerRuntimeStateEvent {
+    stop_sleep_listener(runtime);
+    runtime.stop_public_access();
+    offline_state_event(runtime.directory.clone(), runtime.server_port)
+}
+
+/// Emits an offline lifecycle event plus the matching tunnel-offline event.
+pub(in crate::app) fn emit_offline(app: &tauri::AppHandle, event: ServerRuntimeStateEvent) {
+    let directory = event.directory.clone();
+    let _ = app.emit("server-runtime-state", event);
+    playit::emit_tunnel_state(app, &directory, "offline", None, None);
+}
+
+/// Flags a runtime as gracefully stopping (idempotent). Already-terminal
+/// (offline/crashed) runtimes are left as-is so their state isn't resurrected.
+/// A stop overrides a pending sleep request, so the exit lands Offline instead
+/// of parking in Sleeping (use `mark_sleeping` to stop into sleep). Repeated
+/// requests keep the first one's grace period.
+pub(super) fn mark_stopping(runtime: &mut ServerRuntime) {
+    runtime.sleep_requested = false;
+    runtime.stop_requested = true;
+    runtime.stop_requested_at.get_or_insert_with(Instant::now);
+    if !matches!(
+        runtime.state,
+        LifecycleState::Offline | LifecycleState::Crashed
+    ) {
+        runtime.state = LifecycleState::Stopping;
+    }
+}
+
+/// Flags a runtime as gracefully stopping into sleep mode: the supervisor reads
+/// `sleep_requested` on exit and parks the server in `Sleeping`.
+pub(super) fn mark_sleeping(runtime: &mut ServerRuntime) {
+    mark_stopping(runtime);
+    runtime.sleep_requested = true;
+}
+
+/// After an out-of-lock RCON shutdown, marks the runtime stopping — if it is still
+/// the same runtime — and reports it.
+pub(super) fn mark_stopping_if_current(
+    processes: &Processes,
+    key: &str,
+    generation: u64,
+    app: &tauri::AppHandle,
+) {
+    let event = processes.lock().ok().and_then(|mut guard| {
+        let runtime = guard.get_mut(key)?;
+        if runtime.generation != generation {
+            return None;
+        }
+        mark_stopping(runtime);
+        Some(state_event(runtime))
+    });
+    if let Some(event) = event {
+        let _ = app.emit("server-runtime-state", event);
+    }
+}
+
+fn stop_server_blocking(
+    directory: &str,
+    processes: &Processes,
+    app: &tauri::AppHandle,
+) -> Result<String, String> {
+    let key = server_key(directory);
+    let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
+    let runtime = guard
+        .get_mut(&key)
+        .ok_or_else(|| "Server is not running.".to_string())?;
+
+    // A sleeping server has no process — just tear the wake listener down and
+    // report it offline (this is "Stop Server").
+    if matches!(runtime.state, LifecycleState::Sleeping) {
+        let event = release_sleeping(runtime);
+        guard.remove(&key);
+        drop(guard);
+        emit_offline(app, event);
+        return Ok("Server is no longer sleeping.".to_string());
+    }
+
+    // Still spawning: flag the reservation; the start path kills the fresh JVM
+    // instead of attaching it.
+    if is_start_reservation(runtime) {
+        mark_stopping(runtime);
+        let event = state_event(runtime);
+        drop(guard);
+        let _ = app.emit("server-runtime-state", event);
+        return Ok("Cancelling the start.".to_string());
+    }
+
+    // Prefer stdin for owned servers (output shows in the terminal); fall back to
+    // RCON for adopted servers. The supervisor detects exit and emits `offline`.
+    if let Some(stop) = stop_request(runtime) {
+        mark_stopping(runtime);
+        let event = state_event(runtime);
+        drop(guard);
+        let _ = app.emit("server-runtime-state", event);
+        stop.send();
+        return Ok("Stopping server.".to_string());
+    }
+
+    let Some(rcon) = runtime.rcon.clone() else {
+        return Err(
+            "mserve didn't start this server and can't reach it over RCON (RCON may be off in its settings). Use Force Kill."
+                .to_string(),
+        );
+    };
+    let host = runtime.host.clone();
+    let generation = runtime.generation;
+    let command = runtime.shutdown_commands.first().copied().unwrap_or("stop");
+    drop(guard);
+    let mut client =
+        RconClient::connect(&host, rcon.port, &rcon.password, Duration::from_millis(900))
+            .map_err(|err| format!("Could not reach the server over RCON to stop it ({err})."))?;
+    // Connected: the shutdown is going out. A server that stops quickly can drop
+    // the socket before replying, so a missing reply doesn't mean it ignored us.
+    mark_stopping_if_current(processes, &key, generation, app);
+    if let Err(err) = client.command(command) {
+        return Err(format!(
+            "Sent the stop over RCON but got no reply ({err}); the server may still be shutting down."
+        ));
+    }
+
+    Ok("Stopping server.".to_string())
+}
+
+#[tauri::command]
+pub(in crate::app) async fn stop_server(
+    directory: String,
+    state: State<'_, RuntimeState>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let processes = state.processes.clone();
+    run_blocking(move || stop_server_blocking(&directory, &processes, &app)).await
+}
+
+/// Manually parks an owned, non-proxy, online server in sleep mode right now —
+/// the same graceful-stop-into-`Sleeping` path the idle timer takes, except it
+/// bypasses the `sleep_enabled` config gate entirely: a manual request always
+/// wins. The supervisor classifies the exit via `sleep_requested` and spawns the
+/// wake listener exactly as it does for an idle-triggered sleep.
+#[tauri::command]
+pub(in crate::app) async fn sleep_server(
+    directory: String,
+    state: State<'_, RuntimeState>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let processes = state.processes.clone();
+    run_blocking(move || sleep_server_blocking(&directory, &processes, &app)).await
+}
+
+fn sleep_server_blocking(
+    directory: &str,
+    processes: &Processes,
+    app: &tauri::AppHandle,
+) -> Result<String, String> {
+    let key = server_key(directory);
+    let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
+    let runtime = guard
+        .get_mut(&key)
+        .ok_or_else(|| "Server is not running.".to_string())?;
+
+    if !matches!(runtime.state, LifecycleState::Online) {
+        return Err("Server must be online to sleep.".to_string());
+    }
+    if runtime.is_proxy {
+        return Err("Proxy servers don't support sleep mode.".to_string());
+    }
+    if runtime.child.is_none() {
+        return Err(
+            "This server was started outside mserve and can't be put to sleep. Use Stop or Force Kill instead."
+                .to_string(),
+        );
+    }
+
+    mark_sleeping(runtime);
+    let event = state_event(runtime);
+    let stop = stop_request(runtime);
+    drop(guard);
+    let _ = app.emit("server-runtime-state", event);
+    if let Some(stop) = stop {
+        stop.send();
+    }
+
+    Ok("Putting server to sleep.".to_string())
+}
+
+#[tauri::command]
+pub(in crate::app) async fn restart_server(
+    directory: String,
+    java_executable: Option<String>,
+    state: State<'_, RuntimeState>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let processes = state.processes.clone();
+    run_blocking(move || restart_server_blocking(directory, java_executable, processes, app)).await
+}
+
+fn restart_server_blocking(
+    directory: String,
+    java_executable: Option<String>,
+    processes: Processes,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let key = server_key(&directory);
+
+    let stopping = {
+        let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
+        match guard.get_mut(&key) {
+            Some(runtime) if is_adopted(runtime) => {
+                return Err(ADOPTED_SERVER_ERROR.to_string());
+            }
+            Some(runtime) if runtime.child.is_some() => {
+                mark_stopping(runtime);
+                Some((state_event(runtime), stop_request(runtime)))
+            }
+            _ => None,
+        }
+    };
+    if let Some((event, stop)) = stopping {
+        let _ = app.emit("server-runtime-state", event);
+        if let Some(stop) = stop {
+            stop.send();
+        }
+    }
+
+    // Wait for the old process to exit (supervisor escalates to a kill at grace),
+    // then start fresh, off the command thread.
+    std::thread::spawn(move || {
+        for _ in 0..200 {
+            let done = match processes.lock() {
+                Ok(guard) => guard.get(&key).is_none_or(|rt| rt.child.is_none()),
+                Err(_) => true,
+            };
+            if done {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        if let Err(err) =
+            start_server_internal(directory.clone(), java_executable, processes, app.clone())
+        {
+            emit_system_line(&app, &directory, format!("Restart failed: {err}"));
+        }
+    });
+
+    Ok("Restarting server.".to_string())
+}

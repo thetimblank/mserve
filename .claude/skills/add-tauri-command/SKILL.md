@@ -13,7 +13,7 @@ commands fail at runtime, not compile time).
 
 Pick the domain-appropriate file in
 [src-tauri/src/app/commands/](../../../src-tauri/src/app/commands/) (e.g.
-`runtime.rs` for lifecycle, `settings.rs` for config, `items.rs` for content).
+`runtime/` for lifecycle, `settings.rs` for config, `items.rs` for content).
 Follow the neighbors:
 
 ```rust
@@ -34,7 +34,7 @@ pub(in crate::app) async fn my_new_command(
   spawns processes, probes ports or does bulk file I/O must be `async` and wrap the
   work in `run_blocking` (`commands.rs`). A quick, non-blocking read can stay a plain `fn`.
 - Need shared runtime state? Take `state: tauri::State<RuntimeState>` (see existing
-  commands in `runtime.rs`). Need the app handle (to emit events)? Take `app: tauri::AppHandle`.
+  commands in `runtime/`). Need the app handle (to emit events)? Take `app: tauri::AppHandle`.
 - Payload/result structs that cross the boundary get
   `#[derive(Serialize/Deserialize)]` + `#[serde(rename_all = "camelCase")]`
   (the `mserve.json`-shaped structs are the exception, see the IPC contract in the root
@@ -44,7 +44,9 @@ pub(in crate::app) async fn my_new_command(
 
 Modules under `commands/` are re-exported so `app/mod.rs` can name the function.
 If you added the fn to an existing file, it's already reachable. New file → add it
-to the module tree the way the siblings are declared.
+to the module tree the way the siblings are declared. A child module (`runtime/stop.rs`)
+needs a `pub(in crate::app) use child::*;` glob in its parent, because
+`generate_handler!` also looks up the hidden macro next to each command.
 
 ## 3. Register it in `generate_handler!` ⚠️
 

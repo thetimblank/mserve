@@ -58,7 +58,7 @@ describe('action labels', () => {
 	it('switches wording while sleeping', () => {
 		expect(startActionLabel('sleeping')).toBe('Awake');
 		expect(startActionLabel('offline')).toBe('Serve');
-		expect(stopActionLabel('sleeping')).toBe('Stop sleeping');
+		expect(stopActionLabel('sleeping')).toBe('Stop Server');
 		expect(stopActionLabel('online')).toBe('Stop');
 		expect(forceKillActionLabel('sleeping')).toBe('Shutdown');
 		expect(forceKillActionLabel('online')).toBe('Force Kill');

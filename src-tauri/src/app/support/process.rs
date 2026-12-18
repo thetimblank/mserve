@@ -18,200 +18,14 @@
 //!   servers we own no `Child` handle, so force-kill resolves the PID that is
 //!   actually listening on the server's port and terminates that tree.
 
+mod bounded_output;
+mod lifetime;
+
 #[cfg(any(windows, all(unix, not(target_os = "linux"))))]
 use super::core::no_window_command;
-use std::io::{self, Read};
-use std::process::{Child, Command, Output, Stdio};
-use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, Instant};
 
-/// Ties `child` to mserve's lifetime. Best-effort: if the job can't be created
-/// or the assignment fails we still run the server, we just lose the
-/// die-with-the-app guarantee.
-#[cfg(windows)]
-pub(in crate::app) fn tie_child_to_app_lifetime(child: &Child) {
-    use std::os::windows::io::AsRawHandle;
-    use std::sync::OnceLock;
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        SetInformationJobObject,
-    };
-
-    /// The app-lifetime job handle. Intentionally never closed: the OS closes
-    /// it when the mserve process terminates, which is exactly the trigger for
-    /// KILL_ON_JOB_CLOSE.
-    struct JobHandle(isize);
-    // SAFETY: a job object handle is a kernel handle; using it from multiple
-    // threads for AssignProcessToJobObject is supported by the API.
-    unsafe impl Send for JobHandle {}
-    unsafe impl Sync for JobHandle {}
-
-    static APP_JOB: OnceLock<Option<JobHandle>> = OnceLock::new();
-
-    let job = APP_JOB.get_or_init(|| unsafe {
-        let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if handle.is_null() {
-            return None;
-        }
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let ok = SetInformationJobObject(
-            handle,
-            JobObjectExtendedLimitInformation,
-            std::ptr::from_ref(&info).cast(),
-            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        );
-        if ok == 0 {
-            windows_sys::Win32::Foundation::CloseHandle(handle);
-            return None;
-        }
-        Some(JobHandle(handle as isize))
-    });
-
-    if let Some(job) = job {
-        unsafe {
-            AssignProcessToJobObject(job.0 as _, child.as_raw_handle());
-        }
-    }
-}
-
-#[cfg(unix)]
-pub(in crate::app) fn tie_child_to_app_lifetime(child: &Child) {
-    unix_lifetime::track_process_group(child.id());
-}
-
-#[cfg(not(any(windows, unix)))]
-pub(in crate::app) fn tie_child_to_app_lifetime(_child: &Child) {}
-
-/// Forgets a reaped child's process group so the exit hooks don't SIGKILL its
-/// pgid later, by which time the PID may belong to an unrelated group. No-op on
-/// Windows, where the job object tracks live processes itself.
-pub(in crate::app) fn release_child_from_app_lifetime(pid: u32) {
-    #[cfg(unix)]
-    unix_lifetime::untrack_process_group(pid);
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-    }
-}
-
-/// Configures `command` so the spawned child (and everything it spawns) can be
-/// signalled as one unit. On Unix this puts the child in its own process group
-/// (pgid = its pid), which [`kill_process_tree`] and the exit hooks rely on.
-/// No-op on Windows, where the job object plays this role.
-pub(in crate::app) fn isolate_in_own_process_group(command: &mut Command) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = command;
-    }
-}
-
-/// SIGKILLs the child's whole process group on Unix. `Child::kill` only signals
-/// the direct process, so anything the server spawned would survive; the child
-/// was made its own group leader by [`isolate_in_own_process_group`]. No-op on
-/// Windows, where the job object / `taskkill /T` covers the subtree.
-pub(in crate::app) fn kill_child_process_group(child: &Child) {
-    #[cfg(unix)]
-    if let Ok(pgid) = i32::try_from(child.id()) {
-        unsafe {
-            libc::kill(-pgid, libc::SIGKILL);
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = child;
-    }
-}
-
-/// Signal-safe registry of the process groups mserve spawned, killed as a whole
-/// when mserve exits. Fixed-size atomics only: the cleanup runs inside `atexit`
-/// and signal handlers, where allocation and locks are off-limits.
-#[cfg(unix)]
-mod unix_lifetime {
-    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-
-    const MAX_TRACKED: usize = 256;
-    static TRACKED_PGIDS: [AtomicI32; MAX_TRACKED] = [const { AtomicI32::new(0) }; MAX_TRACKED];
-    static HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
-
-    pub(super) fn track_process_group(pid: u32) {
-        install_exit_hooks_once();
-
-        let Ok(pgid) = i32::try_from(pid) else {
-            return;
-        };
-
-        for slot in &TRACKED_PGIDS {
-            let current = slot.load(Ordering::Relaxed);
-            // Take an empty slot, or recycle one whose group no longer exists
-            // (signal 0 = liveness probe) so long sessions don't exhaust slots.
-            let free = current == 0 || (current > 0 && unsafe { libc::kill(-current, 0) } != 0);
-            if free
-                && slot
-                    .compare_exchange(current, pgid, Ordering::SeqCst, Ordering::Relaxed)
-                    .is_ok()
-            {
-                return;
-            }
-        }
-    }
-
-    pub(super) fn untrack_process_group(pid: u32) {
-        let Ok(pgid) = i32::try_from(pid) else {
-            return;
-        };
-        for slot in &TRACKED_PGIDS {
-            if slot
-                .compare_exchange(pgid, 0, Ordering::SeqCst, Ordering::Relaxed)
-                .is_ok()
-            {
-                return;
-            }
-        }
-    }
-
-    /// SIGKILLs every registered process group. Async-signal-safe: touches only
-    /// atomics and `kill(2)`.
-    extern "C" fn kill_tracked_groups() {
-        for slot in &TRACKED_PGIDS {
-            let pgid = slot.load(Ordering::Relaxed);
-            if pgid > 0 {
-                unsafe {
-                    libc::kill(-pgid, libc::SIGKILL);
-                }
-            }
-        }
-    }
-
-    extern "C" fn terminating_signal_handler(_signal: libc::c_int) {
-        kill_tracked_groups();
-        unsafe {
-            libc::_exit(0);
-        }
-    }
-
-    fn install_exit_hooks_once() {
-        if HOOKS_INSTALLED.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        unsafe {
-            libc::atexit(kill_tracked_groups);
-            for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
-                libc::signal(
-                    signal,
-                    terminating_signal_handler as *const () as libc::sighandler_t,
-                );
-            }
-        }
-    }
-}
+pub(in crate::app) use bounded_output::*;
+pub(in crate::app) use lifetime::*;
 
 /// Resolves the PID of the process listening on local TCP `port`, if any.
 pub(in crate::app) fn pid_listening_on_port(port: u16) -> Option<u32> {
@@ -326,86 +140,6 @@ pub(in crate::app) fn kill_process_tree(pid: u32) -> Result<(), String> {
         let _ = pid;
         Err("Killing a process tree is not supported on this platform.".to_string())
     }
-}
-
-/// How an [`output_with_timeout`] run ended.
-pub(in crate::app) enum BoundedOutput {
-    Finished(Output),
-    TimedOut,
-}
-
-/// Like `Command::output`, but gives up once `timeout` passes: the child and
-/// its whole process tree are killed and [`BoundedOutput::TimedOut`] comes
-/// back. stdout/stderr are drained on their own threads so a chatty child
-/// can't stall on a full pipe while we wait, and the child is tied to mserve's
-/// lifetime so quitting mserve mid-run doesn't orphan it.
-pub(in crate::app) fn output_with_timeout(
-    command: &mut Command,
-    timeout: Duration,
-) -> io::Result<BoundedOutput> {
-    const POLL_INTERVAL: Duration = Duration::from_millis(100);
-    /// How long to wait for the pipes to close after the child exits. Only a
-    /// leftover grandchild holding a pipe open needs this; its output is lost.
-    const PIPE_GRACE: Duration = Duration::from_secs(5);
-
-    isolate_in_own_process_group(command);
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let pid = child.id();
-    tie_child_to_app_lifetime(&child);
-    let stdout = drain_pipe(child.stdout.take());
-    let stderr = drain_pipe(child.stderr.take());
-
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        let wait_error = match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => None,
-            Err(err) => Some(err),
-        };
-        let now = Instant::now();
-        if wait_error.is_some() || now >= deadline {
-            // The tree kill covers anything the child spawned (taskkill /T on
-            // Windows, the process group on Unix); `Child::kill` is the
-            // fallback for the direct child. The reader threads are dropped,
-            // not joined, so a stray grandchild holding a pipe can't block us.
-            let _ = kill_process_tree(pid);
-            let _ = child.kill();
-            let _ = child.wait();
-            release_child_from_app_lifetime(pid);
-            return match wait_error {
-                Some(err) => Err(err),
-                None => Ok(BoundedOutput::TimedOut),
-            };
-        }
-        thread::sleep(POLL_INTERVAL.min(deadline - now));
-    };
-    release_child_from_app_lifetime(pid);
-
-    let collect =
-        |reader: mpsc::Receiver<Vec<u8>>| reader.recv_timeout(PIPE_GRACE).unwrap_or_default();
-    Ok(BoundedOutput::Finished(Output {
-        status,
-        stdout: collect(stdout),
-        stderr: collect(stderr),
-    }))
-}
-
-/// Reads `pipe` to the end on its own thread and sends the bytes back once it
-/// closes. A missing pipe yields a receiver that is already disconnected.
-fn drain_pipe(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
-    let (sender, receiver) = mpsc::channel();
-    if let Some(mut pipe) = pipe {
-        thread::spawn(move || {
-            let mut buffer = Vec::new();
-            let _ = pipe.read_to_end(&mut buffer);
-            let _ = sender.send(buffer);
-        });
-    }
-    receiver
 }
 
 /// PIDs of every (transitive) child of `pid`.
@@ -563,7 +297,8 @@ mod linux_proc {
 
 #[cfg(test)]
 mod tests {
-    use super::find_listening_pid_in_netstat;
+
+    use crate::app::support::process::find_listening_pid_in_netstat;
 
     const NETSTAT_EN: &str = "
 Active Connections

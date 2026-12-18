@@ -4,12 +4,8 @@ import { Field, FieldGroup } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useServers } from '@/data/servers';
-import {
-	findServerByName,
-	useCreateServer,
-	validateServerName,
-	type PathValidationResult,
-} from '../CreateServerContext';
+import { useCreateServer } from '../CreateServerContext';
+import { findServerByName, type PathValidationResult, validateServerName } from '../create-server-form';
 import SlideShell from './SlideShell';
 import { AnimatePresence, m } from 'motion/react';
 
