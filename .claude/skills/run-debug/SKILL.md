@@ -29,7 +29,7 @@ backend → frontend events:
 
 | Event | Emitted by | Tells you |
 | --- | --- | --- |
-| `server-runtime-state` | `support/supervisor.rs`, `commands/runtime.rs`, `support/sleep_listener.rs` | lifecycle: `offline → starting → online → stopping`, plus `crashed`, `running-external`, `sleeping` |
+| `server-runtime-state` | `support/supervisor.rs` + `supervisor/run_end.rs`, `commands/runtime/`, `support/sleep_listener.rs` | lifecycle: `offline → starting → online → stopping`, plus `crashed`, `running-external`, `sleeping` |
 | `server-telemetry` | `support/supervisor.rs` | a metrics sample (players, TPS, CPU, RAM, uptime) |
 | `server-output` | `support/runtime_io.rs` | a console line (also shown in the in-app terminal) |
 | `java-download-progress` | `commands/java_download.rs` | JDK download % |

@@ -4,16 +4,13 @@
  * and Tauri file commands so the network system stays consistent with the
  * standalone config editors.
  */
-import { invoke } from '@tauri-apps/api/core';
 import * as TOML from '@iarna/toml';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
-
-import { readManagedConfigFile, writeManagedConfigFile } from '@/components/server-config-file-editor/file-operations';
+import { writeManagedConfigFile } from '@/components/server-config-file-editor/file-operations';
 import { parsePropertiesMap, serializePropertiesMap } from '@/components/server-config-file-editor/properties-config';
 import { resolveProviderKind } from '@/lib/server-provider-capabilities';
-import { resolveProvider } from '@/lib/server-provider';
 import { patchTomlText } from '@/lib/toml-patch';
-import { isStoppedStatus, type Server } from '@/data/servers';
+import { type Server } from '@/data/servers';
 import {
 	buildNetworkAliasMap,
 	FORWARDING_SECRET_FILE,
@@ -22,46 +19,22 @@ import {
 	type ManagedNetwork,
 	type NetworkMember,
 } from '@/lib/network-schema';
+import {
+	readOptionalManagedFile,
+	readServerNetworkFile,
+	writeServerNetworkFile,
+} from './network-config-files';
+import { isLoopbackHost, isVelocityProxy, serverMapById } from './network-diagnostics';
 
-interface NetworksConfigContent {
-	content: string | null;
-}
-
-interface ServerNetworkFileContent {
-	relative: string;
-	exists: boolean;
-	content: string | null;
-}
-
-export const readNetworksConfig = (rootPath: string) =>
-	invoke<NetworksConfigContent>('read_networks_config', { payload: { rootPath } });
-
-export const writeNetworksConfig = (rootPath: string, content: string) =>
-	invoke<NetworksConfigContent>('write_networks_config', { payload: { rootPath, content } });
-
-const readServerNetworkFile = (directory: string, relative: string) =>
-	invoke<ServerNetworkFileContent>('read_server_network_file', { payload: { directory, relative } });
-
-const writeServerNetworkFile = (directory: string, relative: string, content: string) =>
-	invoke<ServerNetworkFileContent>('write_server_network_file', { payload: { directory, relative, content } });
-
-/** OS "file/path not found" (errno 2 on Linux, ERROR_FILE/PATH_NOT_FOUND 2/3 on Windows). */
-const isNotFoundError = (error: unknown) => /\(os error [23]\)/.test(String(error));
-
-/**
- * Read a managed config file, returning null when it does not exist yet. Any
- * other failure (permissions, not UTF-8) is rethrown: treating it as "missing"
- * would plan a from-scratch file that replaces the user's whole config.
- */
-const readOptionalManagedFile = async (directory: string, fileName: string): Promise<string | null> => {
-	try {
-		const result = await readManagedConfigFile(directory, fileName);
-		return result.content;
-	} catch (error) {
-		if (isNotFoundError(error)) return null;
-		throw new Error(`Could not read ${fileName} in ${directory}: ${String(error)}`);
-	}
-};
+export { readNetworksConfig, writeNetworksConfig } from './network-config-files';
+export {
+	diagnoseNetwork,
+	getNetworkConfigDiagnostics,
+	getNetworkRuntimeBlockers,
+	isVelocityProxy,
+	type NetworkDiagnostic,
+	networkHasBlockingErrors,
+} from './network-diagnostics';
 
 type NetworkFileMethod = 'managed' | 'network';
 
@@ -81,38 +54,6 @@ export interface NetworkFileChange {
 export interface NetworkApplyPlan {
 	changes: NetworkFileChange[];
 }
-
-type NetworkDiagnosticLevel = 'error' | 'warning';
-
-/**
- * `config` diagnostics describe the network itself (wrong topology, port
- * clashes…) and are surfaced persistently in the inspector/canvas. `runtime`
- * diagnostics only reflect the current moment (a server happens to be running)
- * and are surfaced at apply time instead of nagging while users edit.
- */
-type NetworkDiagnosticKind = 'config' | 'runtime';
-
-export interface NetworkDiagnostic {
-	level: NetworkDiagnosticLevel;
-	kind: NetworkDiagnosticKind;
-	message: string;
-	serverId?: string;
-}
-
-const isLoopbackHost = (host: string): boolean => {
-	const value = host.trim().toLowerCase();
-	return value === '127.0.0.1' || value === 'localhost' || value === '::1';
-};
-
-const serverMapById = (servers: Server[]) => new Map(servers.map((server) => [server.id, server]));
-
-/**
- * Networks are wired with Velocity modern forwarding (velocity.toml +
- * forwarding.secret + Paper's `proxies.velocity`). A BungeeCord proxy is also a
- * `proxy` kind but uses none of those files, so it can't route a network yet.
- */
-export const isVelocityProxy = (server: Pick<Server, 'provider'>): boolean =>
-	resolveProvider(server.provider)?.name === 'velocity';
 
 const buildBackendPropertiesChange = (
 	server: Server,
@@ -383,116 +324,3 @@ export const applyNetworkPlan = async (plan: NetworkApplyPlan): Promise<void> =>
 		}
 	}
 };
-
-/**
- * Validate a network for problems the UI should surface. `errors` block apply;
- * `warnings` are advisory.
- */
-export const diagnoseNetwork = (
-	network: ManagedNetwork,
-	servers: Server[],
-	allNetworks: ManagedNetwork[] = [],
-): NetworkDiagnostic[] => {
-	const byId = serverMapById(servers);
-	const diagnostics: NetworkDiagnostic[] = [];
-
-	const proxy = network.proxyServerId ? byId.get(network.proxyServerId) : undefined;
-	if (!network.proxyServerId) {
-		diagnostics.push({
-			level: 'error',
-			kind: 'config',
-			message: 'Choose a proxy server to route this network.',
-		});
-	} else if (!proxy) {
-		diagnostics.push({
-			level: 'error',
-			kind: 'config',
-			message: 'The assigned proxy server no longer exists.',
-		});
-	} else if (!isVelocityProxy(proxy)) {
-		diagnostics.push({
-			level: 'error',
-			kind: 'config',
-			message: `${proxy.name} is not a Velocity proxy and cannot route a network (BungeeCord networks aren't supported yet).`,
-			serverId: proxy.id,
-		});
-	} else if (!isStoppedStatus(proxy.status)) {
-		diagnostics.push({
-			level: 'error',
-			kind: 'runtime',
-			message: `${proxy.name} is running. Stop it before applying changes.`,
-			serverId: proxy.id,
-		});
-	}
-
-	const seenPorts = new Set<number>();
-	for (const member of network.members) {
-		const server = byId.get(member.serverId);
-		if (!server) {
-			diagnostics.push({
-				level: 'error',
-				kind: 'config',
-				message: 'A member server no longer exists and should be removed.',
-				serverId: member.serverId,
-			});
-			continue;
-		}
-
-		if (!isStoppedStatus(server.status)) {
-			diagnostics.push({
-				level: 'error',
-				kind: 'runtime',
-				message: `${server.name} is running. Stop it before applying changes.`,
-				serverId: server.id,
-			});
-		}
-
-		const kind = resolveProviderKind(server.provider);
-		if (kind !== 'plugin') {
-			diagnostics.push({
-				level: 'warning',
-				kind: 'config',
-				message: `${server.name} will be routed, but secure player forwarding needs a Paper/Folia backend, so players may need online-mode workarounds.`,
-				serverId: server.id,
-			});
-		}
-
-		if (seenPorts.has(member.port)) {
-			diagnostics.push({
-				level: 'error',
-				kind: 'config',
-				message: `Port ${member.port} is assigned to more than one backend.`,
-				serverId: server.id,
-			});
-		}
-		seenPorts.add(member.port);
-
-		const otherNetwork = allNetworks.find(
-			(candidate) =>
-				candidate.id !== network.id &&
-				candidate.members.some((other) => other.serverId === member.serverId),
-		);
-		if (otherNetwork) {
-			diagnostics.push({
-				level: 'warning',
-				kind: 'config',
-				message: `${server.name} is also a member of "${otherNetwork.name}". Applying one network overwrites the other's port and forwarding config.`,
-				serverId: server.id,
-			});
-		}
-	}
-
-	return diagnostics;
-};
-
-/** Config-level errors that make the network unapplicable no matter what. */
-export const networkHasBlockingErrors = (diagnostics: NetworkDiagnostic[]): boolean =>
-	diagnostics.some((diagnostic) => diagnostic.kind === 'config' && diagnostic.level === 'error');
-
-/** Diagnostics that only block right now (running servers). Shown at apply time. */
-export const getNetworkRuntimeBlockers = (diagnostics: NetworkDiagnostic[]): NetworkDiagnostic[] =>
-	diagnostics.filter((diagnostic) => diagnostic.kind === 'runtime' && diagnostic.level === 'error');
-
-/** Diagnostics worth showing while editing (everything except runtime state). */
-export const getNetworkConfigDiagnostics = (diagnostics: NetworkDiagnostic[]): NetworkDiagnostic[] =>
-	diagnostics.filter((diagnostic) => diagnostic.kind === 'config');

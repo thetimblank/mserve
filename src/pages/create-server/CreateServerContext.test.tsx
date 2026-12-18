@@ -7,7 +7,8 @@ import { invokeMock, mockInvoke } from '@/test/tauri-mock';
 import type { JavaRuntimeInfo } from '@/lib/java-runtime-service';
 import type { ModrinthVersion } from '@/lib/modrinth-service';
 import { createProvider } from '@/lib/server-provider';
-import { CreateServerProvider, useCreateServer, type PathValidationResult } from './CreateServerContext';
+import { CreateServerProvider, useCreateServer } from './CreateServerContext';
+import type { PathValidationResult } from './create-server-form';
 
 vi.mock('sonner', () => ({
 	toast: {

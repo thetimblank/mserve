@@ -6,7 +6,16 @@
 //! (concrete Wry runtime) plus real sockets and threads, so it is not covered
 //! here.
 
+use super::decisions::{backs_up_on_close, terminal_state};
+use super::run_end::STOP_GRACE;
 use super::*;
+use crate::app::TpsCommandState;
+use crate::app::support::supervisor::auto_restart::{
+    AUTO_RESTART_BACKOFF, MAX_RESTARTS_IN_WINDOW, RESTART_WINDOW, recent_restart_count,
+    record_restart, should_auto_restart,
+};
+use crate::app::support::supervisor::decisions::EXTERNAL_OFFLINE_STREAK;
+use std::collections::VecDeque;
 
 const ALL_STATES: [LifecycleState; 7] = [
     LifecycleState::Offline,
@@ -171,7 +180,7 @@ fn force_killed_exit_skips_the_on_close_backup_even_into_sleep() {
     // stop grace ran out) cut the save off, so it never earns the on-close
     // backup, whether the exit ends the runtime or parks it in Sleeping. (A
     // user Stop/Force Kill during the sleep transition no longer reaches
-    // Sleeping at all: commands/runtime.rs `mark_stopping` clears the sleep
+    // Sleeping at all: commands/runtime/stop.rs `mark_stopping` clears the sleep
     // request.)
     assert!(backs_up_on_close(true, false));
     assert!(!backs_up_on_close(true, true));

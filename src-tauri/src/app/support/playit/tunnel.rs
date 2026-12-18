@@ -1,0 +1,382 @@
+//! Provisioning a tunnel and running its agent.
+
+use super::API_BASE;
+use playit_agent_core::network::origin_lookup::{
+    OriginIp, OriginLookup, OriginResource, OriginTarget,
+};
+use playit_agent_core::network::tcp::tcp_settings::TcpSettings;
+use playit_agent_core::network::udp::udp_settings::UdpSettings;
+use playit_agent_core::playit_agent::{PlayitAgent, PlayitAgentSettings};
+use playit_agent_proto::PortProto;
+use playit_api_client::PlayitApi;
+use playit_api_client::api::{
+    AgentNoticePriority, AgentPendingTunnelV1, AgentRunDataV1, AgentTunnelV1, AssignedAgentCreate,
+    PortType, ReqTunnelsCreate, TunnelOriginCreate, TunnelType,
+};
+use std::iter;
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio_util::sync::CancellationToken;
+
+/// How long a just-created tunnel may sit in playit's `pending` list before we give
+/// up. A brand-new account's first tunnel can take a minute or two to get an
+/// address, so this is deliberately generous (the server is already running).
+const TUNNEL_READY_TIMEOUT: Duration = Duration::from_secs(180);
+/// How often to re-read the agent run data while a tunnel is pending.
+const TUNNEL_POLL_INTERVAL: Duration = Duration::from_secs(3);
+/// How long to keep the agent connected after a claim, so playit's claim page
+/// sees it come online and finishes ("Agent is offline" otherwise).
+const CLAIM_ANNOUNCE_DURATION: Duration = Duration::from_secs(120);
+
+/// A live tunnel: the public address to surface, the persisted tunnel id, and the
+/// agent stop handle (cancel it to shut the agent down).
+pub(in crate::app) struct TunnelHandle {
+    pub(in crate::app) address: String,
+    pub(in crate::app) tunnel_id: String,
+    pub(in crate::app) cancel: CancellationToken,
+}
+
+/// Progress reported while a tunnel comes up, so the caller can persist and display it.
+pub(in crate::app) enum TunnelProgress {
+    /// The tunnel exists (just created, or found while playit is still setting it
+    /// up). Persist its id right away so a retry reuses it instead of creating a
+    /// duplicate.
+    Created(String),
+    /// playit is still setting the tunnel up; the text is playit's own status.
+    Pending(String),
+}
+
+/// A tunnel that is ready to route: `(uuid, internal_id, public_address)`.
+type ReadyTunnel = (String, u64, String);
+
+/// Connects the agent once right after a claim and keeps it up briefly. playit's
+/// claim page waits for the agent to come online before it finishes, and mserve
+/// otherwise only runs the agent while a tunneled server is up.
+pub(super) async fn announce_agent(secret: String) {
+    let settings = PlayitAgentSettings {
+        api_url: API_BASE.to_string(),
+        secret_key: secret,
+        tcp_settings: TcpSettings::default(),
+        udp_settings: UdpSettings::default(),
+    };
+    match PlayitAgent::new(settings, Arc::new(OriginLookup::default())).await {
+        Ok(agent) => {
+            let cancel = agent.cancellation_token();
+            tauri::async_runtime::spawn(agent.run());
+            tokio::time::sleep(CLAIM_ANNOUNCE_DURATION).await;
+            cancel.cancel();
+        }
+        Err(err) => eprintln!("[playit] post-claim agent connect failed: {err:?}"),
+    }
+}
+
+/// The local port a tunnel routes to, from its agent config.
+fn tunnel_local_port(tunnel: &AgentTunnelV1) -> Option<u16> {
+    tunnel
+        .agent_config
+        .fields
+        .iter()
+        .find(|field| field.name == "local_port")
+        .and_then(|field| field.value.parse().ok())
+}
+
+/// An `OriginTarget` pointing at the server's loopback port (where the agent routes
+/// inbound tunnel traffic).
+fn loopback_target(port: u16) -> OriginTarget {
+    OriginTarget::Port {
+        ip: OriginIp::IpAddress(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        port,
+    }
+}
+
+/// Turns a `tunnels_create` failure into a user-facing message. playit's API can
+/// return newer error variants than the pinned `playit-api-client` knows about, so
+/// we sniff the stringified error for the ones worth explaining plainly.
+fn map_tunnel_create_error(err: impl std::fmt::Display) -> String {
+    let text = err.to_string();
+    if text.contains("AgentVersionTooOld") || text.contains("AgentNotFound") {
+        return "playit didn't recognize the tunneling agent in time. It may not have \
+                finished connecting. Wait a moment and try again; if it keeps failing, \
+                make sure mserve can reach playit.gg (firewall/VPN)."
+            .to_string();
+    }
+    if text.contains("RequiresVerifiedAccount") {
+        return "playit requires a verified account to create this tunnel. Verify your \
+                email on playit.gg, then try again."
+            .to_string();
+    }
+    format!("Failed to create playit tunnel: {text}")
+}
+
+/// Locates this server's live tunnel, preferring the stored tunnel id and falling
+/// back to a minecraft-java tunnel that already targets this local port.
+fn find_live_tunnel<'a>(
+    tunnels: &'a [AgentTunnelV1],
+    stored_id: Option<&str>,
+    local_port: u16,
+) -> Option<&'a AgentTunnelV1> {
+    if let Some(id) = stored_id
+        && let Some(found) = tunnels.iter().find(|t| t.id.to_string() == id)
+    {
+        return Some(found);
+    }
+    tunnels.iter().find(|t| {
+        t.tunnel_type.as_deref() == Some("minecraft-java")
+            && tunnel_local_port(t) == Some(local_port)
+    })
+}
+
+/// Locates this server's tunnel while playit is still setting it up: by the stored
+/// id, or by name (covers a first attempt that timed out before the id was saved).
+fn find_pending_tunnel<'a>(
+    pending: &'a [AgentPendingTunnelV1],
+    stored_id: Option<&str>,
+    server_name: &str,
+) -> Option<&'a AgentPendingTunnelV1> {
+    if let Some(id) = stored_id
+        && let Some(found) = pending.iter().find(|t| t.id.to_string() == id)
+    {
+        return Some(found);
+    }
+    pending
+        .iter()
+        .find(|t| t.tunnel_type.as_deref() == Some("minecraft-java") && t.name == server_name)
+}
+
+/// The account-level notices playit flags as important (unverified email, limits),
+/// joined for an error message.
+fn important_notices(run_data: &AgentRunDataV1) -> Option<String> {
+    let notices: Vec<&str> = run_data
+        .notices
+        .iter()
+        .filter(|n| n.priority != AgentNoticePriority::Low)
+        .map(|n| n.message.as_ref())
+        .collect();
+    (!notices.is_empty()).then(|| notices.join(" "))
+}
+
+/// A live tunnel's routing info, or `None` while it has no public address yet.
+fn ready_tunnel(tunnel: &AgentTunnelV1) -> Option<ReadyTunnel> {
+    let address = tunnel.display_address.trim();
+    (!address.is_empty()).then(|| {
+        (
+            tunnel.id.to_string(),
+            tunnel.internal_id,
+            address.to_string(),
+        )
+    })
+}
+
+/// Provisions (find-or-create) a minecraft-java tunnel for `local_port` and starts
+/// an in-process agent routing it to `127.0.0.1:local_port`.
+///
+/// **Ordering matters.** playit gates tunnel creation on a *live, registered* agent,
+/// so we start the agent (which connects to playit's control server and registers
+/// its version during `PlayitAgent::new`) *before* creating the tunnel.
+pub(in crate::app) async fn start_tunnel(
+    secret: String,
+    server_name: String,
+    local_port: u16,
+    stored_tunnel_id: Option<String>,
+    progress: impl Fn(TunnelProgress) + Send + Sync,
+) -> Result<TunnelHandle, String> {
+    let api = PlayitApi::create(API_BASE.to_string(), Some(secret.clone()));
+
+    let run_data = api
+        .v1_agents_rundata()
+        .await
+        .map_err(|err| format!("Failed to read playit account: {err}"))?;
+
+    // Start the agent first. It routes inbound traffic via the shared
+    // `OriginLookup`, which we populate once the tunnel id is known.
+    let lookup = Arc::new(OriginLookup::default());
+    let settings = PlayitAgentSettings {
+        api_url: API_BASE.to_string(),
+        secret_key: secret,
+        tcp_settings: TcpSettings::default(),
+        udp_settings: UdpSettings::default(),
+    };
+    let agent = PlayitAgent::new(settings, lookup.clone())
+        .await
+        .map_err(|err| format!("Failed to start playit agent: {err:?}"))?;
+    let cancel = agent.cancellation_token();
+    tauri::async_runtime::spawn(agent.run());
+
+    // With the agent registered, find-or-create the tunnel. If anything fails, shut
+    // the agent we just started back down so it doesn't linger.
+    let (tunnel_uuid, internal_id, address) = match provision_tunnel(
+        &api,
+        &run_data,
+        stored_tunnel_id.as_deref(),
+        &server_name,
+        local_port,
+        &progress,
+    )
+    .await
+    {
+        Ok(resolved) => resolved,
+        Err(err) => {
+            cancel.cancel();
+            return Err(err);
+        }
+    };
+
+    // Pin routing to the *actual* runtime port (the server may have been bumped
+    // off a conflicting port at start), independent of what playit has stored.
+    lookup
+        .update(iter::once(OriginResource {
+            tunnel_id: internal_id,
+            proto: PortProto::Tcp,
+            target: loopback_target(local_port),
+            port_count: 1,
+            proxy_protocol: None,
+        }))
+        .await;
+
+    Ok(TunnelHandle {
+        address,
+        tunnel_id: tunnel_uuid,
+        cancel,
+    })
+}
+
+/// Resolves this server's tunnel: reuse a live one, wait on one playit is still
+/// setting up, or create a fresh minecraft-java tunnel and wait for its address.
+async fn provision_tunnel(
+    api: &PlayitApi,
+    run_data: &AgentRunDataV1,
+    stored_tunnel_id: Option<&str>,
+    server_name: &str,
+    local_port: u16,
+    progress: &(impl Fn(TunnelProgress) + Send + Sync),
+) -> Result<ReadyTunnel, String> {
+    if let Some(found) = find_live_tunnel(&run_data.tunnels, stored_tunnel_id, local_port) {
+        if let Some(reason) = &found.disabled_reason {
+            return Err(format!("playit disabled this server's tunnel: {reason}"));
+        }
+        if let Some(ready) = ready_tunnel(found) {
+            return Ok(ready);
+        }
+        return wait_for_tunnel(api, &found.id.to_string(), progress).await;
+    }
+
+    if let Some(pending) = find_pending_tunnel(&run_data.pending, stored_tunnel_id, server_name) {
+        let id = pending.id.to_string();
+        progress(TunnelProgress::Created(id.clone()));
+        return wait_for_tunnel(api, &id, progress).await;
+    }
+
+    let created = create_tunnel_with_retry(api, server_name, run_data.agent_id, local_port).await?;
+    progress(TunnelProgress::Created(created.clone()));
+    wait_for_tunnel(api, &created, progress).await
+}
+
+/// Creates a minecraft-java tunnel targeting the agent, retrying through the brief
+/// window where playit's REST side hasn't yet caught up to the just-registered agent
+/// (`AgentVersionTooOld` / `AgentNotFound`). Returns the new tunnel's UUID.
+async fn create_tunnel_with_retry(
+    api: &PlayitApi,
+    server_name: &str,
+    agent_id: uuid::Uuid,
+    local_port: u16,
+) -> Result<String, String> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let result = api
+            .tunnels_create(ReqTunnelsCreate {
+                name: Some(server_name.to_string()),
+                tunnel_type: Some(TunnelType::MinecraftJava),
+                port_type: PortType::Tcp,
+                port_count: 1,
+                origin: TunnelOriginCreate::Agent(AssignedAgentCreate {
+                    agent_id,
+                    local_ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    local_port: Some(local_port),
+                }),
+                enabled: true,
+                alloc: None,
+                firewall_id: None,
+                proxy_protocol: None,
+            })
+            .await;
+
+        match result {
+            Ok(created) => return Ok(created.id.to_string()),
+            Err(err) => {
+                let text = err.to_string();
+                let agent_not_ready =
+                    text.contains("AgentVersionTooOld") || text.contains("AgentNotFound");
+                if agent_not_ready && Instant::now() < deadline {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+                return Err(map_tunnel_create_error(err));
+            }
+        }
+    }
+}
+
+/// Polls the agent run data until the tunnel has a public address. A new tunnel
+/// first shows up in `pending` with a status message, which is reported through
+/// `progress` so the UI shows what playit is doing instead of a bare spinner.
+async fn wait_for_tunnel(
+    api: &PlayitApi,
+    tunnel_id: &str,
+    progress: &(impl Fn(TunnelProgress) + Send + Sync),
+) -> Result<ReadyTunnel, String> {
+    let deadline = Instant::now() + TUNNEL_READY_TIMEOUT;
+    let mut last_status: Option<String> = None;
+    let mut notices: Option<String> = None;
+
+    loop {
+        // A failed poll is retried until the deadline (playit's API blips are
+        // common right after a tunnel is created).
+        match api.v1_agents_rundata().await {
+            Ok(run_data) => {
+                notices = important_notices(&run_data);
+                if let Some(found) = run_data
+                    .tunnels
+                    .iter()
+                    .find(|t| t.id.to_string() == tunnel_id)
+                {
+                    if let Some(reason) = &found.disabled_reason {
+                        return Err(format!("playit disabled this server's tunnel: {reason}"));
+                    }
+                    if let Some(ready) = ready_tunnel(found) {
+                        return Ok(ready);
+                    }
+                } else if let Some(pending) = run_data
+                    .pending
+                    .iter()
+                    .find(|t| t.id.to_string() == tunnel_id)
+                {
+                    let status = pending.status_msg.trim().to_string();
+                    if !status.is_empty() && last_status.as_deref() != Some(status.as_str()) {
+                        progress(TunnelProgress::Pending(status.clone()));
+                        last_status = Some(status);
+                    }
+                }
+            }
+            Err(err) => eprintln!("[playit] rundata poll failed: {err}"),
+        }
+
+        if Instant::now() >= deadline {
+            let mut message = String::from("playit is still setting up this tunnel");
+            if let Some(status) = &last_status {
+                message.push_str(&format!(" ({status})"));
+            }
+            message.push_str(". Restart the server in a minute to try again.");
+            if let Some(notices) = &notices {
+                message.push_str(&format!(" playit says: {notices}"));
+            }
+            return Err(message);
+        }
+        tokio::time::sleep(TUNNEL_POLL_INTERVAL).await;
+    }
+}
+
+/// Signals an agent to stop (idempotent; safe to call on an already-stopped agent).
+pub(in crate::app) fn stop_agent(cancel: &CancellationToken) {
+    cancel.cancel();
+}

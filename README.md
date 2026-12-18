@@ -45,13 +45,13 @@ This is the full inventory to cover if RCON is ever replaced. Paths are under
 
 | What | RCON commands | Code | When mserve started the server | Without RCON |
 | --- | --- | --- | --- | --- |
-| Provisioning on start | none (writes `enable-rcon=true`, a free `rcon.port`, a random 24-char `rcon.password`, `broadcast-rcon-to-ops=false`) | `support/server_properties.rs` `ensure_rcon_enabled`, called from the start path in `commands/runtime.rs` | Every start | Skipped. The editor and the security audit can then change these keys |
-| TPS in live stats and the Statistics tab | `tps` (Paper, Spigot, Folia), else `tick query` (vanilla 1.21+). Detected once, then cached | `support/telemetry.rs` `collect_tps_via_rcon`, polled by `support/supervisor.rs` | RCON only | No TPS. Other stats still show |
-| Players panel (who is online, keep inventory) | `list uuids`, `minecraft:list uuids`, `list`; `gamerule keepInventory` / `keep_inventory` | `support/players.rs` `query_online_players`, via `get_online_players` in `commands/runtime.rs` | RCON only | Panel shows an error that says RCON is off. Op and whitelist status come from the JSON files |
-| Stopping a server mserve didn't start (`running-external`, for example after mserve restarted) | `stop` (the provider's first shutdown command) | `commands/runtime.rs` `stop_server_blocking` | stdin, not RCON | Only Force Kill works |
-| Console commands to a server mserve didn't start | whatever the user types | `commands/runtime.rs` `send_server_command_blocking` | stdin, not RCON | Refused with an error |
-| Reloading whitelist.json after saving it, for a server mserve didn't start | `whitelist reload` | `commands/runtime.rs` `reload_whitelist_blocking` | stdin, not RCON | File is saved with a warning. The server may write its old list back |
-| Reconnecting to a running server | none (reads `rcon.port` and `rcon.password` from server.properties) | `commands/runtime.rs` `register_external` via `read_rcon_config` | n/a | Not read, so the three rows above lose RCON |
+| Provisioning on start | none (writes `enable-rcon=true`, a free `rcon.port`, a random 24-char `rcon.password`, `broadcast-rcon-to-ops=false`) | `support/server_properties/rcon_keys.rs` `ensure_rcon_enabled`, called from the start path in `commands/runtime/start.rs` | Every start | Skipped. The editor and the security audit can then change these keys |
+| TPS in live stats and the Statistics tab | `tps` (Paper, Spigot, Folia), else `tick query` (vanilla 1.21+). Detected once, then cached | `support/telemetry/tps.rs` `collect_tps_via_rcon`, polled by `support/supervisor.rs` | RCON only | No TPS. Other stats still show |
+| Players panel (who is online, keep inventory) | `list uuids`, `minecraft:list uuids`, `list`; `gamerule keepInventory` / `keep_inventory` | `support/players.rs` `query_online_players`, via `get_online_players` in `commands/runtime/console.rs` | RCON only | Panel shows an error that says RCON is off. Op and whitelist status come from the JSON files |
+| Stopping a server mserve didn't start (`running-external`, for example after mserve restarted) | `stop` (the provider's first shutdown command) | `commands/runtime/stop.rs` `stop_server_blocking` | stdin, not RCON | Only Force Kill works |
+| Console commands to a server mserve didn't start | whatever the user types | `commands/runtime/console.rs` `send_server_command_blocking` | stdin, not RCON | Refused with an error |
+| Reloading whitelist.json after saving it, for a server mserve didn't start | `whitelist reload` | `commands/runtime/console.rs` `reload_whitelist_blocking` | stdin, not RCON | File is saved with a warning. The server may write its old list back |
+| Reconnecting to a running server | none (reads `rcon.port` and `rcon.password` from server.properties) | `commands/runtime/snapshot.rs` `register_external` via `read_rcon_config` | n/a | Not read, so the three rows above lose RCON |
 
 These don't use RCON: player count, MOTD and version (Server List Ping, which also
 drives sleep mode's idle check), CPU and RAM (`sysinfo`), the console of a server
@@ -79,10 +79,10 @@ Using semver `vmajor.minor.fix` e.g. `v4.0.12`
 - improve some UI like the plugins, datapacks, and backups pages, and more
 - clean up all of the animations
 - Verify error reporting, and improve bug/error handling across mserve.
-- dont lock server settings (rather, show them as pending and save them after the server starts again in an intuitive manner)
 - Better sleeping UX for player (Works, but server says its stopped and doesnt ping at all while its waking/starting)
-- proper ui for config files, e.g. true false will be a toggle, dropdowns for things like settings that can only be creative, survival, multiplayer.
-- double check support for providers with comprehensive tests and thorough config support, may add full spigot support
+- double check support for providers with comprehensive tests and thorough config support, may add full spigot support, see everything that is different for each provider.
+
+- tell users to link proxy servers to their respective ones before launching them. 
 
 Supported Providers
 
