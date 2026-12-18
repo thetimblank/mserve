@@ -235,6 +235,10 @@ pub(super) fn enter_sleep(
                 handle.store(true, Ordering::Relaxed);
                 return;
             }
+            // The runtime holds the flag now. A start waits for every other
+            // holder to let go (see `wait_for_listener_exit`), so don't keep it
+            // through the backup below.
+            drop(handle);
             let _ = app.emit("server-runtime-state", sleep.event);
             emit_system_line(
                 app,
