@@ -103,7 +103,7 @@ export const isJvmFlag = (flag: string): boolean =>
 /**
  * Splits extra flags into JVM options and server arguments, keeping each
  * group's order; heap sizes are skipped. Mirrors `split_custom_flags` in
- * `commands/runtime.rs`.
+ * `commands/runtime/launch_args.rs`.
  */
 export const splitCustomFlags = (
 	flags: readonly string[],

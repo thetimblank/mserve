@@ -1,5 +1,5 @@
 //! Minimal Source RCON client (the protocol vanilla Minecraft speaks), hand-rolled
-//! to match the existing hand-rolled Server List Ping in `telemetry.rs` and avoid a
+//! to match the existing hand-rolled Server List Ping in `telemetry/status_ping.rs` and avoid a
 //! dependency. We connect to the server's telemetry host (loopback unless the
 //! server pins `server-ip`). Used for command execution and reliable TPS
 //! retrieval (a real request/response instead of stdout scraping).

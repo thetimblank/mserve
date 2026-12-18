@@ -4,32 +4,10 @@ import { isStoppedStatus, useServers } from '@/data/servers';
 import { useExperience, useUser } from '@/data/user';
 import { useNetworks } from '@/data/networks';
 import { Button } from '@/components/ui/button';
-import {
-	AlertDialog,
-	AlertDialogAction,
-	AlertDialogCancel,
-	AlertDialogContent,
-	AlertDialogDescription,
-	AlertDialogFooter,
-	AlertDialogHeader,
-	AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { toast } from 'sonner';
 import { ArrowLeft, Blocks, Globe, Package, Plug } from 'lucide-react';
 import ServerItemList from '@/components/server-item-list';
-import ModrinthBrowserDialog from '@/components/modrinth/modrinth-browser-dialog';
-import {
-	installModrinthFile,
-	resolveModrinthGameVersion,
-	resolveModrinthModLoaders,
-	resolveModrinthPluginLoaders,
-	type ModrinthVersion,
-} from '@/lib/modrinth-service';
-import type { ModrinthInstallTarget } from '@/components/modrinth/modrinth-project-detail';
 import { useJavaRuntimes } from '@/data/java-runtimes';
-import { useServerJavaResolver } from '@/data/java-download';
-import { startServer } from '@/lib/server-controls';
-
 import ServerTerminalPanel from './server/server-terminal-panel';
 import ServerBackupsTab from './server/server-backups-tab';
 import ServerSettingsPanel from './server/server-settings-panel';
@@ -53,6 +31,8 @@ import ServerContentTabs, {
 } from './server/server-content-tabs';
 import { cn, getErrorMessage } from '@/lib/utils';
 import { readStoredJson, writeStoredString } from '@/lib/local-storage';
+import { type ModrinthContentType, ServerModrinthDialog } from './server/server-modrinth-dialog';
+import { StartNetworkDialog } from './server/start-network-dialog';
 
 /** Remembers the activity feed's "Show raw console" choice across visits. */
 const RAW_CONSOLE_STORAGE_KEY = 'mserve.server.show-raw-console';
@@ -65,7 +45,6 @@ const Server: React.FC = () => {
 	const { isBeginner } = useExperience();
 	const { servers, isReady, setServerStatus, updateServer, updateServerStats } = useServers();
 	const { runtimes: javaRuntimes } = useJavaRuntimes();
-	const resolveServerJava = useServerJavaResolver();
 	const { networks } = useNetworks();
 	const { isBusy, setIsBusy, errorMessage, setErrorMessage, terminalInput, setTerminalInput } =
 		useServerUiState();
@@ -145,9 +124,7 @@ const Server: React.FC = () => {
 	);
 
 	const [showNetworkDialog, setShowNetworkDialog] = React.useState(false);
-	const [modrinthBrowserType, setModrinthBrowserType] = React.useState<
-		'plugin' | 'mod' | 'datapack' | null
-	>(null);
+	const [modrinthBrowserType, setModrinthBrowserType] = React.useState<ModrinthContentType | null>(null);
 
 	const {
 		syncServerContents,
@@ -190,27 +167,6 @@ const Server: React.FC = () => {
 		showError,
 	});
 
-	const handleModrinthInstall = React.useCallback(
-		async (version: ModrinthVersion, project: ModrinthInstallTarget) => {
-			if (!server || !modrinthBrowserType) return;
-			try {
-				await installModrinthFile({
-					directory: server.directory,
-					itemType: modrinthBrowserType,
-					version,
-					projectTitle: project.title,
-					pageUrl: project.pageUrl,
-				});
-				toast.success(`Installed ${project.title} ${version.versionNumber}.`);
-				await syncServerContents();
-			} catch (err) {
-				const message = getErrorMessage(err, `Failed to install ${project.title}.`);
-				toast.error(message);
-			}
-		},
-		[server, modrinthBrowserType, syncServerContents],
-	);
-
 	// If the server is part of a network, prompt whether to start alone or with
 	// the rest of the network; otherwise start immediately.
 	const handleStartClick = React.useCallback(() => {
@@ -220,34 +176,6 @@ const Server: React.FC = () => {
 			void handleStart();
 		}
 	}, [serverNetwork, handleStart]);
-
-	const handleStartWithNetwork = React.useCallback(async () => {
-		if (!server || !serverNetwork) return;
-
-		const isProxy = serverNetwork.proxyServerId === server.id;
-
-		const otherServerIds = isProxy
-			? serverNetwork.members.map((m) => m.serverId)
-			: serverNetwork.proxyServerId
-				? [serverNetwork.proxyServerId]
-				: [];
-
-		const otherServers = servers.filter(
-			(s) => otherServerIds.includes(s.id) && isStoppedStatus(s.status),
-		);
-
-		// The shared start path: resolves (or offers to download) Java, sets the
-		// optimistic status and toasts its own errors.
-		for (const other of otherServers) {
-			const javaExecutable = await resolveServerJava(other);
-			if (!javaExecutable) continue;
-			if (await startServer({ server: other, javaExecutable, setServerStatus, updateServerStats })) {
-				toast.info(`Starting ${other.name}…`);
-			}
-		}
-
-		void handleStart();
-	}, [server, serverNetwork, servers, resolveServerJava, setServerStatus, updateServerStats, handleStart]);
 
 	if (!isReady) {
 		return <ServerPageSkeleton />;
@@ -294,74 +222,22 @@ const Server: React.FC = () => {
 
 	return (
 		<main className='w-full h-full relative overflow-y-auto app-scroll-area app-scroll-stable'>
-			<AlertDialog open={showNetworkDialog} onOpenChange={setShowNetworkDialog}>
-				<AlertDialogContent>
-					<AlertDialogHeader>
-						<AlertDialogTitle>How do you want to start?</AlertDialogTitle>
-						<AlertDialogDescription>
-							{server?.name} is part of the network{' '}
-							<span className='font-semibold'>{serverNetwork?.name}</span>.{' '}
-							{serverNetwork?.proxyServerId === server?.id
-								? 'Starting with network will also start all offline member servers.'
-								: 'Starting with network will also start the proxy server if it is offline.'}
-						</AlertDialogDescription>
-					</AlertDialogHeader>
-					<AlertDialogFooter>
-						<AlertDialogCancel>Cancel</AlertDialogCancel>
-						<AlertDialogAction
-							onClick={() => {
-								setShowNetworkDialog(false);
-								void handleStart();
-							}}
-							className='bg-secondary text-secondary-foreground hover:bg-secondary/80'
-						>
-							Start Alone
-						</AlertDialogAction>
-						<AlertDialogAction
-							onClick={() => {
-								setShowNetworkDialog(false);
-								void handleStartWithNetwork();
-							}}
-						>
-							Start with Network
-						</AlertDialogAction>
-					</AlertDialogFooter>
-				</AlertDialogContent>
-			</AlertDialog>
+			{serverNetwork && (
+				<StartNetworkDialog
+					open={showNetworkDialog}
+					onOpenChange={setShowNetworkDialog}
+					server={server}
+					network={serverNetwork}
+					onStart={handleStart}
+				/>
+			)}
 
-			<ModrinthBrowserDialog
-				open={modrinthBrowserType !== null}
-				onOpenChange={(open) => {
-					if (!open) setModrinthBrowserType(null);
-				}}
-				title={
-					modrinthBrowserType === 'datapack'
-						? 'Browse Datapacks on Modrinth'
-						: modrinthBrowserType === 'mod'
-							? 'Browse Mods on Modrinth'
-							: 'Browse Plugins on Modrinth'
-				}
-				description={`Search, filter, and install straight into ${server.name}.`}
-				projectType={modrinthBrowserType ?? 'plugin'}
-				pinnedLoaders={
-					modrinthBrowserType === 'plugin'
-						? resolveModrinthPluginLoaders(server.provider)
-						: modrinthBrowserType === 'mod'
-							? resolveModrinthModLoaders(server.provider)
-							: []
-				}
-				pinnedGameVersion={resolveModrinthGameVersion(server.provider)}
-				installedFiles={(modrinthBrowserType === 'datapack'
-					? server.datapacks
-					: modrinthBrowserType === 'mod'
-						? server.mods
-						: server.plugins
-				).map((item) => item.file)}
+			<ServerModrinthDialog
+				type={modrinthBrowserType}
+				onClose={() => setModrinthBrowserType(null)}
+				server={server}
 				installDisabled={isContentLocked}
-				installDisabledReason={
-					isStoppedStatus(server.status) ? undefined : 'Stop the server before installing content.'
-				}
-				onInstallVersion={handleModrinthInstall}
+				onInstalled={syncServerContents}
 			/>
 
 			<div className='min-h-full flex flex-col p-12 w-full'>

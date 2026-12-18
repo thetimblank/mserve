@@ -1,0 +1,340 @@
+//! Builds the Java command line: loader argfiles and the split of the extra flags.
+
+use crate::app::RuntimeServerConfig;
+use crate::app::support::{HeapSettings, effective_jvm_options};
+use std::fs;
+use std::path::Path;
+
+/// Modern Forge/NeoForge servers are not launched with `-jar`; their installer
+/// generates a JVM `@argfile` under `libraries/` that wires up the module path.
+/// Returns the `@`-prefixed argfile token (relative to the server directory,
+/// which is the child's working directory) when one exists.
+pub(super) fn resolve_launch_argfile(
+    directory: &Path,
+    config: &RuntimeServerConfig,
+) -> Option<String> {
+    let provider = config
+        .provider
+        .as_ref()
+        .map(|provider| provider.name.to_lowercase())
+        .unwrap_or_default();
+
+    let vendor_dir = if provider.contains("neoforge") {
+        directory
+            .join("libraries")
+            .join("net")
+            .join("neoforged")
+            .join("neoforge")
+    } else if provider.contains("forge") {
+        directory
+            .join("libraries")
+            .join("net")
+            .join("minecraftforge")
+            .join("forge")
+    } else {
+        return None;
+    };
+
+    let args_file_name = if cfg!(windows) {
+        "win_args.txt"
+    } else {
+        "unix_args.txt"
+    };
+
+    // One subdirectory per installed loader version, normally exactly one.
+    // mserve only installs into a fresh directory, so a second folder means the
+    // installer was rerun by hand (usually an upgrade) and mserve.json's
+    // provider_version is stale. `read_dir` order is unspecified: take the newest.
+    let candidate = fs::read_dir(&vendor_dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let candidate = entry.path().join(args_file_name);
+            candidate
+                .is_file()
+                .then(|| (entry.file_name().to_string_lossy().into_owned(), candidate))
+        })
+        .max_by(|(left, _), (right, _)| compare_loader_versions(left, right))?
+        .1;
+
+    let relative = candidate.strip_prefix(directory).unwrap_or(&candidate);
+    Some(format!("@{}", relative.to_string_lossy()))
+}
+
+/// One piece of a loader version folder name, ordered so that a pre-release
+/// tag sorts below the release it precedes (`20.4.80-beta` < `20.4.80`) and
+/// numbers compare numerically (`47.10.0` > `47.9.0`).
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum VersionSegment<'a> {
+    Text(&'a str),
+    End,
+    Number(u64, &'a str),
+}
+
+/// Orders loader version folder names (`1.20.1-47.3.0`, `21.1.77`) from
+/// oldest to newest; equal versions fall back to the raw name so the pick
+/// never depends on directory order.
+fn compare_loader_versions(left: &str, right: &str) -> std::cmp::Ordering {
+    fn segments(name: &str) -> impl Iterator<Item = VersionSegment<'_>> {
+        name.split(|ch: char| !ch.is_ascii_alphanumeric())
+            .map(|segment| match segment.parse() {
+                Ok(number) => VersionSegment::Number(number, segment),
+                Err(_) => VersionSegment::Text(segment),
+            })
+            .chain(std::iter::once(VersionSegment::End))
+    }
+    segments(left)
+        .cmp(segments(right))
+        .then_with(|| left.cmp(right))
+}
+
+/// JVM options that take their value as the next token (`--add-opens x=y`).
+const JVM_OPTIONS_WITH_SEPARATE_VALUE: &[&str] = &[
+    "--add-opens",
+    "--add-exports",
+    "--add-reads",
+    "--add-modules",
+    "--enable-native-access",
+    "--module-path",
+    "--upgrade-module-path",
+    "--patch-module",
+    "--limit-modules",
+    "-cp",
+    "-classpath",
+    "--class-path",
+];
+
+/// True for a flag the JVM reads (it must come before `-jar`). Everything else,
+/// like `--nogui` or Paper's `-o false`, is an argument for the server itself.
+/// Case matters: `-D`/`-X` are Java's, lowercase `-d`/`-x` are not. Java's
+/// short `-p` (module path) is left out: Paper uses `-p` for the port.
+pub(super) fn is_jvm_flag(flag: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "-X",
+        "-D",
+        // A JVM argfile, like Forge's `@user_jvm_args.txt`.
+        "@",
+        "-javaagent:",
+        "-agentlib:",
+        "-agentpath:",
+        "-verbose",
+        "-ea:",
+        "-da:",
+        "-enableassertions",
+        "-disableassertions",
+        "--add-opens",
+        "--add-exports",
+        "--add-reads",
+        "--add-modules",
+        "--enable-native-access",
+        "--enable-preview",
+        "--illegal-access",
+        "--sun-misc-unsafe-memory-access",
+        "--module-path",
+        "--upgrade-module-path",
+        "--patch-module",
+        "--limit-modules",
+        "--class-path",
+    ];
+    const EXACT: &[&str] = &[
+        "-ea",
+        "-da",
+        "-esa",
+        "-dsa",
+        "-server",
+        "-client",
+        "-cp",
+        "-classpath",
+    ];
+    EXACT.contains(&flag) || PREFIXES.iter().any(|prefix| flag.starts_with(prefix))
+}
+
+/// Heap-size options. mserve sets the heap itself (the Memory setting), so
+/// these are left out of the launch instead of silently overriding it.
+pub(super) fn is_heap_size_flag(flag: &str) -> bool {
+    ["-Xmx", "-Xms", "-XX:MaxHeapSize=", "-XX:InitialHeapSize="]
+        .iter()
+        .any(|prefix| flag.starts_with(prefix))
+}
+
+/// The per-server extra flags, sorted for the launch command.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct SplitFlags {
+    /// JVM options, placed before `-jar`.
+    pub(super) jvm: Vec<String>,
+    /// Server arguments, placed after the jar.
+    pub(super) server: Vec<String>,
+    /// Heap sizes left out (see `is_heap_size_flag`).
+    pub(super) ignored_heap: Vec<String>,
+}
+
+/// Splits the per-server extra flags into JVM options (before `-jar`) and
+/// server arguments (after it), keeping each group's order. A JVM option whose
+/// value is the next token takes that token with it. Mirrored by
+/// `splitCustomFlags` in `src/lib/server-flags-service.ts`.
+pub(super) fn split_custom_flags(flags: &[String]) -> SplitFlags {
+    let mut split = SplitFlags::default();
+    let mut tokens = flags.iter();
+    while let Some(flag) = tokens.next() {
+        if is_heap_size_flag(flag) {
+            split.ignored_heap.push(flag.clone());
+        } else if is_jvm_flag(flag) {
+            split.jvm.push(flag.clone());
+            if JVM_OPTIONS_WITH_SEPARATE_VALUE.contains(&flag.as_str())
+                && let Some(value) = tokens.next()
+            {
+                split.jvm.push(value.clone());
+            }
+        } else {
+            split.server.push(flag.clone());
+        }
+    }
+    split
+}
+
+pub(super) fn split_config_flags(config: &RuntimeServerConfig) -> SplitFlags {
+    split_custom_flags(config.custom_flags.as_deref().unwrap_or_default())
+}
+
+/// The `system` console line for heap sizes left out of the extra flags.
+pub(super) fn describe_ignored_heap_flags(ignored: &[String]) -> Option<String> {
+    (!ignored.is_empty()).then(|| {
+        format!(
+            "Skipped {} from the extra launch flags: memory is set by the server's Memory setting.",
+            ignored.join(" ")
+        )
+    })
+}
+
+/// Flags that pick a garbage collector other than G1. HotSpot refuses to start
+/// with two collectors, so auto RAM's G1 flags yield to one of these.
+fn selects_non_g1_collector(flag: &str) -> bool {
+    [
+        "-XX:+UseSerialGC",
+        "-XX:+UseParallelGC",
+        "-XX:+UseParallelOldGC",
+        "-XX:+UseConcMarkSweepGC",
+        "-XX:+UseZGC",
+        "-XX:+UseShenandoahGC",
+        "-XX:+UseEpsilonGC",
+    ]
+    .contains(&flag)
+}
+
+pub(super) fn resolve_server_start_args(
+    directory: &Path,
+    config: &RuntimeServerConfig,
+    heap: &HeapSettings,
+) -> Vec<String> {
+    // The child inherits mserve's environment, including Java's option variables.
+    start_args_with_env(directory, config, heap, |name| {
+        std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+    })
+}
+
+pub(super) fn start_args_with_env(
+    directory: &Path,
+    config: &RuntimeServerConfig,
+    heap: &HeapSettings,
+    env: impl Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let SplitFlags {
+        jvm: mut launch_args,
+        server: server_flags,
+        ..
+    } = split_config_flags(config);
+
+    // Forge/NeoForge installations launch through their generated argfile;
+    // everything else is a plain executable jar.
+    if let Some(argfile) = resolve_launch_argfile(directory, config) {
+        launch_args.push(argfile);
+    } else {
+        let file = if config.file.trim().is_empty() {
+            "server.jar".to_string()
+        } else {
+            config.file.trim().to_string()
+        };
+        launch_args.push("-jar".to_string());
+        launch_args.push(file);
+    }
+
+    let mut heap = *heap;
+    if heap.periodic_uncommit {
+        heap.periodic_uncommit = !effective_jvm_options(directory, &launch_args, env)
+            .iter()
+            .any(|option| selects_non_g1_collector(option));
+    }
+    let mut args = heap.jvm_args();
+    args.extend(launch_args);
+    args.extend(server_flags);
+    args
+}
+
+pub(super) fn build_server_start_command(
+    directory: &Path,
+    config: &RuntimeServerConfig,
+    java_executable: &str,
+    heap: &HeapSettings,
+) -> String {
+    let args = resolve_server_start_args(directory, config, heap);
+    format!("{} {}", java_executable, args.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::heap::resolve_heap;
+    use super::super::test_support::config;
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn jvm_flags_go_before_the_jar_and_server_flags_after() {
+        let mut config = config(Some("manual"));
+        config.custom_flags = Some(
+            [
+                "--nogui",
+                "-XX:+UseZGC",
+                "-Dfile.encoding=UTF-8",
+                "--add-opens",
+                "java.base/java.lang=ALL-UNNAMED",
+                "-o",
+                "false",
+            ]
+            .map(str::to_string)
+            .to_vec(),
+        );
+        let (heap, _) = resolve_heap(&config, None, &HashMap::new(), "a");
+        let args = resolve_server_start_args(Path::new("."), &config, &heap);
+        assert_eq!(
+            args,
+            vec![
+                "-Xmx4G",
+                "-Xms4G",
+                "-XX:+UseZGC",
+                "-Dfile.encoding=UTF-8",
+                "--add-opens",
+                "java.base/java.lang=ALL-UNNAMED",
+                "-jar",
+                "paper.jar",
+                "--nogui",
+                "-o",
+                "false",
+            ]
+        );
+    }
+
+    #[test]
+    fn jvm_flag_detection_is_case_sensitive() {
+        assert!(is_jvm_flag("-Xss2M"));
+        assert!(is_jvm_flag("-javaagent:agent.jar"));
+        assert!(is_jvm_flag("--enable-preview"));
+        assert!(is_jvm_flag("-ea"));
+        // Paper's date format / world options, not Java's.
+        assert!(!is_jvm_flag("-d"));
+        assert!(!is_jvm_flag("-w"));
+        // Paper's port option, not Java's module path.
+        assert!(!is_jvm_flag("-p"));
+        assert!(!is_jvm_flag("nogui"));
+        assert!(!is_jvm_flag("--forceUpgrade"));
+    }
+}

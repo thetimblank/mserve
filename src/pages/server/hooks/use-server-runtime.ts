@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import type { Server, ServerStatus, ServerUpdate } from '@/data/servers';
-import { stripAnsi, getErrorMessage } from '@/lib/utils';
+import { getErrorMessage } from '@/lib/utils';
 import {
 	mapRuntimeStateToStatus,
 	mapSampleToStats,
@@ -21,19 +21,13 @@ import {
 	createStartRecovery,
 	hasFlaggedBootFailure,
 	noteRecoveryOnline,
-	noteRecoveryOutput,
 	recoverFromBootCrash,
-	type StartRecovery,
 } from '@/lib/server-start-recovery';
-import {
-	type CrashInfo,
-	type ServerOutputEvent,
-	type ServerRuntimeSnapshot,
-	type ServerRuntimeStateEvent,
-	type ServerTelemetryEvent,
-} from '../server-types';
-import { isStopCommand } from '../server-utils';
+import { type CrashInfo, type ServerRuntimeSnapshot, type ServerRuntimeStateEvent } from '../server-types';
 import { claimServerRuntime, releaseServerRuntime } from '@/lib/server-runtime-registry';
+import { initialRuntimeState, type RuntimeState } from './server-runtime-state';
+import { useServerRuntimeActions } from './use-server-runtime-actions';
+import { useServerOutput, useServerTelemetry } from './use-server-runtime-feeds';
 
 type Args = {
 	server: Server | undefined;
@@ -48,24 +42,6 @@ type Args = {
 	updateServerStats: (id: string, stats: Partial<Server['stats']>) => void;
 	appendTerminalLine: (line: string) => void;
 };
-
-type RuntimeState = {
-	startAt: Date | null;
-	lastOutputKey: string;
-	lastOutputAt: number;
-	/** Start-failure recovery for the current start cycle. */
-	recovery: StartRecovery;
-	/** A lifecycle event arrived after the startup snapshot was requested. */
-	stateEventSeen: boolean;
-};
-
-const initialRuntimeState = (): RuntimeState => ({
-	startAt: null,
-	lastOutputKey: '',
-	lastOutputAt: 0,
-	recovery: createStartRecovery(),
-	stateEventSeen: false,
-});
 
 /**
  * The server page's runtime loop: terminal output, authoritative lifecycle and
@@ -91,7 +67,6 @@ export const useServerRuntime = ({
 	const { ensureJava } = useJavaDownload();
 	const runtimeRef = React.useRef<RuntimeState>(initialRuntimeState());
 	const serverDirectory = server?.directory;
-	const serverStatus = server?.status;
 	const [lastCrash, setLastCrash] = React.useState<CrashInfo | null>(null);
 
 	// Latest values for the event listeners, so they don't re-subscribe (and
@@ -251,62 +226,7 @@ export const useServerRuntime = ({
 		};
 	}, [serverDirectory, serverId, setServerStatus, updateServer, updateServerStats]);
 
-	// Console output: terminal display + flagging boot-failure causes.
-	React.useEffect(() => {
-		if (!serverDirectory) return;
-		if (!serverId) return;
-
-		let unlisten: UnlistenFn | null = null;
-		let active = true;
-
-		listen<ServerOutputEvent>('server-output', (event) => {
-			if (!active) return;
-			if (event.payload.directory !== serverDirectory) return;
-			const stream = event.payload.stream;
-
-			// Lines the backend writes to explain its own actions (sleep, wake,
-			// auto backups, port changes).
-			if (stream === 'system') {
-				appendTerminalLine(`[system] ${event.payload.line}`);
-				return;
-			}
-			if (stream !== 'stdout' && stream !== 'stderr') return;
-
-			const cleaned = stripAnsi(event.payload.line);
-			const dedupeKey = `${stream}:${cleaned}`;
-			const now = Date.now();
-			if (runtimeRef.current.lastOutputKey === dedupeKey && now - runtimeRef.current.lastOutputAt < 250) {
-				return;
-			}
-
-			runtimeRef.current.lastOutputKey = dedupeKey;
-			runtimeRef.current.lastOutputAt = now;
-
-			const current = serverRef.current;
-			if (current) noteRecoveryOutput(runtimeRef.current.recovery, current, cleaned);
-
-			if (!cleaned) {
-				return;
-			}
-
-			appendTerminalLine(`[${stream}] ${cleaned}`);
-		})
-			.then((cleanup) => {
-				if (!active) {
-					cleanup();
-					return;
-				}
-				unlisten = cleanup;
-			})
-			.catch(() => {});
-
-		return () => {
-			active = false;
-			if (unlisten) {
-				unlisten();
-			}
-		};
-	}, [appendTerminalLine, serverDirectory, serverId]);
+	useServerOutput({ serverDirectory, serverId, serverRef, runtimeRef, appendTerminalLine });
 
 	React.useEffect(() => {
 		if (!serverDirectory || !serverId) return;
@@ -456,252 +376,31 @@ export const useServerRuntime = ({
 		updateServerStats,
 	]);
 
-	React.useEffect(() => {
-		if (!serverDirectory || !serverId) return;
+	useServerTelemetry({ serverDirectory, serverId, runtimeRef, updateServerStats });
 
-		let unlisten: UnlistenFn | null = null;
-		let active = true;
-
-		listen<ServerTelemetryEvent>('server-telemetry', (event) => {
-			if (!active) return;
-			if (event.payload.directory !== serverDirectory) return;
-			updateServerStats(
-				serverId,
-				mapSampleToStats(event.payload.sample, { fallbackUptime: runtimeRef.current.startAt }),
-			);
-		})
-			.then((cleanup) => {
-				if (!active) {
-					cleanup();
-					return;
-				}
-				unlisten = cleanup;
-			})
-			.catch(() => {});
-
-		return () => {
-			active = false;
-			if (unlisten) unlisten();
-		};
-	}, [serverDirectory, serverId, updateServerStats]);
-
-	const handleStart = React.useCallback(async () => {
-		if (!serverDirectory) return;
-		if (isBusy) return;
-
-		setIsBusy(true);
-		cancelBootRecovery(serverId);
-		setStartingState();
-		appendTerminalLine('[system] Starting server...');
-
-		try {
-			const java = await acquireJava();
-			if (!java) {
-				setOfflineState();
-				appendTerminalLine('[system] Start cancelled: no Java runtime available.');
-				return;
-			}
-
-			runtimeRef.current.recovery = createStartRecovery(java.executablePath, java.majorVersion);
-			await startWithJava(java.executablePath);
-			await syncServerContents();
-		} catch (err) {
-			setOfflineState();
-			const message = showError(err, 'Failed to start server.');
-			appendTerminalLine(`[system] ${message}`);
-		} finally {
-			setIsBusy(false);
-		}
-	}, [
-		acquireJava,
-		appendTerminalLine,
-		isBusy,
-		serverDirectory,
+	const actions = useServerRuntimeActions({
+		server,
 		serverId,
+		isBusy,
 		setIsBusy,
+		terminalInput,
+		setTerminalInput,
+		setServerStatus,
+		appendTerminalLine,
+		runtimeRef,
+		acquireJava,
+		appendResolvedStartCommand,
+		cancelPendingRetry,
 		setOfflineState,
 		setStartingState,
 		showError,
 		startWithJava,
 		syncServerContents,
-	]);
-
-	const handleStop = React.useCallback(async () => {
-		if (!serverDirectory) return;
-		if (isBusy) return;
-		if (cancelPendingRetry()) return;
-
-		setIsBusy(true);
-		setServerStatus(serverId, 'closing');
-		appendTerminalLine('[system] Stopping server...');
-
-		// The supervisor detects the actual exit and emits `offline`.
-		try {
-			await invoke('stop_server', { directory: serverDirectory });
-		} catch (err) {
-			setOfflineState();
-			const message = getErrorMessage(err, 'Failed to stop server.');
-			appendTerminalLine(`[system] ${message}`);
-		} finally {
-			setIsBusy(false);
-		}
-	}, [
-		appendTerminalLine,
-		cancelPendingRetry,
-		isBusy,
-		serverDirectory,
-		serverId,
-		setIsBusy,
-		setOfflineState,
-		setServerStatus,
-	]);
-
-	const handleSleep = React.useCallback(async () => {
-		if (!serverDirectory) return;
-		if (isBusy) return;
-
-		setIsBusy(true);
-		setServerStatus(serverId, 'closing');
-		appendTerminalLine('[system] Putting server to sleep...');
-
-		try {
-			await invoke('sleep_server', { directory: serverDirectory });
-			// Leave the status `closing`; the `server-runtime-state` event (sleeping,
-			// or offline if sleep mode failed to start) corrects it once the process
-			// actually exits.
-		} catch (err) {
-			// The backend rejected the request before touching the process, so
-			// it's still online.
-			setServerStatus(serverId, 'online');
-			const message = showError(err, 'Failed to put server to sleep.');
-			appendTerminalLine(`[system] ${message}`);
-		} finally {
-			setIsBusy(false);
-		}
-	}, [appendTerminalLine, isBusy, serverDirectory, serverId, setIsBusy, setServerStatus, showError]);
-
-	const handleRestart = React.useCallback(async () => {
-		if (!serverDirectory) return;
-		if (isBusy) return;
-
-		setIsBusy(true);
-		cancelBootRecovery(serverId);
-		setServerStatus(serverId, 'closing');
-		appendTerminalLine('[system] Restarting server...');
-
-		try {
-			const java = await acquireJava();
-			if (!java) {
-				setOfflineState();
-				appendTerminalLine('[system] Restart cancelled: no Java runtime available.');
-				return;
-			}
-
-			runtimeRef.current.recovery = createStartRecovery(java.executablePath, java.majorVersion);
-			await appendResolvedStartCommand(java.executablePath);
-			// The backend stops, waits for exit, then starts; events do the rest.
-			await invoke('restart_server', { directory: serverDirectory, javaExecutable: java.executablePath });
-		} catch (err) {
-			setOfflineState();
-			const message = showError(err, 'Failed to restart server.');
-			appendTerminalLine(`[system] ${message}`);
-		} finally {
-			setIsBusy(false);
-		}
-	}, [
-		acquireJava,
-		appendResolvedStartCommand,
-		appendTerminalLine,
-		isBusy,
-		serverDirectory,
-		serverId,
-		setIsBusy,
-		setOfflineState,
-		setServerStatus,
-		showError,
-	]);
-
-	const handleForceKill = React.useCallback(async () => {
-		if (!serverDirectory) return;
-		if (isBusy) return;
-		if (cancelPendingRetry()) return;
-
-		setIsBusy(true);
-		setServerStatus(serverId, 'closing');
-		appendTerminalLine('[system] Force killing server process...');
-
-		try {
-			const message = await invoke<string>('force_kill_server', { directory: serverDirectory });
-			appendTerminalLine(`[system] ${message}`);
-		} catch (err) {
-			setOfflineState();
-			const message = showError(err, 'Failed to force kill server process.');
-			appendTerminalLine(`[system] ${message}`);
-		} finally {
-			setIsBusy(false);
-		}
-	}, [
-		appendTerminalLine,
-		cancelPendingRetry,
-		isBusy,
-		serverDirectory,
-		serverId,
-		setIsBusy,
-		setOfflineState,
-		setServerStatus,
-		showError,
-	]);
-
-	const handleTerminalCommandSubmit = React.useCallback(
-		async (event: React.FormEvent<HTMLFormElement>) => {
-			event.preventDefault();
-			if (!serverDirectory) return;
-			if (serverStatus === 'offline' || serverStatus === 'closing' || isBusy) return;
-
-			const command = terminalInput.trim();
-			if (!command) return;
-
-			setTerminalInput('');
-			appendTerminalLine(`> ${command}`);
-
-			if (isStopCommand(command, server?.provider)) {
-				if (cancelPendingRetry()) return;
-				setServerStatus(serverId, 'closing');
-			}
-
-			try {
-				await invoke('send_server_command', {
-					directory: serverDirectory,
-					command,
-				});
-			} catch (err) {
-				const message = showError(err, 'Failed to send command.');
-				appendTerminalLine(`[system] ${message}`);
-			}
-		},
-		[
-			appendTerminalLine,
-			cancelPendingRetry,
-			isBusy,
-			server?.provider,
-			serverDirectory,
-			serverStatus,
-			serverId,
-			setServerStatus,
-			setTerminalInput,
-			showError,
-			terminalInput,
-		],
-	);
+	});
 
 	return {
 		syncServerContents,
-		handleStart,
-		handleStop,
-		handleSleep,
-		handleRestart,
-		handleForceKill,
-		handleTerminalCommandSubmit,
+		...actions,
 		lastCrash,
 		dismissCrash,
 	};
