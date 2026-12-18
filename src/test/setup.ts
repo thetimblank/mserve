@@ -19,6 +19,15 @@ vi.mock('@tauri-apps/api/event', async () => {
 	};
 });
 
+// jsdom has no PointerEvent, so synthetic presses would have `button` undefined and
+// Radix would not treat them as primary clicks (which defers dialog dismissal).
+if (!('PointerEvent' in window)) {
+	Object.defineProperty(window, 'PointerEvent', {
+		value: class PointerEvent extends MouseEvent {},
+		configurable: true,
+	});
+}
+
 afterEach(() => {
 	cleanup();
 	resetTauriMocks();
