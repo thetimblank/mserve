@@ -122,3 +122,43 @@ export const tpsChartConfig: ChartConfig = { tps: { label: 'TPS', color: METRIC_
 export const availabilityChartConfig: ChartConfig = {
 	availability: { label: 'Availability', color: METRIC_COLORS.online },
 };
+
+/** Which unit the Memory chart (and its badge) shows. */
+export type RamUnit = 'pct' | 'bytes';
+
+/** Remembers the Memory chart's Percent / Value choice across visits. */
+export const RAM_UNIT_STORAGE_KEY = 'mserve.stats.ram-unit';
+
+/** Shown next to the Memory chart's Percent / Value toggle. */
+export const RAM_PERCENT_NOTE = 'Java uses some memory outside its heap, so 100–130% is normal.';
+
+/**
+ * Percent Y-axis for memory: `[0, max(100, dataMax rounded up)]`, so the
+ * "Allocated" line at 100% is always on the chart and an uncapped reading (111%)
+ * is never clipped. Rounds up to the next 25 so the top tick stays tidy.
+ */
+export const ramPercentDomain = (data: ChartPoint[]): [number, number] => {
+	let dataMax = 0;
+	for (const point of data) {
+		if (point.ramUsed != null && Number.isFinite(point.ramUsed) && point.ramUsed > dataMax) {
+			dataMax = point.ramUsed;
+		}
+	}
+	return [0, Math.max(100, Math.ceil(dataMax / 25) * 25)];
+};
+
+/** Y-axis ticks for {@link ramPercentDomain}: 0, 50, 100, plus the top when it is past 100. */
+export const ramPercentTicks = (domain: [number, number]): number[] =>
+	domain[1] > 100 ? [0, 50, 100, domain[1]] : [0, 50, 100];
+
+/** Value Y-axis for memory: from 0 up to whichever is larger, the allocation or the data. */
+export const ramBytesDomain = (data: ChartPoint[], allocatedBytes: number | null): [number, 'auto' | number] => {
+	if (allocatedBytes == null) return [0, 'auto'];
+	let dataMax = 0;
+	for (const point of data) {
+		if (point.ramBytes != null && Number.isFinite(point.ramBytes) && point.ramBytes > dataMax) {
+			dataMax = point.ramBytes;
+		}
+	}
+	return [0, Math.max(allocatedBytes, dataMax)];
+};

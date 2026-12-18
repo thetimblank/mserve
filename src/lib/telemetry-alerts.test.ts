@@ -84,6 +84,16 @@ describe('noteTelemetrySample', () => {
 		expect(run([...repeat(ram(2, 6), 13), ...repeat(ram(6.5, 6), 40)]).alerts).toEqual([]);
 	});
 
+	it('keeps its line at 1.2 x heap + 1 GB, whatever the RAM percent shows', () => {
+		// The Memory chart's percent is uncapped now (111%+ is normal), but the alert
+		// is driven by bytes against this line only. 4 GB heap: 5.8 GB.
+		const sustained = (gb: number) => run([...repeat(ram(2), 13), ...repeat(ram(gb), 60)]).alerts;
+		expect(sustained(5.79)).toEqual([]);
+		expect(sustained(5.81)).toEqual([expect.objectContaining({ kind: 'high-ram', heapGb: 4 })]);
+		// 130% of a 4 GB heap (5.2 GB) is within the normal band: no alert.
+		expect(sustained(4 * 1.3)).toEqual([]);
+	});
+
 	it('treats missing readings as healthy', () => {
 		expect(run(repeat({ tps: null, ramBytes: null }, 40)).alerts).toEqual([]);
 		// No known heap: nothing to compare against.

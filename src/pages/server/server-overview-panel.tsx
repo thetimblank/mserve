@@ -57,7 +57,14 @@ import { usePublicIp } from '@/hooks/use-ip-address';
 import { usePersistedBoolean } from '@/hooks/use-persisted-boolean';
 import MetricCard from './stats/metric-card';
 import { useServerTelemetryHistory } from './stats/use-server-telemetry-history';
-import { METRIC_COLORS, formatPercent, formatRamUsage, latestReading, toChartData } from './stats/stats-utils';
+import {
+	METRIC_COLORS,
+	formatPercent,
+	formatRamUsage,
+	latestReading,
+	ramPercentDomain,
+	toChartData,
+} from './stats/stats-utils';
 import { formatRamSetting, resolveHeapGb } from '@/lib/ram-utils';
 import { cn } from '@/lib/utils';
 
@@ -180,6 +187,9 @@ const ServerOverviewPanel: React.FC<Props> = ({
 		enabled: !isOffline && showLiveStats,
 	});
 	const sparkData = React.useMemo(() => toChartData(points), [points]);
+
+	// RAM can read past 100% (Java's off-heap memory), so the sparkline can't be pinned to [0, 100].
+	const ramSparkDomain = React.useMemo(() => ramPercentDomain(sparkData), [sparkData]);
 
 	const latestRamBytes = React.useMemo(() => latestReading(sparkData, 'ramBytes'), [sparkData]);
 
@@ -340,7 +350,7 @@ const ServerOverviewPanel: React.FC<Props> = ({
 									}
 									sparkData={sparkData}
 									sparkKey='ramUsed'
-									sparkDomain={[0, 100]}
+									sparkDomain={ramSparkDomain}
 								/>
 								<MetricCard
 									icon={<Users />}
