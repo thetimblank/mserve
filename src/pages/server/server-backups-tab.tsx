@@ -138,7 +138,7 @@ const ServerBackupsTab: React.FC<ServerBackupsTabProps> = ({
 				</div>
 			</div>
 
-			<div className='rounded-2xl border bg-card p-4'>
+			<div className='rounded-2xl border-2 bg-card p-4 dark:border-none dark:bg-secondary/40'>
 				<div className='flex flex-wrap items-center justify-between gap-2 text-sm'>
 					<span className='font-medium'>
 						{backups.length} backup{backups.length === 1 ? '' : 's'}
