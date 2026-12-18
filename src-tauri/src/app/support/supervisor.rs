@@ -277,6 +277,13 @@ pub(in crate::app) fn spawn_supervisor(
                 let _ = app.emit("server-runtime-state", event);
             }
             if became_online {
+                // Teaches the wake kick how long this server takes to start.
+                super::start_times::record_start_duration(
+                    std::path::Path::new(&snapshot.directory),
+                    (chrono::Utc::now() - snapshot.started_at)
+                        .to_std()
+                        .unwrap_or_default(),
+                );
                 last_interval_backup = Some(Instant::now());
                 spawn_auto_backup(
                     app.clone(),
