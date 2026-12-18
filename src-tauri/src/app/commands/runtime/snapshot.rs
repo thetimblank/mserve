@@ -5,8 +5,8 @@ use super::reservation::new_runtime;
 use super::start_ports::is_port_claimed;
 use crate::app::commands::run_blocking;
 use crate::app::support::{
-    get_runtime_config, next_generation, probe_port, read_rcon_config, resolve_listen_ip,
-    resolve_telemetry_target, server_key, spawn_supervisor,
+    RconSession, get_runtime_config, next_generation, probe_port, read_rcon_config,
+    resolve_listen_ip, resolve_telemetry_target, server_key, spawn_supervisor,
 };
 use crate::app::{
     LifecycleState, RuntimeServerConfig, RuntimeState, ServerRuntime, ServerRuntimeSnapshot,
@@ -65,7 +65,8 @@ fn register_external(
     // With RCON off for this server, mserve never connects to it, even when the
     // user turned it back on in server.properties for their own tools.
     if !runtime.is_proxy && config.rcon_enabled() {
-        runtime.rcon = read_rcon_config(directory_path);
+        runtime.rcon = read_rcon_config(directory_path)
+            .map(|config| RconSession::new(runtime.host.clone(), config));
     }
 
     {

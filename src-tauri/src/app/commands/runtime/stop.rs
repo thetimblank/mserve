@@ -5,8 +5,7 @@ use super::reservation::{ADOPTED_SERVER_ERROR, is_adopted, is_start_reservation}
 use super::start::start_server_internal;
 use crate::app::commands::run_blocking;
 use crate::app::support::{
-    RconClient, emit_system_line, offline_state_event, playit, server_key, state_event,
-    stop_request,
+    emit_system_line, offline_state_event, playit, server_key, state_event, stop_request,
 };
 use crate::app::{LifecycleState, RuntimeState, ServerRuntime, ServerRuntimeStateEvent};
 use std::time::{Duration, Instant};
@@ -128,23 +127,27 @@ fn stop_server_blocking(
                 .to_string(),
         );
     };
-    let host = runtime.host.clone();
     let generation = runtime.generation;
     let command = runtime.shutdown_commands.first().copied().unwrap_or("stop");
     drop(guard);
-    let mut client =
-        RconClient::connect(&host, rcon.port, &rcon.password, Duration::from_millis(900))
-            .map_err(|err| format!("Could not reach the server over RCON to stop it ({err})."))?;
-    // Connected: the shutdown is going out. A server that stops quickly can drop
-    // the socket before replying, so a missing reply doesn't mean it ignored us.
-    mark_stopping_if_current(processes, &key, generation, app);
-    if let Err(err) = client.command(command) {
-        return Err(format!(
+    let mut connected = false;
+    let sent = rcon.run(|client| {
+        // Connected: the shutdown is going out. A server that stops quickly can
+        // drop the socket before replying, so a missing reply doesn't mean it
+        // ignored us.
+        connected = true;
+        mark_stopping_if_current(processes, &key, generation, app);
+        client.command(command)
+    });
+    match sent {
+        Ok(_) => Ok("Stopping server.".to_string()),
+        Err(err) if !connected => Err(format!(
+            "Could not reach the server over RCON to stop it ({err})."
+        )),
+        Err(err) => Err(format!(
             "Sent the stop over RCON but got no reply ({err}); the server may still be shutting down."
-        ));
+        )),
     }
-
-    Ok("Stopping server.".to_string())
 }
 
 #[tauri::command]

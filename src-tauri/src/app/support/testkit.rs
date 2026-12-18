@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use tokio::net::TcpSocket;
@@ -75,6 +76,15 @@ pub(in crate::app) struct FakeMinecraftServer {
     pub rcon_port: Option<u16>,
     /// Every command the fake server executed over RCON, in order.
     pub rcon_commands: Arc<Mutex<Vec<String>>>,
+    /// RCON connections accepted so far (a real server logs each one).
+    pub rcon_connections: Arc<AtomicUsize>,
+}
+
+impl FakeMinecraftServer {
+    /// How many RCON connections the server has accepted.
+    pub(in crate::app) fn rcon_connection_count(&self) -> usize {
+        self.rcon_connections.load(Ordering::SeqCst)
+    }
 }
 
 impl FakeMinecraftServer {
@@ -84,6 +94,7 @@ impl FakeMinecraftServer {
 
         let slp_json = build_status_json(&config);
         let rcon_commands = Arc::new(Mutex::new(Vec::new()));
+        let rcon_connections = Arc::new(AtomicUsize::new(0));
         thread::spawn(move || {
             for stream in game_listener.incoming() {
                 let Ok(stream) = stream else { continue };
@@ -105,9 +116,11 @@ impl FakeMinecraftServer {
             }
             commands.extend(config.commands.iter().cloned());
             let received = rcon_commands.clone();
+            let accepted = rcon_connections.clone();
             thread::spawn(move || {
                 for stream in rcon_listener.incoming() {
                     let Ok(stream) = stream else { continue };
+                    accepted.fetch_add(1, Ordering::SeqCst);
                     let password = password.clone();
                     let commands = commands.clone();
                     let received = received.clone();
@@ -122,6 +135,7 @@ impl FakeMinecraftServer {
             game_port,
             rcon_port,
             rcon_commands,
+            rcon_connections,
         }
     }
 }

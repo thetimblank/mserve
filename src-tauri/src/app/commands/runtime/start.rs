@@ -15,10 +15,10 @@ use super::tunnel::launch_tunnel;
 use super::{Processes, ensure_java_executable_exists, provider_is_proxy, resolve_java_executable};
 use crate::app::commands::{launch_upnp, run_blocking};
 use crate::app::support::{
-    can_bind_port, emit_output_reader, emit_system_line, ensure_rcon_enabled, get_runtime_config,
-    is_restoring, isolate_in_own_process_group, kill_child_process_group, next_generation,
-    no_window_command, patch_mserve_json, release_child_from_app_lifetime, resolve_listen_ip,
-    resolve_telemetry_target, server_key, set_server_port, spawn_supervisor,
+    RconSession, can_bind_port, emit_output_reader, emit_system_line, ensure_rcon_enabled,
+    get_runtime_config, is_restoring, isolate_in_own_process_group, kill_child_process_group,
+    next_generation, no_window_command, patch_mserve_json, release_child_from_app_lifetime,
+    resolve_listen_ip, resolve_telemetry_target, server_key, set_server_port, spawn_supervisor,
     tie_child_to_app_lifetime, wait_for_auto_backup, wait_for_port_release,
 };
 use crate::app::{LifecycleState, RuntimeState, ServerRuntimeStateEvent};
@@ -210,7 +210,7 @@ pub(in crate::app) fn start_server_internal(
             runtime.stdin = stdin;
             runtime.pid = Some(pid);
             runtime.started_at = started_at;
-            runtime.rcon = rcon;
+            runtime.rcon = rcon.map(|config| RconSession::new(runtime.host.clone(), config));
             runtime.server_port = server_port;
         }
         if let Some(mut child) = cancelled {
