@@ -4,7 +4,7 @@
  * shadcn `ChartContainer`. Shows an empty state when there is no data yet.
  */
 import React from 'react';
-import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
+import { Area, AreaChart, CartesianGrid, ReferenceLine, XAxis, YAxis } from 'recharts';
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart';
@@ -15,6 +15,10 @@ import { formatAxisTime, formatTooltipTime, type ChartPoint } from './stats-util
 type Props = {
 	title: string;
 	icon?: React.ReactNode;
+	/** Controls shown in the header, left of the badge (e.g. a unit toggle). */
+	headerAction?: React.ReactNode;
+	/** A dashed horizontal marker, e.g. the memory the server was allocated. */
+	referenceLine?: { y: number; label: string };
 	/** Small value shown to the right of the title (e.g. current reading). */
 	badge?: React.ReactNode;
 	config: ChartConfig;
@@ -33,6 +37,8 @@ const TelemetryAreaChart: React.FC<Props> = ({
 	title,
 	icon,
 	badge,
+	headerAction,
+	referenceLine,
 	config,
 	data,
 	dataKey,
@@ -54,10 +60,15 @@ const TelemetryAreaChart: React.FC<Props> = ({
 				<CardTitle className='flex items-center gap-2 text-sm font-medium text-muted-foreground'>
 					{icon}
 					<span>{title}</span>
-					{badge != null && (
-						<span className='ml-auto font-mono text-base font-semibold tabular-nums text-foreground'>
-							{badge}
-						</span>
+					{(headerAction != null || badge != null) && (
+						<div className='ml-auto flex items-center gap-3'>
+							{headerAction}
+							{badge != null && (
+								<span className='font-mono text-base font-semibold tabular-nums text-foreground'>
+									{badge}
+								</span>
+							)}
+						</div>
 					)}
 				</CardTitle>
 			</CardHeader>
@@ -103,6 +114,20 @@ const TelemetryAreaChart: React.FC<Props> = ({
 									/>
 								}
 							/>
+							{referenceLine && (
+								<ReferenceLine
+									y={referenceLine.y}
+									stroke='var(--muted-foreground)'
+									strokeDasharray='4 4'
+									strokeOpacity={0.7}
+									label={{
+										value: referenceLine.label,
+										position: 'insideTopRight',
+										fill: 'var(--muted-foreground)',
+										fontSize: 11,
+									}}
+								/>
+							)}
 							<Area
 								type={stepped ? 'stepAfter' : 'monotone'}
 								dataKey={key}

@@ -4,19 +4,22 @@
  * {@link useServerTelemetryHistory}. Range is user-selectable.
  */
 import React from 'react';
-import { Activity, Cpu, MemoryStick, Power, Users } from 'lucide-react';
+import { Activity, Cpu, Info, MemoryStick, Power, Users } from 'lucide-react';
 
 import { SegmentedControl, type SegmentedControlOption } from '@/components/ui/segmented-control';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { Server } from '@/data/servers';
 import { useExperience } from '@/data/user';
 import { getServerProviderCapabilities } from '@/lib/server-provider-capabilities';
 
 import TelemetryAreaChart from './stats/telemetry-area-chart';
+import { useRamUnit } from './stats/use-ram-unit';
 import { useServerTelemetryHistory } from './stats/use-server-telemetry-history';
 import { resolveHeapGb } from '@/lib/ram-utils';
 import {
 	DEFAULT_TIME_RANGE,
 	METRIC_COLORS,
+	RAM_PERCENT_NOTE,
 	TIME_RANGES,
 	availabilityChartConfig,
 	cpuChartConfig,
@@ -26,11 +29,15 @@ import {
 	latestReading,
 	maxPointsForRange,
 	playersChartConfig,
+	ramBytesDomain,
 	ramBytesChartConfig,
 	ramPctChartConfig,
+	ramPercentDomain,
+	ramPercentTicks,
 	toChartData,
 	tpsChartConfig,
 	type ChartPoint,
+	type RamUnit,
 	type TimeRangeKey,
 } from './stats/stats-utils';
 
@@ -38,11 +45,9 @@ type Props = {
 	server: Server;
 };
 
-type RamUnit = 'pct' | 'bytes';
-
 const RAM_UNIT_OPTIONS: SegmentedControlOption<RamUnit>[] = [
-	{ value: 'pct', label: 'RAM %' },
-	{ value: 'bytes', label: 'RAM MB' },
+	{ value: 'pct', label: 'Percent' },
+	{ value: 'bytes', label: 'Value' },
 ];
 
 const TIME_RANGE_OPTIONS: SegmentedControlOption<TimeRangeKey>[] = TIME_RANGES.map((range) => ({
@@ -68,28 +73,35 @@ const latestBadge = (
 
 const ServerStatisticsTab: React.FC<Props> = ({ server }) => {
 	const [rangeKey, setRangeKey] = React.useState<TimeRangeKey>(DEFAULT_TIME_RANGE);
-	const [ramUnit, setRamUnit] = React.useState<RamUnit>('pct');
+	const [storedRamUnit, setRamUnit] = useRamUnit();
 
 	const range = getTimeRange(rangeKey);
 	const { supportsTpsCommand } = getServerProviderCapabilities(server.provider);
-	const showRamBytes = useExperience().atLeast('standard');
+	const showRamAllocation = useExperience().atLeast('standard');
+	// Without a known heap (an adopted external server, or an auto-RAM server that is
+	// stopped) there is nothing to take a percent of: Value only, toggle hidden.
+	const heapGb = resolveHeapGb(server);
+	const hasHeap = heapGb != null;
+	const ramUnit: RamUnit = hasHeap ? storedRamUnit : 'bytes';
+	const allocatedBytes = heapGb == null ? null : heapGb * 1024 ** 3;
 
 	const { points, isLoading, updatedAt } = useServerTelemetryHistory(server.id, range.ms, {
 		maxPoints: maxPointsForRange(range.ms),
 	});
 	const data = React.useMemo(() => toChartData(points), [points]);
 
+	// The badge follows the toggle for every tier; Standard and above also see the
+	// allocation next to the value (`3412mb / 3072mb`).
 	const ramBadge = React.useMemo(() => {
-		if (showRamBytes) {
-			const pct = latestBadge(data, 'ramUsed', pctTick);
-			if (!pct) return undefined;
-			const ramBytes = latestReading(data, 'ramBytes');
-			return ramBytes == null ? pct : `${pct} ${formatRamUsage(ramBytes, resolveHeapGb(server))}`;
-		}
-		return ramUnit === 'pct'
-			? latestBadge(data, 'ramUsed', pctTick)
-			: latestBadge(data, 'ramBytes', formatBytes);
-	}, [showRamBytes, data, ramUnit, server]);
+		if (ramUnit === 'pct') return latestBadge(data, 'ramUsed', pctTick);
+		const ramBytes = latestReading(data, 'ramBytes');
+		if (ramBytes == null) return undefined;
+		return showRamAllocation ? formatRamUsage(ramBytes, heapGb) : formatBytes(ramBytes);
+	}, [ramUnit, data, showRamAllocation, heapGb]);
+
+	const ramPctDomain = React.useMemo(() => ramPercentDomain(data), [data]);
+	const ramPctTicks = React.useMemo(() => ramPercentTicks(ramPctDomain), [ramPctDomain]);
+	const ramValueDomain = React.useMemo(() => ramBytesDomain(data, allocatedBytes), [data, allocatedBytes]);
 
 	return (
 		<div className='h-[calc(100vh-200px)] overflow-y-auto app-scroll-area app-scroll-stable pb-4'>
@@ -102,13 +114,6 @@ const ServerStatisticsTab: React.FC<Props> = ({ server }) => {
 								? `Updated ${new Date(updatedAt).toLocaleTimeString()}`
 								: 'No data yet'}
 					</span>
-					<SegmentedControl
-						size='sm'
-						aria-label='RAM unit'
-						value={ramUnit}
-						onValueChange={setRamUnit}
-						options={RAM_UNIT_OPTIONS}
-					/>
 				</div>
 				<SegmentedControl
 					size='sm'
@@ -152,13 +157,41 @@ const ServerStatisticsTab: React.FC<Props> = ({ server }) => {
 					title='Memory usage'
 					icon={<MemoryStick className='size-4' />}
 					badge={ramBadge}
+					headerAction={
+						hasHeap ? (
+							<div className='flex items-center gap-2'>
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<button
+											type='button'
+											aria-label='About memory usage'
+											className='rounded-full text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50'>
+											<Info className='size-4' />
+										</button>
+									</TooltipTrigger>
+									<TooltipContent>{RAM_PERCENT_NOTE}</TooltipContent>
+								</Tooltip>
+								<SegmentedControl
+									size='sm'
+									aria-label='Memory unit'
+									value={ramUnit}
+									onValueChange={setRamUnit}
+									options={RAM_UNIT_OPTIONS}
+								/>
+							</div>
+						) : undefined
+					}
+					referenceLine={
+						hasHeap ? { y: ramUnit === 'pct' ? 100 : (allocatedBytes ?? 0), label: 'Allocated' } : undefined
+					}
 					config={ramUnit === 'pct' ? ramPctChartConfig : ramBytesChartConfig}
 					data={data}
 					dataKey={ramUnit === 'pct' ? 'ramUsed' : 'ramBytes'}
 					color={METRIC_COLORS.ram}
 					rangeMs={range.ms}
 					valueFormatter={ramUnit === 'pct' ? pctTick : formatBytes}
-					yDomain={ramUnit === 'pct' ? [0, 100] : ['auto', 'auto']}
+					yDomain={ramUnit === 'pct' ? ramPctDomain : ramValueDomain}
+					yTicks={ramUnit === 'pct' ? ramPctTicks : undefined}
 				/>
 
 				<TelemetryAreaChart
