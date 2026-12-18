@@ -1,8 +1,10 @@
 /**
  * A card with one on/off choice: title and a short description on the left,
- * the checkbox on the right. Clicking the title or description toggles it.
- * Content that only applies while it's on (a duration picker) goes in
- * `children` and shows under the description when checked.
+ * the checkbox on the right. Clicking anywhere on the card toggles it, except
+ * on the `titleAddon` (a help button) and the `children` (their own controls).
+ * Keyboard focus stays on the checkbox. Content that only applies while it's
+ * on (a duration picker) goes in `children` and shows under the description
+ * when checked.
  *
  *   <ToggleCard id='auto-restart' title='Restart after a crash'
  *     description='…' checked={on} onCheckedChange={setOn}
@@ -20,12 +22,28 @@ type ToggleCardProps = {
 	description?: React.ReactNode;
 	checked: boolean;
 	onCheckedChange: (checked: boolean) => void;
-	/** Rendered next to the title, outside the clickable label (a HelpButton). */
+	/** Rendered next to the title, outside the click target (a HelpButton). */
 	titleAddon?: React.ReactNode;
 	disabled?: boolean;
 	className?: string;
 	/** Shown under the description while checked. */
 	children?: React.ReactNode;
+};
+
+// Marks the regions whose clicks must not reach the card's toggle handler.
+const IGNORE_SELECTOR = '[data-toggle-card-ignore]';
+
+/**
+ * Whether a click on `target` should toggle the card. The checkbox and the
+ * labels toggle it themselves (a label click re-dispatches a click on the
+ * checkbox), and the addon and children own their clicks.
+ */
+const isCardToggleTarget = (target: EventTarget | null, card: HTMLElement): boolean => {
+	// React events bubble through the component tree, so a click inside a portaled
+	// popup (the help dialog, a select list) reaches here too: only DOM clicks count.
+	if (!(target instanceof Element) || !card.contains(target)) return false;
+	const blocked = target.closest(`${IGNORE_SELECTOR}, label, button, input, a, select, textarea`);
+	return blocked === null || !card.contains(blocked);
 };
 
 const reveal = {
@@ -46,11 +64,21 @@ export const ToggleCard: React.FC<ToggleCardProps> = ({
 	className,
 	children,
 }) => (
+	// The whole card is a pointer shortcut for the checkbox; keyboard and
+	// screen-reader users already have the checkbox, so this stays out of the
+	// tab order.
 	<div
 		data-slot='toggle-card'
 		data-state={checked ? 'checked' : 'unchecked'}
+		onClick={(event) => {
+			if (disabled || !isCardToggleTarget(event.target, event.currentTarget)) return;
+			// Dragging to select the description text can end on the card background.
+			if (window.getSelection()?.toString()) return;
+			onCheckedChange(!checked);
+		}}
 		className={cn(
 			'rounded-2xl border-2 p-4 transition-colors dark:border-transparent dark:bg-secondary/50',
+			disabled ? 'cursor-not-allowed' : 'cursor-pointer',
 			checked && 'border-primary/40 dark:border-primary/40',
 			className,
 		)}>
@@ -63,7 +91,11 @@ export const ToggleCard: React.FC<ToggleCardProps> = ({
 						className={cn('font-semibold leading-snug', disabled ? 'cursor-not-allowed' : 'cursor-pointer')}>
 						{title}
 					</label>
-					{titleAddon}
+					{titleAddon && (
+						<span data-toggle-card-ignore='' className='inline-flex cursor-default'>
+							{titleAddon}
+						</span>
+					)}
 				</div>
 				{description && (
 					<label
@@ -91,7 +123,9 @@ export const ToggleCard: React.FC<ToggleCardProps> = ({
 			<AnimatePresence initial={false}>
 				{checked && (
 					<m.div {...reveal} className='overflow-hidden'>
-						<div className='pt-4'>{children}</div>
+						<div data-toggle-card-ignore='' className='cursor-default pt-4'>
+							{children}
+						</div>
 					</m.div>
 				)}
 			</AnimatePresence>

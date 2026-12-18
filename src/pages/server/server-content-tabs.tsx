@@ -31,10 +31,14 @@ const tabMeta: Record<ServerContentTab, { icon: React.ReactNode; label: string }
 	settings: { icon: <Settings />, label: 'Settings' },
 };
 
-const SERVER_TABS: ServerContentTab[] = [
+/**
+ * Every server tab in display order. This is the one place the order is defined:
+ * `getAvailableServerContentTabs` filters it, so a new tab is added here once.
+ */
+export const SERVER_TABS: ServerContentTab[] = [
 	'overview',
-	'statistics',
 	'settings',
+	'statistics',
 	'plugins',
 	'mods',
 	'worlds',
@@ -48,22 +52,26 @@ export const isServerContentTab = (value: string | undefined): value is ServerCo
 export const getServerContentTabUrl = (serverId: string, tab: ServerContentTab) =>
 	`/servers/${encodeURIComponent(serverId)}/${tab}`;
 
+/** Tabs a server of this provider kind shows, in `SERVER_TABS` order. */
 export const getAvailableServerContentTabs = (providerKind?: string | null): ServerContentTab[] => {
-	const tabs: ServerContentTab[] = ['overview', 'statistics', 'settings'];
-
-	// Modded servers load mods, not plugins; everything else (except vanilla)
-	// gets the plugins tab.
-	if (providerKind === 'modded') {
-		tabs.push('mods');
-	} else if (providerKind !== 'vanilla') {
-		tabs.push('plugins');
-	}
-
-	if (providerKind !== 'proxy') {
-		tabs.splice(tabs.length, 0, 'worlds', 'datapacks', 'backups');
-	}
-
-	return tabs;
+	const isAvailable = (tab: ServerContentTab): boolean => {
+		switch (tab) {
+			// Modded servers load mods, not plugins; everything else (except vanilla)
+			// gets the plugins tab.
+			case 'mods':
+				return providerKind === 'modded';
+			case 'plugins':
+				return providerKind !== 'modded' && providerKind !== 'vanilla';
+			// A proxy has no worlds of its own.
+			case 'worlds':
+			case 'datapacks':
+			case 'backups':
+				return providerKind !== 'proxy';
+			default:
+				return true;
+		}
+	};
+	return SERVER_TABS.filter(isAvailable);
 };
 
 const ServerContentTabs: React.FC<ServerContentTabsProps> = ({
