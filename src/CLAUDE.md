@@ -38,11 +38,11 @@ The eleven backend → frontend events and where they're consumed:
 | Event | Payload (camelCase) | Primary consumer |
 | --- | --- | --- |
 | `server-runtime-state` | `{ directory, state, pid, startedAt, exitCode, stderrTail, serverPort }` | `components/server-runtime-monitor.tsx`, `pages/server/hooks/use-server-runtime.ts` |
-| `server-telemetry` | `{ directory, sample }` | `server-runtime-monitor.tsx`, `use-server-runtime.ts` |
-| `server-output` | `{ directory, stream, line }` (`stream`: `stdout`/`stderr`/`system`) | `server-runtime-monitor.tsx`, `use-server-runtime.ts` |
+| `server-telemetry` | `{ directory, sample }` | `server-runtime-monitor.tsx`, `use-server-runtime-feeds.ts` |
+| `server-output` | `{ directory, stream, line }` (`stream`: `stdout`/`stderr`/`system`) | `server-runtime-monitor.tsx`, `use-server-runtime-feeds.ts` |
 | `java-download-progress` | `{ majorVersion, downloadedBytes, totalBytes, progress, done }` | `data/java-download.tsx` |
 | `server-jar-download-progress` | `{ downloadId, downloadedBytes, totalBytes, progress, done }` | `pages/create-server/slides/SlideVersion.tsx` |
-| `modpack-install-progress` | `{ installId, stage, message, filesDone, filesTotal, progress, done }` | `pages/create-server/CreateServerContext.tsx` |
+| `modpack-install-progress` | `{ installId, stage, message, filesDone, filesTotal, progress, done }` | `pages/create-server/use-run-create-server.ts` |
 | `playit-claim-state` | `{ status, claimUrl, error }` | `hooks/use-playit-account.ts` |
 | `playit-tunnel-state` | `{ directory, status, address, error, message }` | `pages/server/hooks/use-server-tunnel.ts` |
 | `server-upnp-state` | `{ directory, status, address, error }` | `pages/server/hooks/use-server-upnp.ts` |
@@ -77,10 +77,18 @@ Six providers in `data/` (plus the theme). Three persist to `localStorage`
 > blobs don't deserialize into the new shape.
 
 Heavy per-page logic lives in hooks, not components — notably
-`pages/server/hooks/use-server-runtime.ts` (lifecycle, optimistic updates, terminal
-output, start actions) and `use-server-terminal.ts` (per-server console history).
+`pages/server/hooks/use-server-runtime.ts` (lifecycle and optimistic updates, with the
+console/telemetry listeners in `use-server-runtime-feeds.ts` and start/stop/restart in
+`use-server-runtime-actions.ts`) and `use-server-terminal.ts` (per-server console history).
 Prefer extending these over inlining logic in JSX. Automatic backups aren't
 frontend logic: the backend supervisor runs them.
+
+Larger features keep their parts next to the main file: a folder named after the
+component (`components/motd-editor/`, `components/server-item-list/`) or sibling files
+(`pages/server/backup-settings-drawer.tsx`). `data/servers.tsx` holds the provider and
+re-exports the `Server` type and status helpers from `server-model.ts` and
+`server-status.ts`; `lib/motd-format.ts` and `lib/network-config-engine.ts` re-export
+their split-out parts the same way, so keep importing from those.
 
 ## Routing (React Router 7)
 

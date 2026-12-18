@@ -1,5 +1,5 @@
 //! playit.gg account commands (global, install-wide). Per-server tunnel
-//! enable/disable + status live in `runtime.rs` since they touch the runtime map.
+//! enable/disable + status live in `runtime/tunnel.rs` since they touch the runtime map.
 
 use super::super::PlayitStatus;
 use super::super::support::playit;

@@ -1,0 +1,332 @@
+//! Starting a server.
+
+use super::heap::{describe_auto_heap, read_auto_ram_inputs, resolve_heap};
+use super::launch_args::{
+    build_server_start_command, describe_ignored_heap_flags, resolve_server_start_args,
+    split_config_flags,
+};
+use super::reservation::{
+    REAP_WAIT, check_start_over_existing, new_runtime, release_reservation,
+    wait_for_supervisor_reap,
+};
+use super::start_ports::resolve_start_port;
+use super::stop::stop_sleep_listener;
+use super::tunnel::launch_tunnel;
+use super::{Processes, ensure_java_executable_exists, provider_is_proxy, resolve_java_executable};
+use crate::app::commands::{launch_upnp, run_blocking};
+use crate::app::support::{
+    can_bind_port, emit_output_reader, emit_system_line, ensure_rcon_enabled, get_runtime_config,
+    is_restoring, isolate_in_own_process_group, kill_child_process_group, next_generation,
+    no_window_command, patch_mserve_json, release_child_from_app_lifetime, resolve_listen_ip,
+    resolve_telemetry_target, server_key, set_server_port, spawn_supervisor,
+    tie_child_to_app_lifetime, wait_for_auto_backup, wait_for_port_release,
+};
+use crate::app::{LifecycleState, RuntimeState, ServerRuntimeStateEvent};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use tauri::{Emitter, State};
+
+/// The default sleeping-server MOTD, shown in the client server list while a
+/// server naps. Shares the canonical string with the config layer.
+pub(in crate::app) fn default_sleep_motd() -> String {
+    super::super::super::support::DEFAULT_SLEEP_MOTD.to_string()
+}
+
+/// Core start routine, shared by the `start_server` command, the restart flow,
+/// backend auto-restart (supervisor), and sleep-mode wake (sleep listener).
+pub(in crate::app) fn start_server_internal(
+    directory: String,
+    java_executable: Option<String>,
+    processes: Processes,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let directory_path = PathBuf::from(directory.trim());
+    if !directory_path.exists() || !directory_path.is_dir() {
+        return Err("Server directory does not exist.".to_string());
+    }
+
+    let config = get_runtime_config(&directory_path)?;
+    let key = server_key(&directory);
+    wait_for_auto_backup(&app, &directory)?;
+    let java_executable = resolve_java_executable(&config, java_executable.as_deref())?;
+    ensure_java_executable_exists(&java_executable)?;
+    let (host, configured_port) = resolve_telemetry_target(&config, &directory_path);
+    let is_proxy = provider_is_proxy(&config);
+    let listen_ip = resolve_listen_ip(&directory_path, config.provider_name(), &host);
+    let auto_ram = read_auto_ram_inputs(&directory_path, &config, &java_executable);
+    let generation = next_generation();
+    wait_for_supervisor_reap(&processes, &key, REAP_WAIT);
+
+    // Claim the key in the same critical section as the "already running" check,
+    // so concurrent starters (this command, a restart thread, auto-restart, a
+    // wake) can never both spawn a JVM for one server. A sleeping entry means the
+    // wake listener owns the port — signal it to stop; the port-free wait below
+    // is the "wake" path.
+    let (sleeping_port, server_port, heap, auto_plan) = {
+        let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
+        if is_restoring(&key) {
+            return Err(
+                "A backup is being restored for this server. Try again when it's done.".to_string(),
+            );
+        }
+        let sleeping_port = match guard.get_mut(&key) {
+            Some(existing) => check_start_over_existing(existing)?,
+            None => None,
+        };
+
+        // Sequential port assignment: if the resolved port is already claimed by
+        // another active managed server, step up to the next free port (proxies
+        // are refused instead, see `resolve_start_port`). Decided
+        // under the same lock that publishes the reservation (which carries the
+        // port), so two siblings starting together can't both pick the same one.
+        // Runs before the old entry is torn down, so a "no free port" error leaves
+        // a sleeping server's wake listener and public access intact.
+        let server_port =
+            resolve_start_port(&guard, listen_ip, configured_port, &key, is_proxy, |port| {
+                can_bind_port(listen_ip, port)
+            })?;
+
+        if let Some(existing) = guard.get_mut(&key) {
+            stop_sleep_listener(existing);
+            existing.stop_public_access();
+        }
+
+        let mut reservation = new_runtime(
+            directory.clone(),
+            &key,
+            &config,
+            host.clone(),
+            server_port,
+            generation,
+            LifecycleState::Starting,
+        );
+        let (heap, auto_plan) = resolve_heap(&config, auto_ram.as_ref(), &guard, &key);
+        // The heap this run may grow to: other auto servers plan around it, and
+        // telemetry reports RAM as a percent of it.
+        reservation.configured_ram = Some(heap.max_gb);
+        reservation.listen_ip = listen_ip;
+        reservation.java_executable = Some(java_executable.clone());
+        reservation.auto_restart = config.auto_restart;
+        reservation.sleep_enabled = config.sleep_enabled && !is_proxy;
+        reservation.sleep_idle_minutes = config.sleep_idle_minutes.unwrap_or(15).max(1);
+        reservation.sleep_motd = config
+            .sleep_motd
+            .clone()
+            .filter(|motd| !motd.trim().is_empty())
+            .unwrap_or_else(default_sleep_motd);
+        guard.insert(key.clone(), reservation);
+        (sleeping_port, server_port, heap, auto_plan)
+    };
+
+    let spawn = || -> Result<u16, String> {
+        if let Some(port) = sleeping_port {
+            wait_for_port_release(&directory_path, port);
+        }
+
+        let args = resolve_server_start_args(&directory_path, &config, &heap);
+        let command_str =
+            build_server_start_command(&directory_path, &config, &java_executable, &heap);
+        eprintln!("[Server] Executing: {command_str}");
+        if let Some(plan) = &auto_plan {
+            emit_system_line(&app, &directory, describe_auto_heap(plan, &heap));
+        }
+        if let Some(line) = describe_ignored_heap_flags(&split_config_flags(&config).ignored_heap) {
+            emit_system_line(&app, &directory, line);
+        }
+
+        // Persist a reassigned port so future starts and the frontend stay in sync.
+        // Never for proxies: they don't read server.properties (BUG-014).
+        if server_port != configured_port && !is_proxy {
+            // Port `configured_port` is taken by a sibling, so launching without
+            // the new port in server.properties would only collide with it.
+            set_server_port(&directory_path, server_port).map_err(|e| {
+                format!("Could not move the server to free port {server_port}: {e}")
+            })?;
+            patch_mserve_json(
+                &directory_path,
+                &[("telemetry_port", serde_json::json!(server_port))],
+            )
+            .unwrap_or_else(|e| eprintln!("[Server] Could not patch mserve.json port: {e}"));
+        }
+
+        // Provision a reliable RCON channel for non-proxy servers, unless the
+        // user turned RCON off for this one.
+        let rcon = if is_proxy {
+            None
+        } else if !config.rcon_enabled() {
+            emit_system_line(
+                &app,
+                &directory,
+                "RCON is off for this server (Settings > RCON), so TPS and the players panel are unavailable.",
+            );
+            None
+        } else {
+            ensure_rcon_enabled(&directory_path)
+                .map_err(|err| {
+                    emit_system_line(
+                        &app,
+                        &directory,
+                        format!(
+                            "RCON was not set up, so live stats and console commands may not work. {err}"
+                        ),
+                    );
+                })
+                .ok()
+        };
+
+        let mut command = no_window_command(&java_executable);
+        command
+            .args(args)
+            .current_dir(&directory_path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        isolate_in_own_process_group(&mut command);
+        let mut child = command
+            .spawn()
+            .map_err(|err| format!("Failed to start java process: {err}"))?;
+
+        // Bind the server (and everything it spawns) to mserve's lifetime so an
+        // mserve crash or "End task" can never leave an orphaned java process
+        // squatting on the port.
+        tie_child_to_app_lifetime(&child);
+
+        let stdin = child.stdin.take().map(|stdin| Arc::new(Mutex::new(stdin)));
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let pid = child.id();
+        let started_at = chrono::Utc::now();
+
+        // Attach the child to our reservation — unless a stop, force-kill or
+        // delete cancelled the start while we were spawning.
+        let mut cancelled = Some(child);
+        if let Ok(mut guard) = processes.lock()
+            && let Some(runtime) = guard.get_mut(&key)
+            && runtime.generation == generation
+            && !runtime.stop_requested
+        {
+            runtime.child = cancelled.take();
+            runtime.stdin = stdin;
+            runtime.pid = Some(pid);
+            runtime.started_at = started_at;
+            runtime.rcon = rcon;
+            runtime.server_port = server_port;
+        }
+        if let Some(mut child) = cancelled {
+            kill_child_process_group(&child);
+            let _ = child.kill();
+            let _ = child.wait();
+            release_child_from_app_lifetime(pid);
+            return Err("The start was cancelled.".to_string());
+        }
+
+        if let Some(stdout) = stdout {
+            emit_output_reader(
+                stdout,
+                directory.clone(),
+                key.clone(),
+                "stdout",
+                app.clone(),
+                processes.clone(),
+            );
+        }
+        if let Some(stderr) = stderr {
+            emit_output_reader(
+                stderr,
+                directory.clone(),
+                key.clone(),
+                "stderr",
+                app.clone(),
+                processes.clone(),
+            );
+        }
+
+        // Bring up the playit tunnel (if enabled) off the start path — it
+        // provisions over the network and must not block or fail the server start.
+        launch_tunnel(
+            app.clone(),
+            processes.clone(),
+            key.clone(),
+            directory.clone(),
+            &config,
+            server_port,
+            generation,
+        );
+        // Likewise ask the router to forward the port (UPnP), when enabled.
+        launch_upnp(
+            app.clone(),
+            processes.clone(),
+            key.clone(),
+            directory.clone(),
+            config.upnp_enabled,
+            server_port,
+            generation,
+        );
+
+        spawn_supervisor(processes.clone(), app.clone(), key.clone(), generation);
+
+        let _ = app.emit(
+            "server-runtime-state",
+            ServerRuntimeStateEvent {
+                directory: directory.clone(),
+                state: LifecycleState::Starting,
+                pid: Some(pid),
+                started_at: Some(started_at.to_rfc3339()),
+                exit_code: None,
+                stderr_tail: Vec::new(),
+                server_port: Some(server_port),
+            },
+        );
+        Ok(server_port)
+    };
+
+    match spawn() {
+        Ok(_) => Ok("Server started.".to_string()),
+        Err(err) => {
+            release_reservation(&processes, &key, generation, &directory, server_port, &app);
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub(in crate::app) async fn start_server(
+    directory: String,
+    java_executable: Option<String>,
+    state: State<'_, RuntimeState>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let processes = state.processes.clone();
+    run_blocking(move || start_server_internal(directory, java_executable, processes, app)).await
+}
+
+#[tauri::command]
+pub(in crate::app) async fn get_server_start_command(
+    directory: String,
+    java_executable: Option<String>,
+    state: State<'_, RuntimeState>,
+) -> Result<String, String> {
+    let processes = state.processes.clone();
+    run_blocking(move || {
+        let directory_path = PathBuf::from(directory.trim());
+        if !directory_path.exists() || !directory_path.is_dir() {
+            return Err("Server directory does not exist.".to_string());
+        }
+
+        let config = get_runtime_config(&directory_path)?;
+        let java_executable = resolve_java_executable(&config, java_executable.as_deref())?;
+        let auto_ram = read_auto_ram_inputs(&directory_path, &config, &java_executable);
+        let (heap, _) = {
+            let guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
+            resolve_heap(&config, auto_ram.as_ref(), &guard, &server_key(&directory))
+        };
+        Ok(build_server_start_command(
+            &directory_path,
+            &config,
+            &java_executable,
+            &heap,
+        ))
+    })
+    .await
+}

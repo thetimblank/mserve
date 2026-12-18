@@ -1,234 +1,19 @@
-use super::super::support::{
-    Checksum, ContentItemMeta, download_to_file, http_client, is_simple_relative_name, item_roots,
-    move_file_with_fallback, record_content_meta, scratch_dir,
-};
+mod install;
+mod types;
+
+use super::super::support::http_client;
 use super::providers::{API_TIMEOUT, fetch_cached, fetch_text};
 use super::run_blocking;
-use serde::{Deserialize, Serialize};
-use std::fs;
-use std::path::PathBuf;
-use std::time::Duration;
+
+pub(in crate::app) use install::*;
+pub(in crate::app) use types::*;
 
 const MODRINTH_API: &str = "https://api.modrinth.com/v2";
-const MODRINTH_CDN_HOST: &str = "cdn.modrinth.com";
 const TAG_CACHE_TTL_SECS: u64 = 60 * 60; // 1 hour
 
 const ALLOWED_PROJECT_TYPES: [&str; 4] = ["plugin", "datapack", "mod", "modpack"];
 const ALLOWED_SEARCH_INDEXES: [&str; 5] =
     ["relevance", "downloads", "follows", "newest", "updated"];
-
-// Modrinth's JSON is snake_case; the IPC boundary is
-// camelCase, so these structs deserialize snake_case and serialize camelCase.
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::app) struct ModrinthSearchPayload {
-    #[serde(default)]
-    query: String,
-    project_type: String,
-    #[serde(default)]
-    loaders: Vec<String>,
-    #[serde(default)]
-    game_versions: Vec<String>,
-    #[serde(default)]
-    categories: Vec<String>,
-    #[serde(default)]
-    index: Option<String>,
-    #[serde(default)]
-    offset: u32,
-    #[serde(default)]
-    limit: Option<u32>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all(serialize = "camelCase", deserialize = "snake_case"))]
-pub(in crate::app) struct ModrinthSearchHit {
-    project_id: String,
-    slug: String,
-    title: String,
-    description: String,
-    #[serde(default)]
-    categories: Vec<String>,
-    #[serde(default)]
-    display_categories: Vec<String>,
-    #[serde(default)]
-    versions: Vec<String>,
-    #[serde(default)]
-    downloads: u64,
-    #[serde(default)]
-    follows: u64,
-    #[serde(default)]
-    icon_url: Option<String>,
-    #[serde(default)]
-    author: String,
-    #[serde(default)]
-    date_modified: String,
-    #[serde(default)]
-    server_side: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all(serialize = "camelCase", deserialize = "snake_case"))]
-pub(in crate::app) struct ModrinthSearchResult {
-    hits: Vec<ModrinthSearchHit>,
-    offset: u32,
-    limit: u32,
-    total_hits: u32,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::app) struct ModrinthProjectPayload {
-    id_or_slug: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all(serialize = "camelCase", deserialize = "snake_case"))]
-pub(in crate::app) struct ModrinthProject {
-    id: String,
-    slug: String,
-    title: String,
-    description: String,
-    #[serde(default)]
-    body: String,
-    #[serde(default)]
-    categories: Vec<String>,
-    #[serde(default)]
-    additional_categories: Vec<String>,
-    #[serde(default)]
-    game_versions: Vec<String>,
-    #[serde(default)]
-    loaders: Vec<String>,
-    #[serde(default)]
-    downloads: u64,
-    #[serde(default)]
-    followers: u64,
-    #[serde(default)]
-    icon_url: Option<String>,
-    #[serde(default)]
-    source_url: Option<String>,
-    #[serde(default)]
-    updated: String,
-    #[serde(default)]
-    published: String,
-    project_type: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::app) struct ModrinthVersionsPayload {
-    id_or_slug: String,
-    #[serde(default)]
-    loaders: Vec<String>,
-    #[serde(default)]
-    game_versions: Vec<String>,
-}
-
-/// Raw Modrinth version shape (subset).
-#[derive(Debug, Deserialize)]
-struct ModrinthVersionRaw {
-    id: String,
-    project_id: String,
-    name: String,
-    version_number: String,
-    #[serde(default)]
-    game_versions: Vec<String>,
-    #[serde(default)]
-    loaders: Vec<String>,
-    version_type: String,
-    #[serde(default)]
-    date_published: String,
-    #[serde(default)]
-    downloads: u64,
-    #[serde(default)]
-    files: Vec<ModrinthVersionFileRaw>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ModrinthVersionFileRaw {
-    url: String,
-    filename: String,
-    #[serde(default)]
-    primary: bool,
-    #[serde(default)]
-    size: u64,
-    #[serde(default)]
-    hashes: ModrinthFileHashes,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct ModrinthFileHashes {
-    #[serde(default)]
-    sha512: Option<String>,
-}
-
-/// One installable version row, flattened to its primary file.
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::app) struct ModrinthVersionEntry {
-    version_id: String,
-    project_id: String,
-    name: String,
-    version_number: String,
-    game_versions: Vec<String>,
-    loaders: Vec<String>,
-    /// "release" | "beta" | "alpha"
-    version_type: String,
-    date_published: String,
-    downloads: u64,
-    file_url: String,
-    file_name: String,
-    file_size_bytes: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    sha512: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all(serialize = "camelCase", deserialize = "snake_case"))]
-pub(in crate::app) struct ModrinthCategoryTag {
-    name: String,
-    project_type: String,
-    header: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all(serialize = "camelCase", deserialize = "snake_case"))]
-pub(in crate::app) struct ModrinthGameVersionTag {
-    version: String,
-    version_type: String,
-    #[serde(default)]
-    major: bool,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::app) struct ModrinthTags {
-    categories: Vec<ModrinthCategoryTag>,
-    game_versions: Vec<ModrinthGameVersionTag>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::app) struct InstallModrinthFilePayload {
-    directory: String,
-    /// "plugin" | "datapack" | "mod"
-    item_type: String,
-    url: String,
-    file_name: String,
-    #[serde(default)]
-    sha512: Option<String>,
-    project_id: String,
-    version_id: String,
-    name: String,
-    page_url: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::app) struct InstallModrinthFileResult {
-    file: String,
-    size_bytes: u64,
-}
 
 /// Builds the Modrinth `facets` query value. Outer groups AND together, entries
 /// inside a group OR — so loaders and game versions each form one OR group,
@@ -309,33 +94,6 @@ fn validate_project_id(raw: &str) -> Result<&str, String> {
         return Err("Invalid Modrinth project id.".to_string());
     }
     Ok(id)
-}
-
-fn is_modrinth_cdn_url(url: &str) -> bool {
-    reqwest::Url::parse(url).is_ok_and(|parsed| {
-        parsed.scheme() == "https" && parsed.host_str() == Some(MODRINTH_CDN_HOST)
-    })
-}
-
-/// The install target must be a bare file name with the right extension for
-/// its slot (plugins/mods are jars, datapacks are zips).
-fn validate_install_file_name(item_type: &str, file_name: &str) -> Result<(), String> {
-    if !is_simple_relative_name(file_name) {
-        return Err("Invalid file name.".to_string());
-    }
-    let lowered = file_name.to_lowercase();
-    let valid = match item_type {
-        "plugin" | "mod" => lowered.ends_with(".jar"),
-        "datapack" => lowered.ends_with(".zip"),
-        _ => false,
-    };
-    if valid {
-        Ok(())
-    } else {
-        Err(format!(
-            "Unexpected file type for a {item_type}: {file_name}"
-        ))
-    }
 }
 
 #[tauri::command]
@@ -493,73 +251,6 @@ fn get_modrinth_tags_blocking(project_type: &str) -> Result<ModrinthTags, String
     })
 }
 
-#[tauri::command]
-pub(in crate::app) async fn install_modrinth_file(
-    payload: InstallModrinthFilePayload,
-) -> Result<InstallModrinthFileResult, String> {
-    run_blocking(move || install_modrinth_file_blocking(&payload)).await
-}
-
-fn install_modrinth_file_blocking(
-    payload: &InstallModrinthFilePayload,
-) -> Result<InstallModrinthFileResult, String> {
-    let directory = PathBuf::from(payload.directory.trim());
-    if !directory.exists() || !directory.is_dir() {
-        return Err("Server directory does not exist.".to_string());
-    }
-
-    let item_type = payload.item_type.trim();
-    let file_name = payload.file_name.trim();
-    validate_install_file_name(item_type, file_name)?;
-
-    if !is_modrinth_cdn_url(&payload.url) {
-        return Err("Downloads are only allowed from the Modrinth CDN.".to_string());
-    }
-
-    // Download into a staging file (verifying the sha512 as it streams), then
-    // move it into place so a failed download never touches the server.
-    let staging_dir = scratch_dir("modrinth-downloads")?;
-    let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
-    let temp_path = staging_dir.join(format!("{nonce}-{file_name}.part"));
-
-    let client = http_client(Duration::from_secs(300))?;
-    let checksum = Checksum::from_hex(Checksum::Sha512, payload.sha512.as_deref());
-    let downloaded_bytes = download_to_file(
-        &client,
-        payload.url.trim(),
-        &temp_path,
-        checksum.as_ref(),
-        |_, _| {},
-    )?;
-
-    let (active_root, _) = item_roots(&directory, item_type)?;
-    let installed = fs::create_dir_all(&active_root)
-        .map_err(|err| err.to_string())
-        .and_then(|()| move_file_with_fallback(&temp_path, &active_root.join(file_name)));
-    if let Err(err) = installed {
-        let _ = fs::remove_file(&temp_path);
-        return Err(err);
-    }
-
-    record_content_meta(
-        &directory,
-        item_type,
-        file_name,
-        ContentItemMeta {
-            name: payload.name.trim().to_string(),
-            project_id: payload.project_id.trim().to_string(),
-            version_id: payload.version_id.trim().to_string(),
-            page_url: payload.page_url.trim().to_string(),
-            source: "modrinth".to_string(),
-        },
-    )?;
-
-    Ok(InstallModrinthFileResult {
-        file: file_name.to_string(),
-        size_bytes: downloaded_bytes,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -659,25 +350,6 @@ mod tests {
         }"#;
         let raw: ModrinthVersionRaw = serde_json::from_str(json).unwrap();
         assert!(to_version_entry(raw).is_none());
-    }
-
-    #[test]
-    fn cdn_url_guard_rejects_other_hosts_and_schemes() {
-        assert!(is_modrinth_cdn_url(
-            "https://cdn.modrinth.com/data/abc/versions/1/plugin.jar"
-        ));
-        assert!(!is_modrinth_cdn_url("https://example.com/plugin.jar"));
-        assert!(!is_modrinth_cdn_url("http://cdn.modrinth.com/plugin.jar"));
-        assert!(!is_modrinth_cdn_url("not a url"));
-    }
-
-    #[test]
-    fn install_file_names_are_validated_per_item_type() {
-        assert!(validate_install_file_name("plugin", "worldedit.jar").is_ok());
-        assert!(validate_install_file_name("datapack", "pack.zip").is_ok());
-        assert!(validate_install_file_name("plugin", "pack.zip").is_err());
-        assert!(validate_install_file_name("plugin", "../evil.jar").is_err());
-        assert!(validate_install_file_name("world", "world.zip").is_err());
     }
 
     #[test]

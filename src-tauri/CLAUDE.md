@@ -24,15 +24,24 @@ setup is in `app/mod.rs`.
 
 ```
 src/app/
-├── mod.rs            # Tauri builder, managed state, struct/enum definitions, generate_handler!
+├── mod.rs            # Tauri builder, managed state, generate_handler!
+├── config_types.rs   # mserve.json-shaped structs (MserveProvider, setup/repair/settings payloads)
+├── content_types.rs  # scanned content, backups, uploads
+├── provider_types.rs # provider versions, Java runtimes
+├── runtime_types.rs  # LifecycleState, ServerRuntime, RuntimeState, telemetry + event payloads
+├── window.rs         # main window, tray, close handling (app-close-requested)
 ├── commands/         # #[tauri::command] IPC handlers — the frontend-facing API
-│   ├── runtime.rs        start/stop/sleep/restart/force-kill, send command, runtime snapshot,
-│   │                     background mode, set/get_server_tunnel, delete_server,
-│   │                     get_online_players (players panel)
-│   ├── setup.rs          initialize/import a server, sync & repair mserve.json
+│   ├── runtime.rs        background mode, delete_server, shared helpers; runtime/ has start.rs,
+│   │                     stop.rs (stop/sleep/restart), force_kill.rs, console.rs (send
+│   │                     command, get_online_players for the players panel), snapshot.rs,
+│   │                     tunnel.rs, launch_args.rs, heap.rs (auto RAM), start_ports.rs
+│   │                     and reservation.rs (claiming a directory for a start)
+│   ├── setup.rs          initialize/import a server; setup/sync.rs syncs & repairs mserve.json
 │   ├── providers.rs      list/resolve provider versions (+ the cached-fetch, Fabric and
-│   │                     Forge installer helpers that modrinth.rs/modpack.rs reuse)
-│   ├── java.rs           detect_java_runtimes (registry/PATH/JAVA_HOME scan)
+│   │                     Forge installer helpers that modrinth.rs/modpack.rs reuse),
+│   │                     one file per source in providers/
+│   ├── java.rs           detect_java_runtimes; java/candidates.rs lists where to look
+│   │                     (registry/PATH/JAVA_HOME scan)
 │   ├── java_download.rs   download_java_runtime (+ java-download-progress event)
 │   ├── network.rs        firewall port forwarding (per-OS dispatch), local/public IP,
 │   │                     default gateway (router address), validate_path, get_system_memory_gb, download_server_jar
@@ -41,9 +50,11 @@ src/app/
 │   ├── settings.rs       update_server_settings / backup settings, Java + custom flags,
 │   │                     default servers root, set/get_server_rcon (RCON opt-out)
 │   ├── backups.rs        create/restore/delete/lock backups, apply retention
-│   ├── items.rs          plugin/world/datapack scan, toggle, delete, export, upload, storage,
-│   │                     get_disk_space (drive size/free space for the backup limit)
-│   ├── config_files.rs   scan/read/write managed config files (whitelist.json, ops.json…)
+│   ├── items.rs          plugin/world/datapack scan, toggle, delete; items/ holds export,
+│   │                     upload and world replacement, plus storage.rs (get_disk_space:
+│   │                     drive size/free space for the backup limit)
+│   ├── config_files.rs   scan/read/write managed config files (whitelist.json, ops.json…);
+│   │                     config_files/ has server.properties updates and the server icon
 │   ├── modrinth.rs       Modrinth search/project/versions/tags, install_modrinth_file
 │   ├── modpack.rs        install_modrinth_modpack (.mrpack, + modpack-install-progress)
 │   ├── loader_install.rs install_loader_server: runs the Forge installer into a new
@@ -56,11 +67,14 @@ src/app/
 │   └── navigation.rs     open_server_folder, open_server_path
 └── support/          # subsystems & helpers (not directly exposed to the frontend)
     ├── supervisor.rs      per-server lifecycle owner (see below)
-    ├── telemetry.rs       live sample collection (SLP + RCON TPS + sysinfo)
+    ├── telemetry.rs       live sample collection; telemetry/ has one file per source
+    │                      (SLP, RCON TPS, sysinfo)
     ├── telemetry_store.rs  SQLite time-series (append + bucket-averaged range query)
-    ├── mserve_config.rs   mserve.json read/normalize/write (atomic), provider inference
+    ├── mserve_config.rs   mserve.json read/normalize/write (atomic); provider inference in
+    │                      mserve_config/provider.rs, field clean-up in sanitize.rs
     ├── server_properties.rs  server.properties read/update (byte-level, keeps the file's
-    │                      encoding: UTF-8 or Latin-1), RCON provisioning
+    │                      encoding: UTF-8 or Latin-1); RCON provisioning in
+    │                      server_properties/rcon_keys.rs
     ├── file_errors.rs     plain-language read/write errors (permission denied, file in use)
     ├── rcon.rs            hand-rolled Source RCON client
     ├── players.rs         `list` + keepInventory over RCON, ops/whitelist lookup (players panel)
@@ -72,7 +86,7 @@ src/app/
     ├── gateway.rs         default gateway detection (`route print` on Windows,
     │                      /proc/net/route on Linux), no extra crate
     ├── playit.rs          playit.gg tunneling: REST claim/tunnel + in-process agent
-    │                      (set_server_tunnel/get_server_tunnel live in commands/runtime.rs;
+    │                      (set_server_tunnel/get_server_tunnel live in commands/runtime/tunnel.rs;
     │                      emits playit-claim-state + playit-tunnel-state)
     ├── upnp.rs            UPnP (IGD) router port mapping via `igd-next`: leased + renewed,
     │                      CGNAT detection, per-port ownership so a restart's old task can't
@@ -81,13 +95,14 @@ src/app/
     ├── ports.rs           the address a server listens on, port conflicts, OS bind check
     ├── proxy_config.rs    the address and port a proxy listens on, from velocity.toml or
     │                      BungeeCord's config.yml
-    ├── process.rs         OS process plumbing (job object / process groups, port→PID kill)
-    ├── backups.rs         backup copy/restore + retention enforcement
+    ├── process.rs         OS process plumbing (port→PID kill); process/lifetime.rs ties a
+    │                      server to the app (job object / process groups)
+    ├── backups.rs         backup creation; backups/ has restore, retention, sources, metadata
     ├── auto_backup.rs     automatic backups the supervisor triggers (on start/close,
     │                      interval); emits server-backups-changed
     ├── auto_ram.rs        auto RAM (`ram_mode: "auto"`): the one heap estimate, system
     │                      cap, elastic -Xms/-Xmx + G1 uncommit flags (get_auto_ram_plan
-    │                      in commands/runtime.rs exposes it)
+    │                      in commands/runtime/heap.rs exposes it)
     ├── jvm_options.rs     the JVM options a start really uses: typed flags, @argfiles and
     │                      Java's environment variables
     ├── scan.rs            enumerate worlds/plugins/datapacks
@@ -100,6 +115,12 @@ src/app/
     ├── linux_firewall.rs  firewalld/ufw wrappers via pkexec (cfg(linux))
     └── windows_firewall.rs  netsh wrappers (cfg(windows))
 ```
+
+Larger modules are split into `foo.rs` + `foo/*.rs`. The parent keeps the main
+entry points and re-exports the children (`pub(in crate::app) use child::*;`), so callers
+still write `foo::thing`. Keep that glob for children that hold commands:
+`generate_handler!` also needs the hidden macro next to each one. Items only siblings use
+are `pub(super)`, and test fixtures shared between children go in `foo/test_support.rs`.
 
 ## Adding / registering a command
 
@@ -116,7 +137,8 @@ src/app/
 ## State model
 
 ```rust
-// Managed via .manage() in app/mod.rs, injected as State<RuntimeState>.
+// Defined in app/runtime_types.rs, managed via .manage() in app/mod.rs,
+// injected as State<RuntimeState>.
 struct RuntimeState { processes: Arc<Mutex<HashMap<String, ServerRuntime>>> }
 ```
 
@@ -140,6 +162,8 @@ struct RuntimeState { processes: Arc<Mutex<HashMap<String, ServerRuntime>>> }
   before force-kill. It also triggers the automatic backups: on start (starting →
   online), on close (after a graceful stop, crash or sleep, never a force-kill)
   and on an interval while online, reading the modes from mserve.json each time.
+  The loop is in `supervisor.rs`; `supervisor/run_end.rs` handles an exit or sleep,
+  `decisions.rs` the pure state choices, `auto_restart.rs` the relaunch.
 - **telemetry** (`support/telemetry.rs`): builds a `TelemetrySample` from three
   sources — Server-List-Ping (online/players/version/MOTD, works for proxies),
   RCON TPS (`/tps` for Paper, `/tickquery` for the TickQuery plugin, else
