@@ -833,3 +833,27 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: not run. Found by reading while cleaning up comments.
 - Suggested test: when the kill fails, the runtime entry stays and no offline event is emitted.
 - Status: open
+
+## BUG-103 [low] [likely] A menu or select inside a Sheet or AlertDialog closes the whole overlay on click-away
+- Where: src/components/ui/sheet.tsx (SheetContent), src/components/ui/alert-dialog.tsx
+- What happens: the same Radix dismissable-layer issue fixed for Dialog in U3 (#136). An open modal dropdown sets `pointer-events: none` on the content, the press lands on the body, and the deferred outside-click closes the sheet or alert dialog as well as the dropdown. Neither has the guard U3 added to `DialogContent`.
+- Trigger: open a Select or dropdown inside a sheet or alert dialog, then click another control in the same sheet. Nothing in the app is known to do this today.
+- How to confirm: not run. Found by reading while fixing U3.
+- Suggested test: the U3 dialog test, with a sheet that hosts a `FilterBar` or `Select`.
+- Status: open
+
+## BUG-104 [low] [confirmed] FilterBar's "Clear search" can't refocus the search input
+- Where: src/components/filter-bar.tsx:75-78 (FilterBarSearchInput), src/components/ui/input-group.tsx:150 (InputGroupInput)
+- What happens: `ref={inputRef}` is passed to `InputGroupInput`, a plain function component, so React warns "Function components cannot be given refs" and `inputRef.current` stays null. "Clear search" calls `inputRef.current?.focus()`, which does nothing.
+- Trigger: any render of a `FilterBar` with a search box. The warning shows in every Vitest run.
+- How to confirm: the React warning was seen in test output while working on U3. The focus loss follows from it.
+- Suggested test: render a `FilterBar` with a search value, click "Clear search", and assert the search input has focus.
+- Status: open
+
+## BUG-105 [medium] [likely] A sleeping server answers the status ping out of order, so the server list shows no ping
+- Where: src-tauri/src/app/support/sleep_listener.rs (handle_connection status arm, echo_ping)
+- What happens: after the handshake, the listener writes the status response without reading the client's Status Request (`[0x01][0x00]`). `echo_ping` then reads that request as the Ping and sends it back as `[0x01][0x00]`, which the client reads as a second, empty Status Response (id 0x00). The real Ping is never answered and is still unread when the socket closes, so the connection ends with a reset.
+- Trigger: any server-list refresh while a server is sleeping.
+- How to confirm: the server side follows from the code. What the client shows (ping "?" or an error, possibly a flaky entry) was not run. Found by reading while implementing U24 (#145).
+- Suggested test: a fake client sends handshake(1) + Status Request + Ping (8-byte payload) and gets exactly one Status Response, then a Pong (id 0x01) with the same payload, then a clean close.
+- Status: open
