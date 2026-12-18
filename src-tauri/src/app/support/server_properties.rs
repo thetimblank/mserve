@@ -4,8 +4,7 @@
 //! command/telemetry channel is to provision RCON ourselves: ensure
 //! `enable-rcon=true`, a free `rcon.port`, and a strong random `rcon.password`.
 //! The server binds RCON like its game port (`server-ip`, or all interfaces), so
-//! the password is the only thing protecting it on the LAN. This replaces the old
-//! approach of writing commands to stdin and scraping interleaved stdout.
+//! the password is the only thing protecting it on the LAN.
 //!
 //! A user can turn this off per server (mserve.json `rcon_enabled: false`, see
 //! `is_rcon_managed`): mserve then turns RCON off once, never provisions or
@@ -504,7 +503,7 @@ fn property_line(key: &str, value: &str) -> String {
 
 /// Asks the OS for a free loopback TCP port by binding to port 0 and reading the
 /// assignment back. There is a tiny race before the server claims it, which is
-/// acceptable for a local-only RCON port.
+/// acceptable here.
 fn free_loopback_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
         .ok()
@@ -530,7 +529,7 @@ fn generate_password() -> String {
 /// does, so the server reads back exactly `value`: backslashes and control
 /// characters are escaped, a leading space survives as `\ `, and anything outside
 /// printable ASCII becomes a `\uXXXX` escape (the server may read the file as
-/// ISO-8859-1). This matches the MOTD editor, which stores `§` as `§`.
+/// ISO-8859-1). This matches the MOTD editor, which stores `§` as `\u00A7`.
 pub(in crate::app) fn escape_property_value(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for (index, ch) in value.chars().enumerate() {

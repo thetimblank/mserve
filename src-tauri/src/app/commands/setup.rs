@@ -76,8 +76,8 @@ pub(in crate::app) fn initialize_server(
     }
 
     let conflicting = if payload.adopt_existing_directory {
-        // Adopted directories were just populated by a modpack install; only an
-        // existing mserve.json means another managed server lives here.
+        // Adopted directories were just populated by a modpack or loader
+        // install; only an existing mserve.json means another managed server lives here.
         directory.join("mserve.json").exists()
     } else {
         directory.join("mserve.json").exists() || directory.join("server.properties").exists()

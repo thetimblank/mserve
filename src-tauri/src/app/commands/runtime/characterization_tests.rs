@@ -1,8 +1,6 @@
 //! Characterization tests for `commands/runtime.rs`: they pin the launch
 //! command builder, the port/reservation bookkeeping and the stop helpers as
-//! they behave today, so a later change can't silently alter them. Tests
-//! ending in `_current_behaviour_possible_bug` pin behaviour recorded in
-//! docs/quality/BUGS.md; flip them when fixing it.
+//! they behave today, so a later change can't silently alter them.
 //!
 //! Not covered: every function that takes a `tauri::AppHandle` (start, stop,
 //! sleep, restart, force kill, delete, external adoption). They need the
@@ -88,10 +86,6 @@ fn write_args_file(directory: &Path, vendor: &[&str], version: &str) -> PathBuf 
 
 const FORGE: &[&str] = &["net", "minecraftforge", "forge"];
 const NEOFORGE: &[&str] = &["net", "neoforged", "neoforge"];
-
-// ---------------------------------------------------------------------------
-// resolve_launch_argfile
-// ---------------------------------------------------------------------------
 
 #[test]
 fn forge_and_neoforge_launch_through_their_argfile() {
@@ -223,10 +217,6 @@ fn argfile_replaces_dash_jar_in_the_launch() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Flag splitting
-// ---------------------------------------------------------------------------
-
 #[test]
 fn separate_value_options_take_the_next_token_only_in_their_bare_form() {
     let split = split_custom_flags(&strings(&[
@@ -314,10 +304,6 @@ fn empty_and_missing_flags_split_to_nothing() {
     config.custom_flags = None;
     assert_eq!(split_config_flags(&config), SplitFlags::default());
 }
-
-// ---------------------------------------------------------------------------
-// resolve_server_start_args / build_server_start_command / resolve_heap
-// ---------------------------------------------------------------------------
 
 #[test]
 fn jar_name_is_trimmed_and_defaults_to_server_jar() {
@@ -549,10 +535,6 @@ fn ignored_heap_line_lists_every_skipped_flag() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Java resolution
-// ---------------------------------------------------------------------------
-
 #[test]
 fn pinned_java_wins_then_the_passed_one_then_an_error() {
     let mut config = manual_config();
@@ -595,10 +577,6 @@ fn java_executable_must_be_an_existing_file() {
     );
     assert!(ensure_java_executable_exists("java").is_err());
 }
-
-// ---------------------------------------------------------------------------
-// Provider-derived settings
-// ---------------------------------------------------------------------------
 
 #[test]
 fn proxy_detection_and_shutdown_commands_by_provider_name() {
@@ -673,10 +651,6 @@ fn new_runtime_fills_defaults_from_config() {
         crate::app::support::DEFAULT_SLEEP_MOTD
     );
 }
-
-// ---------------------------------------------------------------------------
-// Port bookkeeping
-// ---------------------------------------------------------------------------
 
 #[test]
 fn port_claims_need_same_host_port_active_state_and_another_key() {
@@ -863,7 +837,7 @@ fn a_reassigned_port_skips_ports_the_os_will_not_give_out() {
 
 #[test]
 fn only_a_reassignment_asks_the_os_for_the_port() {
-    // The configured port is kept without a check, as before.
+    // The configured port is kept without a check.
     assert_eq!(
         resolve_start_port(&HashMap::new(), ALL_INTERFACES, 25565, "b", false, |_| {
             false
@@ -887,10 +861,6 @@ fn a_waking_server_can_be_moved_to_the_port_its_own_listener_holds() {
         Ok(25566)
     );
 }
-
-// ---------------------------------------------------------------------------
-// Reservations and adoption
-// ---------------------------------------------------------------------------
 
 #[test]
 fn start_reservation_is_a_starting_or_stopping_entry_with_java_and_no_process() {
@@ -935,10 +905,6 @@ fn owned_directories_include_reservations_but_not_sleeping_or_adopted() {
         vec!["C:/servers/a".to_string()]
     );
 }
-
-// ---------------------------------------------------------------------------
-// Stop helpers
-// ---------------------------------------------------------------------------
 
 #[test]
 fn stop_commands_are_matched_with_namespace_or_slash() {
@@ -1044,10 +1010,6 @@ fn release_sleeping_signals_the_listener_and_reports_offline() {
     stop_sleep_listener(&mut runtime);
     assert!(runtime.sleep_stop.is_none());
 }
-
-// ---------------------------------------------------------------------------
-// Snapshots
-// ---------------------------------------------------------------------------
 
 #[test]
 fn snapshots_copy_the_runtime_or_report_offline() {

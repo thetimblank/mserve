@@ -1,8 +1,6 @@
 //! Characterization tests for `support/supervisor.rs`: they pin the pure
 //! lifecycle decisions, the timing constants and the map/event helpers as they
-//! behave today, so a later change can't silently alter them. Tests ending in
-//! `_current_behaviour_possible_bug` pin behaviour recorded in
-//! docs/quality/BUGS.md; flip them when fixing it.
+//! behave today, so a later change can't silently alter them.
 //!
 //! The supervisor loop itself (`spawn_supervisor`) needs a `tauri::AppHandle`
 //! (concrete Wry runtime) plus real sockets and threads, so it is not covered
@@ -64,10 +62,6 @@ fn runtime(directory: &str, generation: u64, state: LifecycleState) -> ServerRun
     }
 }
 
-// ---------------------------------------------------------------------------
-// Timing constants
-// ---------------------------------------------------------------------------
-
 #[test]
 fn timing_constants_are_unchanged() {
     assert_eq!(AUTO_RESTART_BACKOFF, Duration::from_secs(5));
@@ -82,10 +76,6 @@ fn timing_constants_are_unchanged() {
     assert_eq!(STOP_GRACE, Duration::from_secs(10));
     assert_eq!(INTERVAL_BACKUP_CHECK, Duration::from_secs(60));
 }
-
-// ---------------------------------------------------------------------------
-// next_state: the full transition table
-// ---------------------------------------------------------------------------
 
 #[test]
 fn owned_child_only_moves_starting_to_online() {
@@ -146,10 +136,6 @@ fn silent_port_without_child_counts_misses_then_goes_offline() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// terminal_state
-// ---------------------------------------------------------------------------
-
 #[test]
 fn terminal_state_full_matrix() {
     let codes = [None, Some(0), Some(1), Some(-1), Some(137)];
@@ -192,10 +178,6 @@ fn force_killed_exit_skips_the_on_close_backup_even_into_sleep() {
     assert!(!backs_up_on_close(false, false));
     assert!(!backs_up_on_close(false, true));
 }
-
-// ---------------------------------------------------------------------------
-// should_auto_restart / restart history
-// ---------------------------------------------------------------------------
 
 #[test]
 fn auto_restart_cap_boundary() {
@@ -248,10 +230,6 @@ fn restart_history_is_per_key_and_does_not_record_on_read() {
     assert_eq!(recent_restart_count(other), 0);
 }
 
-// ---------------------------------------------------------------------------
-// should_sleep
-// ---------------------------------------------------------------------------
-
 #[test]
 fn should_sleep_only_from_online() {
     let threshold = Duration::from_secs(60);
@@ -286,10 +264,6 @@ fn should_sleep_with_zero_threshold_sleeps_immediately() {
     ));
 }
 
-// ---------------------------------------------------------------------------
-// next_generation
-// ---------------------------------------------------------------------------
-
 #[test]
 fn generations_strictly_increase() {
     let first = next_generation();
@@ -299,10 +273,6 @@ fn generations_strictly_increase() {
     assert!(second > first);
     assert!(third > second);
 }
-
-// ---------------------------------------------------------------------------
-// state_event / offline_state_event / remove_if_current
-// ---------------------------------------------------------------------------
 
 #[test]
 fn state_event_copies_the_runtime() {

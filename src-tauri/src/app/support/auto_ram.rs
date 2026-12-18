@@ -276,7 +276,7 @@ pub(in crate::app) struct HeapSettings {
 }
 
 impl HeapSettings {
-    /// Manual mode: the whole heap reserved up front, as before.
+    /// Manual mode: the whole heap reserved up front.
     pub fn fixed(ram_gb: f64) -> Self {
         Self {
             initial_gb: ram_gb,
@@ -293,7 +293,7 @@ impl HeapSettings {
         }
     }
 
-    /// JVM options, in launch order (`-Xmx` first, matching the old args).
+    /// JVM options, in launch order.
     pub fn jvm_args(&self) -> Vec<String> {
         let mut args = vec![
             format!("-Xmx{}", format_heap_size(self.max_gb)),

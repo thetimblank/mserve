@@ -64,8 +64,7 @@ fn push_candidate(
 }
 
 /// Looks for `<dir>/bin/java(.exe)` and, up to `depth` directory levels below
-/// `dir`, the same under each nested folder. Replaces the hand-rolled traversal
-/// that used to be duplicated for the common install-dir scan.
+/// `dir`, the same under each nested folder.
 fn push_java_under(
     dir: &Path,
     depth: u32,
@@ -482,7 +481,7 @@ fn inspect_java_candidate(candidate: &JavaCandidate) -> Result<JavaRuntimeInfo, 
     })
 }
 
-/// Inspects every candidate. Used by both detection and the download command so
+/// Inspects one `java` binary. Used by both detection and the download command so
 /// a freshly extracted runtime is described the same way as a detected one.
 pub(in crate::app) fn inspect_java_executable(
     path: &Path,

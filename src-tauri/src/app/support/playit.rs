@@ -4,7 +4,7 @@
 //! config, via playit.gg's free persistent address. Everything runs in-process:
 //!
 //!   * **Account** — a single global playit "self-managed agent" secret is stored
-//!     once in the app data dir (`playit/secret.key`). Claiming is a pure REST
+//!     once in the app local data dir (`playit/secret.key`). Claiming is a pure REST
 //!     flow (generate a code → user approves at a claim URL → exchange for the
 //!     secret), driven with the official `playit-api-client`.
 //!   * **Tunnels** — per server. We find-or-create a `minecraft-java` TCP tunnel
@@ -52,17 +52,12 @@ const API_BASE: &str = "https://api.playit.gg";
 const CLAIM_BASE: &str = "https://playit.gg/claim";
 /// Version string reported to `claim_setup`. playit gates tunnel creation on a
 /// minimum agent version and parses this as `"<name> <semver>"` (the official CLI
-/// sends `format!("playit {}", <playit release version>)`). Crucially this must be
-/// the **playit service/release version** (currently `1.0.x`), NOT the version of
-/// the `playit-agent-core` *crate* we depend on (`0.20.1`) — those are different
-/// numbering schemes, and `0.20.1 < 1.0.0`, so reporting the crate version makes
-/// playit reject tunnel creation with `AgentVersionTooOld`. Bump this to track
-/// playit's current release (https://github.com/playit-cloud/playit-agent/releases).
+/// sends `format!("playit {}", <playit release version>)`). This must be
+/// playit's **release version**: the crates.io numbering (`0.20.1`) is below the
+/// minimum and makes playit reject tunnel creation with `AgentVersionTooOld`. Keep
+/// it in step with the playit release tag pinned in Cargo.toml
+/// (https://github.com/playit-cloud/playit-agent/releases).
 const AGENT_VERSION: &str = "playit 1.0.10";
-
-// ---------------------------------------------------------------------------
-// Events
-// ---------------------------------------------------------------------------
 
 const CLAIM_STATE_EVENT: &str = "playit-claim-state";
 const TUNNEL_STATE_EVENT: &str = "playit-tunnel-state";
@@ -136,11 +131,7 @@ pub(in crate::app) fn emit_tunnel_progress(
     );
 }
 
-// ---------------------------------------------------------------------------
-// Global account / secret
-// ---------------------------------------------------------------------------
-
-/// Path to the global playit agent secret (`<app data>/playit/secret.key`).
+/// Path to the global playit agent secret (`<app local data>/playit/secret.key`).
 pub(in crate::app) fn secret_file_path(app: &tauri::AppHandle) -> Option<PathBuf> {
     app.path()
         .app_local_data_dir()
@@ -197,10 +188,6 @@ pub(in crate::app) fn clear_secret(app: &tauri::AppHandle) -> Result<(), String>
 pub(in crate::app) fn is_claimed(app: &tauri::AppHandle) -> bool {
     read_secret(app).is_some()
 }
-
-// ---------------------------------------------------------------------------
-// Claim flow (pure REST)
-// ---------------------------------------------------------------------------
 
 /// A fresh random claim code (10 hex chars, matching the official agent).
 pub(in crate::app) fn generate_claim_code() -> String {
@@ -298,10 +285,6 @@ pub(in crate::app) async fn drive_claim(app: tauri::AppHandle, code: String) {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tunnel provisioning + in-process agent
-// ---------------------------------------------------------------------------
 
 /// How long a just-created tunnel may sit in playit's `pending` list before we give
 /// up. A brand-new account's first tunnel can take a minute or two to get an
