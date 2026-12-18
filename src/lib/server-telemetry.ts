@@ -2,7 +2,7 @@
  * Shared helpers for turning backend runtime/telemetry events into the frontend
  * store shape. The backend supervisor is authoritative: it already decides which
  * metrics are available (emitting `null` when a provider can't report one), so
- * the frontend no longer does any provider-capability gating here.
+ * the frontend does no provider-capability gating here.
  */
 import type { Server, ServerStatus } from '@/data/servers';
 import type { ServerRuntimeState, TelemetrySample } from '@/pages/server/server-types';
@@ -17,7 +17,7 @@ const toUptimeDate = (value: string | null): Date | null => {
  * Maps a backend {@link ServerRuntimeState} to the UI's {@link ServerStatus}.
  * `running-external` (a server we adopted) reads as online. `crashed` and
  * `sleeping` map to their own statuses so the UI can render a crash panel and a
- * "sleeping" badge respectively; both used to be collapsed to `offline`.
+ * "sleeping" badge respectively.
  */
 export const mapRuntimeStateToStatus = (state: ServerRuntimeState): ServerStatus => {
 	switch (state) {

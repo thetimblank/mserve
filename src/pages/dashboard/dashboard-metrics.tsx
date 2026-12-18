@@ -1,8 +1,8 @@
 /**
  * The dashboard's headline bento row — live, at-a-glance health across every
  * server: how many are running, how many players are connected, how much memory
- * the running servers reserve, and how often servers have dropped offline over
- * the last 7 days (a stand-in for crashes/instability).
+ * the running servers reserve, how much disk space the servers use, and how often
+ * servers have dropped offline over the last 7 days (a stand-in for crashes/instability).
  */
 import React from 'react';
 import { AlertTriangle, HardDrive, MemoryStick, Server as ServerIcon, Users } from 'lucide-react';
@@ -50,7 +50,6 @@ const DashboardMetrics: React.FC<Props> = ({ servers, activity, storage, trailin
 		};
 	}, [servers]);
 
-	// Largest server by total footprint, for the storage card hint.
 	const largest = React.useMemo(() => {
 		let best: { name: string; bytes: number } | null = null;
 		for (const server of servers) {

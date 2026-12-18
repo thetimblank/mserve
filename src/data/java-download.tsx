@@ -122,7 +122,6 @@ export const JavaDownloadProvider: React.FC<{ children: React.ReactNode }> = ({ 
 		[rescan, settle],
 	);
 
-	// Live download progress for the active major version.
 	React.useEffect(() => {
 		if (state.phase !== 'downloading') return;
 		let unlisten: UnlistenFn | undefined;

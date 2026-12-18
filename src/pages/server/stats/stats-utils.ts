@@ -57,7 +57,7 @@ export const formatPercent = (value: number | null | undefined): string =>
 
 export { formatBytes };
 
-/** Maps raw history points into the shape Recharts consumes for area charts. */
+/** One history point in the shape the Recharts charts consume. */
 export type ChartPoint = {
 	timestamp: number;
 	online: number;
@@ -94,8 +94,10 @@ export const latestReading = (data: ChartPoint[], key: keyof ChartPoint): number
 	return null;
 };
 
-/** RAM in use against the server's allocation, e.g. `1843mb / 4096mb`. */
-/** `allocatedGb` is `null` for auto RAM (no fixed allocation to compare against). */
+/**
+ * RAM in use against the server's allocation, e.g. `1843mb / 4096mb`. `allocatedGb`
+ * is `null` for auto RAM (no fixed allocation to compare against).
+ */
 export const formatRamUsage = (ramBytes: number, allocatedGb: number | null): string => {
 	const used = `${Math.round(ramBytes / 1048576)}mb`;
 	return allocatedGb == null ? used : `${used} / ${allocatedGb * 1024}mb`;

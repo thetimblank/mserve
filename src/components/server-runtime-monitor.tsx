@@ -114,7 +114,6 @@ export const ServerRuntimeMonitor: React.FC = () => {
 		};
 	}, [getRecovery]);
 
-	// Authoritative lifecycle state.
 	React.useEffect(() => {
 		let active = true;
 		let unlisten: UnlistenFn | null = null;
@@ -233,7 +232,6 @@ export const ServerRuntimeMonitor: React.FC = () => {
 		};
 	}, [getRecovery, setServerStatus, updateServer, updateServerStats]);
 
-	// Live telemetry → stats.
 	React.useEffect(() => {
 		let active = true;
 		let unlisten: UnlistenFn | null = null;

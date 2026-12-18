@@ -9,9 +9,9 @@ import { getErrorMessage } from '@/lib/utils';
 
 /**
  * Reads the server's `server.properties` (and `whitelist.json` count), runs the
- * pure audit rules (`lib/server-security-scan`), and exposes a one-click `applyFix`
- * that writes back through the comment-preserving `apply_server_properties`
- * backend command. Fixes should only be offered while the server is stopped
+ * pure audit rules (`lib/server-security-scan`), and exposes `applyPropertyUpdates`
+ * for one-click fixes, which writes back through the comment-preserving
+ * `apply_server_properties` backend command. Fixes should only be offered while the server is stopped
  * (server.properties is read at boot).
  */
 export const useSecurityAudit = (server: Server) => {
