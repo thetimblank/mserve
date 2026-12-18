@@ -1,7 +1,6 @@
 /**
  * The first card of every bento cluster: a big bold title and one number, with
- * an optional hint line and action. It replaces the old section headers, so the
- * title is the cluster's heading.
+ * an optional hint line and action. The title is the cluster's heading.
  */
 import React from 'react';
 import { Card } from '@/components/ui/card';

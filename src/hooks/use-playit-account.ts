@@ -40,7 +40,6 @@ export function usePlayitAccount(): PlayitAccount {
 	});
 	const [busy, setBusy] = React.useState(false);
 
-	// Initial account snapshot.
 	React.useEffect(() => {
 		let active = true;
 
@@ -53,7 +52,6 @@ export function usePlayitAccount(): PlayitAccount {
 		};
 	}, []);
 
-	// Account claim transitions (global, not per-server).
 	React.useEffect(() => {
 		let active = true;
 		let unlisten: (() => void) | undefined;

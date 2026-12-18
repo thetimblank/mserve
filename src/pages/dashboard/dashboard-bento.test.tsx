@@ -45,7 +45,6 @@ const renderBento = () =>
 describe('DashboardBento', () => {
 	it('mounts the metrics row, the edit tile, and one title card per cluster', async () => {
 		renderBento();
-		// The Edit Layout tile (replaces the old gear button).
 		expect(await screen.findByText('Edit layout')).toBeInTheDocument();
 		// Every cluster opens with a title card; there are no other section headers.
 		const titles = screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
@@ -64,7 +63,6 @@ describe('DashboardBento', () => {
 		renderBento();
 		fireEvent.click(await screen.findByText('Edit layout'));
 
-		// The edit banner appears and the tile flips to "Done".
 		expect(screen.getByText(/Drag a group of cards/)).toBeInTheDocument();
 		expect(screen.getByText('Done')).toBeInTheDocument();
 
@@ -81,7 +79,6 @@ describe('DashboardBento', () => {
 
 		fireEvent.click(screen.getByRole('button', { name: 'Hide Servers' }));
 
-		// The hidden tray appears with a re-add button, and one fewer cluster remains.
 		expect(await screen.findByText('Hidden groups')).toBeInTheDocument();
 		await waitFor(() => expect(screen.getAllByRole('button', { name: /^Hide / })).toHaveLength(4));
 		// (In edit mode a cluster is a sortable, so its role is `button`: query the section by label.)

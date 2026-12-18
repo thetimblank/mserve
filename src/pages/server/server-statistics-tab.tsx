@@ -93,7 +93,6 @@ const ServerStatisticsTab: React.FC<Props> = ({ server }) => {
 
 	return (
 		<div className='h-[calc(100vh-200px)] overflow-y-auto app-scroll-area app-scroll-stable pb-4'>
-			{/* Controls */}
 			<div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
 				<div className='flex items-center gap-3 text-sm text-muted-foreground'>
 					<span>
@@ -120,7 +119,6 @@ const ServerStatisticsTab: React.FC<Props> = ({ server }) => {
 				/>
 			</div>
 
-			{/* Charts */}
 			<div className='grid gap-4 xl:grid-cols-2'>
 				<TelemetryAreaChart
 					className='xl:col-span-2'

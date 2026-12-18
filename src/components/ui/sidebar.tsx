@@ -70,18 +70,15 @@ function SidebarProvider({
 				_setOpen(openState);
 			}
 
-			// This sets the cookie to keep the sidebar state.
 			document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;
 		},
 		[setOpenProp, open],
 	);
 
-	// Helper to toggle the sidebar.
 	const toggleSidebar = React.useCallback(() => {
 		return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
 	}, [isMobile, setOpen, setOpenMobile]);
 
-	// Adds a keyboard shortcut to toggle the sidebar.
 	React.useEffect(() => {
 		const handleKeyDown = (event: KeyboardEvent) => {
 			if (event.key === SIDEBAR_KEYBOARD_SHORTCUT && (event.metaKey || event.ctrlKey)) {
@@ -229,7 +226,6 @@ function Sidebar({
 			data-variant={variant}
 			data-side={side}
 			data-slot='sidebar'>
-			{/* This is what handles the sidebar gap on desktop */}
 			<m.div
 				data-slot='sidebar-gap'
 				animate={{ width: gapWidth }}
@@ -247,7 +243,6 @@ function Sidebar({
 				className={cn(
 					'fixed inset-y-0 z-10 hidden h-svh md:flex',
 					side === 'left' ? 'left-0' : 'right-0',
-					// Adjust the padding for floating and inset variants.
 					isFloatingVariant
 						? 'p-2'
 						: 'group-data-[side=left]:border-r-2 group-data-[side=right]:border-l-2',
@@ -281,7 +276,6 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
 				toggleSidebar();
 			}}
 			{...props}>
-			{/* <PanelLeftIcon /> */}
 			{open ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
 			<span className='sr-only'>Toggle Sidebar</span>
 		</Button>

@@ -2,7 +2,7 @@
  * Network-wide start/stop/restart with readiness-aware, role-ordered sequencing.
  *
  * - Start: backends (in `try` order) come up before the proxy. `sequential`
- *   waits for each backend to actually report ready (telemetry ping) before the
+ *   waits for each one to reach the `online` state before starting the
  *   next; `staged` starts all backends together, waits for all, then the proxy.
  * - Stop: proxy first (so players disconnect cleanly), then backends.
  * - Restart: stop then start, same mode.

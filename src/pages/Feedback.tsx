@@ -95,7 +95,6 @@ const Feedback: React.FC = () => {
 				</m.p>
 
 				<div className='space-y-6'>
-					{/* Mode toggle */}
 					<m.div
 						initial={{ scale: 0.75, y: 10, opacity: 0 }}
 						whileInView={{ scale: 1, y: 0, opacity: 1 }}
@@ -179,7 +178,6 @@ const Feedback: React.FC = () => {
 						</Card>
 					</m.div>
 
-					{/* Community / links card */}
 					<m.div
 						initial={{ scale: 0.75, y: 10, opacity: 0 }}
 						whileInView={{ scale: 1, y: 0, opacity: 1 }}

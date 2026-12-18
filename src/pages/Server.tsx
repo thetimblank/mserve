@@ -134,7 +134,6 @@ const Server: React.FC = () => {
 		[setErrorMessage],
 	);
 
-	// Network membership for this server (proxy or member role).
 	const serverNetwork = React.useMemo(
 		() =>
 			networks.find(
@@ -227,7 +226,6 @@ const Server: React.FC = () => {
 
 		const isProxy = serverNetwork.proxyServerId === server.id;
 
-		// Determine which other servers to start alongside this one.
 		const otherServerIds = isProxy
 			? serverNetwork.members.map((m) => m.serverId)
 			: serverNetwork.proxyServerId
@@ -296,7 +294,6 @@ const Server: React.FC = () => {
 
 	return (
 		<main className='w-full h-full relative overflow-y-auto app-scroll-area app-scroll-stable'>
-			{/* Start alone vs. with network dialog */}
 			<AlertDialog open={showNetworkDialog} onOpenChange={setShowNetworkDialog}>
 				<AlertDialogContent>
 					<AlertDialogHeader>
@@ -332,7 +329,6 @@ const Server: React.FC = () => {
 				</AlertDialogContent>
 			</AlertDialog>
 
-			{/* In-app Modrinth browser for plugins / datapacks */}
 			<ModrinthBrowserDialog
 				open={modrinthBrowserType !== null}
 				onOpenChange={(open) => {

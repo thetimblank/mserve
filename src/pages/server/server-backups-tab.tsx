@@ -417,7 +417,6 @@ const ServerBackupsTab: React.FC<ServerBackupsTabProps> = ({
 				</div>
 			</div>
 
-			{/* Storage + retention summary */}
 			<div className='rounded-2xl border bg-card p-4'>
 				<div className='flex flex-wrap items-center justify-between gap-2 text-sm'>
 					<span className='font-medium'>
@@ -617,7 +616,6 @@ const ServerBackupsTab: React.FC<ServerBackupsTabProps> = ({
 				onSave={onSaveBackupSettings}
 			/>
 
-			{/* Named backup dialog */}
 			<AlertDialog open={isNameDialogOpen} onOpenChange={setIsNameDialogOpen}>
 				<AlertDialogContent>
 					<AlertDialogHeader>

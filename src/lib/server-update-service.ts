@@ -74,7 +74,7 @@ const parseVersionParts = (
 		return { family: minecraftVersion.trim(), build: null, exact: rawProviderVersion };
 	}
 
-	// Paper / Folia: `provider_version` is the numeric build, family is the MC version.
+	// Paper, Folia and Purpur: `provider_version` is the numeric build, family is the MC version.
 	return {
 		family: minecraftVersion.trim(),
 		build: parseBuildNumber(rawProviderVersion),

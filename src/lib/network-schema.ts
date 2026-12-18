@@ -14,7 +14,7 @@ interface NetworkForwarding {
 }
 
 export interface NetworkMember {
-	/** References a {@link Server} id whose provider kind is 'plugin' | 'vanilla'. */
+	/** References a {@link Server} id; any provider can be a backend. */
 	serverId: string;
 	/** Address the proxy uses to reach this backend. Defaults to 127.0.0.1. */
 	host: string;
@@ -36,7 +36,7 @@ export interface ManagedNetwork {
 	name: string;
 	created_at: string;
 	updated_at: string;
-	/** References a {@link Server} id whose provider kind is 'proxy', or null. */
+	/** References the {@link Server} id of a Velocity proxy, or null. */
 	proxyServerId: string | null;
 	members: NetworkMember[];
 	forwarding: NetworkForwarding;
@@ -149,7 +149,7 @@ const normalizeMember = (member: Partial<NetworkMember>, index: number): Network
 
 /**
  * Derive a unique, Velocity-safe alias per member from its server name. Aliases
- * are no longer stored or user-editable — they are computed deterministically at
+ * are not stored or user-editable: they are computed deterministically at
  * config-generation and display time. Members are processed in `tryIndex` order
  * so the same topology always yields the same aliases.
  */
