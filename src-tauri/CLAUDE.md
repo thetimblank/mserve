@@ -44,8 +44,8 @@ src/app/
 │   │                     (registry/PATH/JAVA_HOME scan)
 │   ├── java_download.rs   download_java_runtime (+ java-download-progress event)
 │   ├── network.rs        firewall port forwarding (per-OS dispatch), local/public IP,
-│   │                     default gateway (router address), validate_path, get_system_memory_gb, download_server_jar
-│   │                     (+ server-jar-download-progress event)
+│   │                     default gateway (router address), validate_path, get_system_memory_gb, download_server_jar,
+│   │                     verify/discard_downloaded_jar (+ server-jar-download-progress event)
 │   ├── networks.rs       networks.json + per-server network file (Velocity forwarding)
 │   ├── settings.rs       update_server_settings / backup settings, Java + custom flags,
 │   │                     default servers root, set/get_server_rcon (RCON opt-out)
@@ -84,6 +84,8 @@ src/app/
     ├── content_meta.rs    .mserve-content.json provenance sidecar for installed content
     ├── download.rs        HTTP client, per-user scratch dir (not /tmp on Linux), verified
     │                      streaming download that removes partial files
+    ├── jar_downloads.rs   the wizard's temporary jar downloads (`jar-downloads` scratch dir): intact
+    │                      check, delete (both guarded to that folder), 24 h sweep at app start
     ├── gateway.rs         default gateway detection (`route print` on Windows,
     │                      /proc/net/route on Linux), no extra crate
     ├── playit.rs          playit.gg tunneling: REST claim/tunnel + in-process agent

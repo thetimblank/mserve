@@ -177,3 +177,100 @@ describe('createServer', () => {
 		expect(result.current.createdServerId).toBe('server-1');
 	});
 });
+
+describe('downloaded jar cleanup', () => {
+	const jarPath = 'C:/tmp/mserve/jar-downloads/paper.jar';
+	const row = {
+		id: 'paper-stable-1.21.8',
+		tab: 'plugin' as const,
+		providerId: 'paper' as const,
+		provider: 'Paper',
+		providerDescription: '',
+		version: '1.21.8',
+		minecraftVersion: '1.21.8',
+		stability: 'stable' as const,
+	};
+	const downloaded = {
+		row,
+		provider: 'paper' as const,
+		version: '1.21.8',
+		build: '60',
+		path: jarPath,
+		sha: null,
+	};
+	const discards = () => invokeMock.mock.calls.filter(([cmd]) => cmd === 'discard_downloaded_jar_file');
+
+	beforeEach(() => {
+		invokeMock.mockClear();
+	});
+
+	it('keeps the jar when the same provider is picked again and deletes it when another is', async () => {
+		const { result } = renderHook(() => useCreateServer(), { wrapper });
+		act(() => {
+			result.current.chooseProvider({ source: 'software', provider: 'paper' });
+			result.current.setDownloadedJar(downloaded);
+			result.current.updateField('file', jarPath);
+		});
+
+		act(() => result.current.chooseProvider({ source: 'software', provider: 'paper' }));
+		expect(result.current.downloadedJar).toBe(downloaded);
+		expect(discards()).toHaveLength(0);
+
+		act(() => result.current.chooseProvider({ source: 'software', provider: 'purpur' }));
+		expect(result.current.downloadedJar).toBeNull();
+		expect(discards()).toEqual([['discard_downloaded_jar_file', { path: jarPath }]]);
+		expect(result.current.form.file).toBe('');
+	});
+
+	it('deletes the jar when a modpack is picked instead', () => {
+		const { result } = renderHook(() => useCreateServer(), { wrapper });
+		act(() => result.current.setDownloadedJar(downloaded));
+		act(() =>
+			result.current.setModpack({
+				projectId: 'pack',
+				slug: 'pack',
+				title: 'Pack',
+				pageUrl: '',
+				version: {} as ModrinthVersion,
+			}),
+		);
+		expect(result.current.downloadedJar).toBeNull();
+		expect(discards()).toHaveLength(1);
+	});
+
+	it('deletes the jar once the server is created from it', async () => {
+		mockInvoke('validate_path', (args) =>
+			args?.path === jarPath
+				? { exists: true, isDirectory: false, isFile: true }
+				: { exists: false, isDirectory: false, isFile: false },
+		);
+		mockInvoke('initialize_server', () => ({
+			ok: true,
+			message: '',
+			id: 'server-1',
+			file: 'C:/servers/Test/paper.jar',
+			directory: 'C:/servers/Test',
+		}));
+		const { result } = renderHook(() => useCreateServer(), { wrapper });
+		await waitFor(() => expect(result.current.isResolvingServersRootPath).toBe(false));
+		act(() => {
+			result.current.setServerName('Test');
+			result.current.setDownloadedJar(downloaded);
+			result.current.updateField('file', jarPath);
+			result.current.updateField(
+				'provider',
+				createProvider('paper', { file: jarPath, minecraft_version: '1.21.8', provider_version: '60' }),
+			);
+			result.current.updateField('auto_agree_eula', true);
+		});
+		expect(discards()).toHaveLength(0);
+
+		await act(async () => {
+			await result.current.createServer();
+		});
+
+		expect(result.current.createdServerId).toBe('server-1');
+		expect(result.current.downloadedJar).toBeNull();
+		expect(discards()).toEqual([['discard_downloaded_jar_file', { path: jarPath }]]);
+	});
+});

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useServers } from '@/data/servers';
 import { useUser } from '@/data/user';
 import { useStorageRecommendation } from '@/hooks/use-storage-recommendation';
+import { discardDownloadedJarFile, type DownloadedJar } from '@/lib/jar-download-service';
 import type { Provider } from '@/lib/mserve-schema';
 import { type ModpackInstallProgressEvent } from '@/lib/modrinth-service';
 import { type ServerSetupFormData } from '@/lib/mserve-sync';
@@ -51,6 +52,14 @@ type CreateServerContextValue = {
 	modpack: ModpackSelection | null;
 	modpackInstallProgress: ModpackInstallProgressEvent | null;
 	setModpack: (selection: ModpackSelection | null) => void;
+	/**
+	 * The temporary jar downloaded for the picked version row, if any. The version
+	 * slide reuses it when the same row is picked again.
+	 */
+	downloadedJar: DownloadedJar | null;
+	setDownloadedJar: (jar: DownloadedJar | null) => void;
+	/** Deletes the downloaded jar (a different row, provider or modpack took over). */
+	discardDownloadedJar: () => void;
 	/** The provider slide's pick; the version slide lists versions for it. */
 	providerChoice: ProviderChoice | null;
 	/**
@@ -97,6 +106,9 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 	const [providerChoice, setProviderChoice] = React.useState<ProviderChoice | null>(null);
 	// Read synchronously by chooseProvider to tell a re-pick from a switch.
 	const providerChoiceRef = React.useRef<ProviderChoice | null>(null);
+	const [downloadedJar, setDownloadedJarState] = React.useState<DownloadedJar | null>(null);
+	// Read by the callbacks that delete the jar, which must keep one identity.
+	const downloadedJarRef = React.useRef<DownloadedJar | null>(null);
 	// The storage limit is prefilled from the drive until the user picks one.
 	const [storageLimitTouched, setStorageLimitTouched] = React.useState(false);
 
@@ -179,39 +191,68 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 		setHasStarted(true);
 	}, []);
 
-	const setModpack = React.useCallback((selection: ModpackSelection | null) => {
-		setModpackState(selection);
-		setHasStarted(true);
-		if (selection) {
-			// The modpack install determines the launch file and provider, so any
-			// previously selected jar no longer applies.
-			providerRef.current = null;
-			setForm((prev) => ({ ...prev, file: '', provider: null }));
-		}
+	const setDownloadedJar = React.useCallback((jar: DownloadedJar | null) => {
+		downloadedJarRef.current = jar;
+		setDownloadedJarState(jar);
 	}, []);
 
-	const chooseProvider = React.useCallback((choice: ProviderChoice) => {
-		setHasStarted(true);
-		const changed = !isSameProviderChoice(providerChoiceRef.current, choice);
-		providerChoiceRef.current = choice;
-		setProviderChoice(choice);
-		// Re-picking the same choice keeps the jar, modpack, and Java picked for it.
-		if (!changed) return;
-
-		if (choice.source === 'modpack') {
-			// The modpack install determines the launch file and provider.
-			providerRef.current = null;
-			setForm((prev) => ({ ...prev, file: '', provider: null, java_installation: '' }));
-			return;
-		}
-
-		// A provider template up front lets the step count (proxies skip backups
-		// and the EULA) and the manual jar fields follow the pick before a download.
-		const provider = createProvider(choice.provider);
-		providerRef.current = provider;
-		setModpackState(null);
-		setForm((prev) => ({ ...prev, file: '', provider, java_installation: '' }));
+	/** Forgets the downloaded jar and deletes its file; `form.file` is left to the caller. */
+	const releaseDownloadedJar = React.useCallback(() => {
+		const jar = downloadedJarRef.current;
+		if (!jar) return null;
+		downloadedJarRef.current = null;
+		setDownloadedJarState(null);
+		void discardDownloadedJarFile(jar.path);
+		return jar;
 	}, []);
+
+	const discardDownloadedJar = React.useCallback(() => {
+		const jar = releaseDownloadedJar();
+		// The form must not keep pointing at a file that is gone.
+		if (jar) setForm((prev) => (prev.file === jar.path ? { ...prev, file: '' } : prev));
+	}, [releaseDownloadedJar]);
+
+	const setModpack = React.useCallback(
+		(selection: ModpackSelection | null) => {
+			setModpackState(selection);
+			setHasStarted(true);
+			if (selection) {
+				// The modpack install determines the launch file and provider, so any
+				// previously selected jar no longer applies.
+				discardDownloadedJar();
+				providerRef.current = null;
+				setForm((prev) => ({ ...prev, file: '', provider: null }));
+			}
+		},
+		[discardDownloadedJar],
+	);
+
+	const chooseProvider = React.useCallback(
+		(choice: ProviderChoice) => {
+			setHasStarted(true);
+			const changed = !isSameProviderChoice(providerChoiceRef.current, choice);
+			providerChoiceRef.current = choice;
+			setProviderChoice(choice);
+			// Re-picking the same choice keeps the jar, modpack, and Java picked for it.
+			if (!changed) return;
+			discardDownloadedJar();
+
+			if (choice.source === 'modpack') {
+				// The modpack install determines the launch file and provider.
+				providerRef.current = null;
+				setForm((prev) => ({ ...prev, file: '', provider: null, java_installation: '' }));
+				return;
+			}
+
+			// A provider template up front lets the step count (proxies skip backups
+			// and the EULA) and the manual jar fields follow the pick before a download.
+			const provider = createProvider(choice.provider);
+			providerRef.current = provider;
+			setModpackState(null);
+			setForm((prev) => ({ ...prev, file: '', provider, java_installation: '' }));
+		},
+		[discardDownloadedJar],
+	);
 
 	const nextSlide = React.useCallback(() => {
 		setHasStarted(true);
@@ -237,6 +278,7 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 	}, []);
 
 	const resetDraft = React.useCallback(() => {
+		releaseDownloadedJar();
 		setForm(createWizardForm());
 		providerRef.current = DEFAULT_FORM.provider;
 		setServerNameState('');
@@ -250,7 +292,7 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 		setProviderChoice(null);
 		providerChoiceRef.current = null;
 		setStorageLimitTouched(false);
-	}, []);
+	}, [releaseDownloadedJar]);
 
 	const goToCreatedServer = React.useCallback(() => {
 		if (!createdServerId) return;
@@ -290,6 +332,11 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 			setIsSubmitting(false);
 		}
 	}, [runCreateServer]);
+
+	// The jar was copied into the new server, so the temporary download is spent.
+	React.useEffect(() => {
+		if (createdServerId) releaseDownloadedJar();
+	}, [createdServerId, releaseDownloadedJar]);
 
 	React.useEffect(() => {
 		if (slide !== DONE_SLIDE_INDEX || !createdServerId) return;
@@ -332,6 +379,9 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 			modpack,
 			modpackInstallProgress,
 			setModpack,
+			downloadedJar,
+			setDownloadedJar,
+			discardDownloadedJar,
 			providerChoice,
 			chooseProvider,
 			updateField,
@@ -364,6 +414,9 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 			modpack,
 			modpackInstallProgress,
 			setModpack,
+			downloadedJar,
+			setDownloadedJar,
+			discardDownloadedJar,
 			providerChoice,
 			chooseProvider,
 			nextSlide,

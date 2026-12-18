@@ -41,6 +41,9 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("[Telemetry] Failed to open store: {err}");
     }
 
+    // Abandoned wizard downloads older than 24 h. File work, so off the main thread.
+    std::thread::spawn(support::sweep_stale_jar_downloads);
+
     if let Err(err) = setup_tray(app.handle()) {
         eprintln!("[Tray] Failed to create tray icon: {err}");
     }
@@ -109,6 +112,8 @@ pub fn run() {
             detect_java_runtimes,
             download_java_runtime,
             download_server_jar,
+            verify_downloaded_jar,
+            discard_downloaded_jar_file,
             list_provider_versions,
             resolve_provider_version,
             search_modrinth_projects,
