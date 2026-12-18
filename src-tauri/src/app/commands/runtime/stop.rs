@@ -92,7 +92,7 @@ fn stop_server_blocking(
         .ok_or_else(|| "Server is not running.".to_string())?;
 
     // A sleeping server has no process — just tear the wake listener down and
-    // report it offline (this is "stop sleeping").
+    // report it offline (this is "Stop Server").
     if matches!(runtime.state, LifecycleState::Sleeping) {
         let event = release_sleeping(runtime);
         guard.remove(&key);

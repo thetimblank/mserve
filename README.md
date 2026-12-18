@@ -73,16 +73,10 @@ Using semver `vmajor.minor.fix` e.g. `v4.0.12`
 ### v4
 
 - rework MC settings for non-advanced users (Like the server.properties, velocity.toml, etc. make these more user friendly for non-advanced users)
-- relocate some settings to better match the function, e.g. backups settings are now in the backups tab.
-
-- improve current help pages and maybe add some more smaller ones
 - improve some UI like the plugins, datapacks, and backups pages, and more
 - clean up all of the animations
 - Verify error reporting, and improve bug/error handling across mserve.
-- Better sleeping UX for player (Works, but server says its stopped and doesnt ping at all while its waking/starting)
 - double check support for providers with comprehensive tests and thorough config support, may add full spigot support, see everything that is different for each provider.
-
-- tell users to link proxy servers to their respective ones before launching them. 
 
 Supported Providers
 
