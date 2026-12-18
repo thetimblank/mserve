@@ -5,6 +5,7 @@ import {
 	ArrowDownToLine,
 	ArrowUpCircle,
 	Boxes,
+	ChevronDown,
 	CircleCheck,
 	Clipboard,
 	ClipboardCheck,
@@ -23,6 +24,7 @@ import {
 	Users,
 	Wifi,
 } from 'lucide-react';
+import { AnimatePresence, m } from 'motion/react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { HelpButton } from '@/components/help/help-button';
@@ -52,10 +54,12 @@ import { formatDetailedUptime } from './server-utils';
 import { useServerTunnel } from './hooks/use-server-tunnel';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { usePublicIp } from '@/hooks/use-ip-address';
+import { usePersistedBoolean } from '@/hooks/use-persisted-boolean';
 import MetricCard from './stats/metric-card';
 import { useServerTelemetryHistory } from './stats/use-server-telemetry-history';
 import { METRIC_COLORS, formatPercent, formatRamUsage, latestReading, toChartData } from './stats/stats-utils';
 import { formatRamSetting, resolveHeapGb } from '@/lib/ram-utils';
+import { cn } from '@/lib/utils';
 
 type Props = {
 	server: Server;
@@ -68,6 +72,8 @@ type Props = {
 	onRestart: () => void;
 	onForceKill: () => void;
 };
+
+export const DETAILS_COLLAPSED_STORAGE_KEY = 'mserve.overview-details-collapsed.v1';
 
 const UPTIME_REFRESH_MS = 1000;
 // Short rolling window feeding the overview sparklines.
@@ -118,6 +124,7 @@ const ServerOverviewPanel: React.FC<Props> = ({
 	const capabilities = getServerProviderCapabilities(server.provider);
 	const showRamBytes = useExperience().atLeast('standard');
 	const { showLiveStats, showDetails } = useServerPageDisplay();
+	const [detailsCollapsed, setDetailsCollapsed] = usePersistedBoolean(DETAILS_COLLAPSED_STORAGE_KEY, false);
 	const { getEntry: getUpdateEntry } = useServerUpdates();
 	const updateEntry = getUpdateEntry(server.id);
 	const availableUpdate =
@@ -375,83 +382,104 @@ const ServerOverviewPanel: React.FC<Props> = ({
 				</div>
 
 				{showDetails && (
-					<div className='space-y-3'>
+					<div>
 						<h3 className='text-xs font-semibold uppercase tracking-wide text-muted-foreground'>
-							Details
+							<button
+								type='button'
+								aria-expanded={!detailsCollapsed}
+								onClick={() => setDetailsCollapsed((collapsed) => !collapsed)}
+								className='flex w-full cursor-pointer items-center justify-between rounded-sm uppercase hover:text-foreground'>
+								Details
+								<ChevronDown
+									className={cn('size-4 transition-transform', detailsCollapsed && '-rotate-90')}
+								/>
+							</button>
 						</h3>
-						<div className='grid gap-x-8 gap-y-2.5 sm:grid-cols-2'>
-							{displayVersion &&
-								(() => {
-									const primary = getPrimaryMinecraftVersion(displayVersion);
-									return (
-										<DetailItem icon={<ArrowDownToLine />} label='Version'>
-											{primary ? (
-												<Tooltip>
-													<TooltipTrigger asChild>
-														<span>{primary}</span>
-													</TooltipTrigger>
-													<TooltipContent className='max-w-40 text-wrap text-white dark:text-black'>
-														{displayVersion}
-													</TooltipContent>
-												</Tooltip>
-											) : (
-												displayVersion
-											)}
+						<AnimatePresence initial={false}>
+							{!detailsCollapsed && (
+								<m.div
+									id='server-overview-details'
+									initial={{ height: 0, opacity: 0 }}
+									animate={{ height: 'auto', opacity: 1 }}
+									exit={{ height: 0, opacity: 0 }}
+									transition={{ type: 'spring', duration: 0.25, bounce: 0 }}
+									className='overflow-hidden'>
+									<div className='grid gap-x-8 gap-y-2.5 pt-3 sm:grid-cols-2'>
+										{displayVersion &&
+											(() => {
+												const primary = getPrimaryMinecraftVersion(displayVersion);
+												return (
+													<DetailItem icon={<ArrowDownToLine />} label='Version'>
+														{primary ? (
+															<Tooltip>
+																<TooltipTrigger asChild>
+																	<span>{primary}</span>
+																</TooltipTrigger>
+																<TooltipContent className='max-w-40 text-wrap text-white dark:text-black'>
+																	{displayVersion}
+																</TooltipContent>
+															</Tooltip>
+														) : (
+															displayVersion
+														)}
+													</DetailItem>
+												);
+											})()}
+										<DetailItem icon={<Package />} label='Provider'>
+											{server.provider.name}
 										</DetailItem>
-									);
-								})()}
-							<DetailItem icon={<Package />} label='Provider'>
-								{server.provider.name}
-							</DetailItem>
-							{displayProviderVersion && (
-								<DetailItem icon={<Boxes />} label='Detected runtime'>
-									{displayProviderVersion}
-								</DetailItem>
+										{displayProviderVersion && (
+											<DetailItem icon={<Boxes />} label='Detected runtime'>
+												{displayProviderVersion}
+											</DetailItem>
+										)}
+										<DetailItem icon={<Boxes />} label='Jar file'>
+											{server.file}
+										</DetailItem>
+										{availableUpdate && (
+											<DetailItem icon={<ArrowUpCircle />} label='Update'>
+												<Link
+													to={`/servers/${server.id}/settings#general`}
+													className='inline-flex items-center gap-1.5 rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground hover:opacity-80'>
+													<ArrowUpCircle className='size-3.5' />
+													{availableUpdate.latestLabel} available
+												</Link>
+											</DetailItem>
+										)}
+										{server.ram != null && (
+											<DetailItem icon={<MemoryStick />} label='Allocated RAM'>
+												{formatRamSetting(server)}
+											</DetailItem>
+										)}
+										{effectiveJavaRuntimeLabel && (
+											<DetailItem icon={<Coffee />} label='Java runtime'>
+												{effectiveJavaRuntimeLabel}
+											</DetailItem>
+										)}
+										{shouldShowWorldAndBackupSizes && (
+											<DetailItem icon={<Globe />} label='Worlds size'>
+												{formatBytes(server.stats.worlds_size_bytes)}
+											</DetailItem>
+										)}
+										{shouldShowWorldAndBackupSizes && (
+											<DetailItem icon={<Archive />} label='Backups size'>
+												{formatBytes(server.stats.backups_size_bytes)}
+											</DetailItem>
+										)}
+										{createdDateText && (
+											<DetailItem icon={<Clock />} label='Created'>
+												{createdDateText}
+											</DetailItem>
+										)}
+										{server.auto_restart && (
+											<DetailItem icon={<RefreshCcw />} label='Auto-restart'>
+												Enabled
+											</DetailItem>
+										)}
+									</div>
+								</m.div>
 							)}
-							<DetailItem icon={<Boxes />} label='Jar file'>
-								{server.file}
-							</DetailItem>
-							{availableUpdate && (
-								<DetailItem icon={<ArrowUpCircle />} label='Update'>
-									<Link
-										to={`/servers/${server.id}/settings#general`}
-										className='inline-flex items-center gap-1.5 rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-accent-foreground hover:opacity-80'>
-										<ArrowUpCircle className='size-3.5' />
-										{availableUpdate.latestLabel} available
-									</Link>
-								</DetailItem>
-							)}
-							{server.ram != null && (
-								<DetailItem icon={<MemoryStick />} label='Allocated RAM'>
-									{formatRamSetting(server)}
-								</DetailItem>
-							)}
-							{effectiveJavaRuntimeLabel && (
-								<DetailItem icon={<Coffee />} label='Java runtime'>
-									{effectiveJavaRuntimeLabel}
-								</DetailItem>
-							)}
-							{shouldShowWorldAndBackupSizes && (
-								<DetailItem icon={<Globe />} label='Worlds size'>
-									{formatBytes(server.stats.worlds_size_bytes)}
-								</DetailItem>
-							)}
-							{shouldShowWorldAndBackupSizes && (
-								<DetailItem icon={<Archive />} label='Backups size'>
-									{formatBytes(server.stats.backups_size_bytes)}
-								</DetailItem>
-							)}
-							{createdDateText && (
-								<DetailItem icon={<Clock />} label='Created'>
-									{createdDateText}
-								</DetailItem>
-							)}
-							{server.auto_restart && (
-								<DetailItem icon={<RefreshCcw />} label='Auto-restart'>
-									Enabled
-								</DetailItem>
-							)}
-						</div>
+						</AnimatePresence>
 					</div>
 				)}
 				{/* A warning, not a detail: shown even when Details is hidden. */}
