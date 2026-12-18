@@ -20,6 +20,22 @@ fn clamp_percentage(value: f64) -> f64 {
     value.clamp(0.0, 100.0)
 }
 
+/// Upper sanity bound for the RAM percent. Not a display cap: process memory
+/// (RSS) includes off-heap memory, so 100-130% of `-Xmx` is normal and the real
+/// value is reported. The bound only stops a bogus reading from blowing up charts.
+const RAM_PERCENT_SANITY_MAX: f64 = 999.0;
+
+fn clamp_ram_percentage(value: f64) -> f64 {
+    if !value.is_finite() {
+        return 0.0;
+    }
+
+    value.clamp(0.0, RAM_PERCENT_SANITY_MAX)
+}
+
+/// Process memory as a percent of the configured heap. Deliberately not capped
+/// at 100: RSS counts metaspace, code cache, thread stacks, GC and direct
+/// buffers on top of the heap, so a healthy server reads above 100%.
 fn ram_percent_from_bytes(memory_bytes: u64, configured_ram_gb: Option<f64>) -> Option<f64> {
     let limit_gb = configured_ram_gb.filter(|value| value.is_finite() && *value > 0.0)?;
     let limit_bytes = limit_gb * (1024.0 * 1024.0 * 1024.0);
@@ -28,7 +44,7 @@ fn ram_percent_from_bytes(memory_bytes: u64, configured_ram_gb: Option<f64>) -> 
     }
 
     let percentage = (memory_bytes as f64 / limit_bytes) * 100.0;
-    Some(clamp_percentage(percentage))
+    Some(clamp_ram_percentage(percentage))
 }
 
 // Process metrics via sysinfo (cross-platform, no shell-out). One process-wide
@@ -152,10 +168,21 @@ mod tests {
     }
 
     #[test]
-    fn ram_percent_clamps_and_guards_bad_limits() {
-        // Over the limit clamps to 100.
+    fn ram_percent_is_not_capped_at_100() {
+        // Off-heap memory puts a healthy server over its -Xmx: 3412 MB of a 3 GB
+        // heap reads ~111%, not 100%.
+        let used = 3412u64 * 1024 * 1024;
+        let pct = ram_percent_from_bytes(used, Some(3.0)).unwrap();
+        assert!((pct - 111.07).abs() < 0.01, "got {pct}");
+    }
+
+    #[test]
+    fn ram_percent_keeps_a_sanity_bound_and_guards_bad_limits() {
+        // A bogus reading far past the heap stops at the sanity bound.
         let huge = 100u64 * 1024 * 1024 * 1024;
-        assert_eq!(ram_percent_from_bytes(huge, Some(1.0)), Some(100.0));
+        assert_eq!(ram_percent_from_bytes(huge, Some(1.0)), Some(999.0));
+        assert_eq!(clamp_ram_percentage(f64::NAN), 0.0);
+        assert_eq!(clamp_ram_percentage(-5.0), 0.0);
         // Non-positive / missing limits yield None rather than dividing by zero.
         assert_eq!(ram_percent_from_bytes(1024, Some(0.0)), None);
         assert_eq!(ram_percent_from_bytes(1024, None), None);
@@ -166,7 +193,9 @@ mod tests {
         // Regression: 3 busy cores on an 8-core box used to clamp to 100%.
         assert!((machine_cpu_percent(300.0, 8) - 37.5).abs() < 1e-9);
         assert!((machine_cpu_percent(50.0, 1) - 50.0).abs() < 1e-9);
+        // CPU stays clamped at 100 (unlike RAM).
         assert_eq!(machine_cpu_percent(900.0, 8), 100.0);
+        assert_eq!(machine_cpu_percent(5000.0, 8), 100.0);
         // A zero count can't divide by zero.
         assert!((machine_cpu_percent(40.0, 0) - 40.0).abs() < 1e-9);
     }
