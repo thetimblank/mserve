@@ -49,9 +49,10 @@ const ServerPropertiesFileEditor: React.FC<ServerConfigFileEditorProps> = (props
 		[featuredKeySet, sourceValues],
 	);
 
-	const { isLocked, error, setError, reload } = useManagedConfigFile({
+	const { isLocked, error, setError, reload, flush, retry, status } = useManagedConfigFile({
 		...props,
 		isDirty,
+		snapshot: values,
 		applyContent: (content) => {
 			const nextState = parseServerPropertiesEditorState(content, definition.featuredProperties);
 			// A checkbox can't look "not set", so a boolean the file lacks shows the
@@ -63,7 +64,6 @@ const ServerPropertiesFileEditor: React.FC<ServerConfigFileEditorProps> = (props
 			setOriginalValues(nextValues);
 		},
 		buildContent: () => createServerPropertiesContent(sourceValues, values, definition, rconManaged),
-		resetValues: () => setValues(originalValues),
 	});
 
 	const updateValue = React.useCallback(
@@ -75,8 +75,13 @@ const ServerPropertiesFileEditor: React.FC<ServerConfigFileEditorProps> = (props
 	);
 
 	return (
-		<div className='space-y-8'>
-			<EditorHeader isDirty={isDirty} onReload={reload} disabled={isLocked} />
+		<div className='space-y-8' onBlur={flush}>
+			<EditorHeader
+				status={status}
+				onRetry={() => void retry()}
+				onReload={reload}
+				disabled={isLocked}
+			/>
 			<NetworkingDisclaimer definition={definition} />
 			<AdvancedModeDisclaimer />
 			<FeaturedPropertyFields

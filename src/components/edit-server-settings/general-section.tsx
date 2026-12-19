@@ -1,5 +1,5 @@
 import React from 'react';
-import { Download, FolderOpen, RefreshCcw } from 'lucide-react';
+import { ArrowRightLeft, Download, FolderOpen, PencilLine, RefreshCcw } from 'lucide-react';
 import { useExperience } from '@/data/user';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -28,19 +28,34 @@ export const GeneralSettingsSection: React.FC = () => {
 		setIsJarModalOpen,
 		handleProviderJarDownloaded,
 		pickSwapJarFile,
+		swapJarFromPath,
+		moveServerDirectory,
 		baselineForm,
 	} = useEditServerSettings();
 	const { isAdvanced } = useExperience();
 	const { pending, isMservePending } = usePendingSettings();
 	const pendingJarName = pending.jar?.sourceName;
 
-	const currentName = getServerNameFromDirectory(settingsForm.new_directory || server.directory);
+	// Renaming renames the folder, so it waits for the Rename button (or Enter).
+	const savedName = getServerNameFromDirectory(server.directory);
+	const [nameDraft, setNameDraft] = React.useState(savedName);
+	React.useEffect(() => setNameDraft(savedName), [savedName]);
+	const trimmedName = nameDraft.trim();
+	const canRename = isOffline && !isFormLocked && trimmedName.length > 0 && trimmedName !== savedName;
 
-	const handleNameChange = (newName: string) => {
+	const handleRename = () => {
+		if (!canRename) return;
 		const base = server.directory;
 		const lastSep = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
 		const parent = lastSep >= 0 ? base.slice(0, lastSep + 1) : '';
-		updateSettingsField('new_directory', parent + newName);
+		moveServerDirectory(parent + trimmedName);
+	};
+
+	const [jarPathDraft, setJarPathDraft] = React.useState('');
+	const handleSwapJarPath = () => {
+		if (!jarPathDraft.trim()) return;
+		swapJarFromPath(jarPathDraft);
+		setJarPathDraft('');
 	};
 
 	return (
@@ -57,13 +72,21 @@ export const GeneralSettingsSection: React.FC = () => {
 								: undefined
 					}>
 					<div className='space-y-2'>
-						<Input
-							id='edit-server-name'
-							placeholder='MyServer'
-							value={currentName}
-							disabled={!isOffline}
-							onChange={(event) => handleNameChange(event.target.value)}
-						/>
+						<div className='flex gap-2'>
+							<Input
+								id='edit-server-name'
+								placeholder='MyServer'
+								value={nameDraft}
+								disabled={!isOffline}
+								onChange={(event) => setNameDraft(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key === 'Enter') handleRename();
+								}}
+							/>
+							<Button type='button' variant='secondary' onClick={handleRename} disabled={!canRename}>
+								<PencilLine /> Rename
+							</Button>
+						</div>
 						<SettingsErrorNote />
 					</div>
 				</SettingsRow>
@@ -108,7 +131,7 @@ export const GeneralSettingsSection: React.FC = () => {
 					title='Swap server jar'
 					htmlFor={isAdvanced ? 'edit-jar-swap' : undefined}
 					titleAddon={<PendingBadge show={Boolean(pendingJarName)} />}
-					description='Download a newer build straight from the provider, or point to a jar file on disk. The jar is swapped in when you save, or on the next start while the server runs.'
+					description='Download a newer build straight from the provider, or point to a jar file on disk. The jar is swapped in right away, or on the next start while the server runs.'
 					control={
 						<>
 							<Button
@@ -126,23 +149,29 @@ export const GeneralSettingsSection: React.FC = () => {
 						</>
 					}>
 					{isAdvanced && (
-						<Input
-							id='edit-jar-swap'
-							placeholder={examplePaths.serverJar}
-							value={settingsForm.jar_swap_path}
-							onChange={(event) => updateSettingsField('jar_swap_path', event.target.value)}
-						/>
+						<div className='flex gap-2'>
+							<Input
+								id='edit-jar-swap'
+								placeholder={examplePaths.serverJar}
+								value={jarPathDraft}
+								onChange={(event) => setJarPathDraft(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key === 'Enter') handleSwapJarPath();
+								}}
+							/>
+							<Button
+								type='button'
+								variant='secondary'
+								onClick={handleSwapJarPath}
+								disabled={isFormLocked || !jarPathDraft.trim()}>
+								<ArrowRightLeft /> Swap
+							</Button>
+						</div>
 					)}
-					{settingsForm.jar_swap_path.trim().length > 0 ? (
+					{pendingJarName && (
 						<p className='text-sm text-muted-foreground break-all'>
-							Pending jar: {settingsForm.jar_swap_path}
+							{pendingJarName} is swapped in on the next start.
 						</p>
-					) : (
-						pendingJarName && (
-							<p className='text-sm text-muted-foreground break-all'>
-								{pendingJarName} is swapped in on the next start.
-							</p>
-						)
 					)}
 				</SettingsRow>
 

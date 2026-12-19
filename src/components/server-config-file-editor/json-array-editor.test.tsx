@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { describe, expect, it, vi } from 'vitest';
@@ -45,16 +45,24 @@ const renderEditor = async (
 	await vi.waitFor(() => expect(screen.getByRole('button', { name: /Add (player|IP)/ })).toBeEnabled());
 };
 
-/** Clicks Save in the unsaved-changes toast and returns the records written. */
-const save = async () => {
+/** Records the next auto-save; the returned function waits for it and gives the records written. */
+const captureSave = () => {
 	let written = '';
 	mockInvoke('write_managed_server_config_file', (args) => {
 		written = (args as { payload: { content: string } }).payload.content;
 		return { fileName: 'x', content: written, warning: null };
 	});
-	fireEvent.click(await screen.findByRole('button', { name: 'Save file' }));
-	await vi.waitFor(() => expect(written).not.toBe(''));
-	return JSON.parse(written) as Record<string, unknown>[];
+	return async () => {
+		await vi.waitFor(() => expect(written).not.toBe(''));
+		return JSON.parse(written) as Record<string, unknown>[];
+	};
+};
+
+/** Types into a row's field, which a new row has focused, then leaves the row. */
+const typeAndLeaveRow = (field: HTMLElement, value: string) => {
+	expect(field).toHaveFocus();
+	fireEvent.change(field, { target: { value } });
+	act(() => field.blur());
 };
 
 const found = (name: string, uuid: string): ResolvedPlayerProfile => ({
@@ -77,8 +85,13 @@ describe('player list tables: add by name', () => {
 		await vi.waitFor(() => expect(screen.getByRole('spinbutton', { name: /Level/ })).toHaveValue(2));
 		expect(screen.getByRole('checkbox', { name: /Bypasses the player limit/ })).not.toBeChecked();
 
-		fireEvent.change(screen.getByPlaceholderText('Player name'), { target: { value: 'notch' } });
-		const records = await save();
+		const written = captureSave();
+		const nameInput = screen.getByPlaceholderText('Player name');
+		fireEvent.change(nameInput, { target: { value: 'not' } });
+		// Still typing: a half-typed name is never looked up or saved.
+		expect(invokeMock).not.toHaveBeenCalledWith('resolve_player_profiles', expect.anything());
+		typeAndLeaveRow(nameInput, 'notch');
+		const records = await written();
 
 		expect(invokeMock).toHaveBeenCalledWith('resolve_player_profiles', {
 			directory: 'C:/servers/Survival',
@@ -95,8 +108,9 @@ describe('player list tables: add by name', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Add player' }));
 		expect(screen.getByDisplayValue('Banned by an operator.')).toBeInTheDocument();
 		expect(screen.getByDisplayValue('forever')).toBeInTheDocument();
-		fireEvent.change(screen.getByPlaceholderText('Player name'), { target: { value: 'Griefer' } });
-		const [record] = await save();
+		const written = captureSave();
+		typeAndLeaveRow(screen.getByPlaceholderText('Player name'), 'Griefer');
+		const [record] = await written();
 
 		expect(record).toMatchObject({
 			uuid: NOTCH_UUID,
@@ -123,17 +137,38 @@ describe('player list tables: add by name', () => {
 
 		fireEvent.click(screen.getByRole('button', { name: 'Add player' }));
 		const nameInput = screen.getByPlaceholderText('Player name');
-		fireEvent.change(nameInput, { target: { value: 'nobody_here' } });
-		fireEvent.click(await screen.findByRole('button', { name: 'Save file' }));
+		typeAndLeaveRow(nameInput, 'nobody_here');
 
 		const alert = await screen.findByRole('alert');
 		expect(alert).toHaveTextContent('No Minecraft account named nobody_here.');
 		expect(nameInput).toHaveAttribute('aria-invalid', 'true');
 		expect(invokeMock).not.toHaveBeenCalledWith('write_managed_server_config_file', expect.anything());
+		expect(screen.getByText('Not saved')).toBeInTheDocument();
 
 		// Editing the name clears the row's error.
 		fireEvent.change(nameInput, { target: { value: 'Notch' } });
 		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+	});
+
+	it('keeps what is typed in another row while a name is looked up', async () => {
+		await renderEditor('whitelist.json', '[]');
+		let finishLookup: (profiles: ResolvedPlayerProfile[]) => void = () => {};
+		mockInvoke('resolve_player_profiles', () => new Promise((resolve) => (finishLookup = resolve)));
+		const written = captureSave();
+
+		fireEvent.click(screen.getByRole('button', { name: 'Add player' }));
+		typeAndLeaveRow(screen.getByPlaceholderText('Player name'), 'notch');
+		await vi.waitFor(() =>
+			expect(invokeMock).toHaveBeenCalledWith('resolve_player_profiles', expect.anything()),
+		);
+		fireEvent.click(screen.getByRole('button', { name: 'Add player' }));
+		const second = screen.getAllByPlaceholderText('Player name')[1];
+		fireEvent.change(second, { target: { value: 'jeb_' } });
+		await act(async () => finishLookup([found('Notch', NOTCH_UUID)]));
+
+		expect(await written()).toEqual([{ uuid: NOTCH_UUID, name: 'Notch' }]);
+		expect(screen.getByDisplayValue('Notch')).toBeInTheDocument();
+		expect(second).toHaveValue('jeb_');
 	});
 
 	it('does not look up rows that already have a UUID', async () => {
@@ -141,8 +176,9 @@ describe('player list tables: add by name', () => {
 			profiles: () => [],
 		});
 		fireEvent.click(screen.getByRole('button', { name: 'Show details for Notch' }));
+		const written = captureSave();
 		fireEvent.change(screen.getByLabelText('UUID'), { target: { value: NOTCH_UUID.toUpperCase() } });
-		await save();
+		await written();
 		expect(invokeMock).not.toHaveBeenCalledWith('resolve_player_profiles', expect.anything());
 	});
 });
@@ -200,6 +236,28 @@ describe('player list tables: layout', () => {
 		expect(checkbox).not.toBeChecked();
 	});
 
+	it('saves a removed row at once, and keeps an untouched new row as a draft', async () => {
+		await renderEditor('whitelist.json', JSON.stringify([{ uuid: NOTCH_UUID, name: 'Notch' }]));
+
+		fireEvent.click(screen.getByRole('button', { name: 'Add player' }));
+		const draftName = () => {
+			const fields = screen.getAllByPlaceholderText('Player name');
+			return fields[fields.length - 1];
+		};
+		expect(draftName()).toHaveFocus();
+		act(() => draftName().blur());
+		// An empty row saves nothing and shows no error.
+		expect(invokeMock).not.toHaveBeenCalledWith('write_managed_server_config_file', expect.anything());
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+		const written = captureSave();
+		fireEvent.click(screen.getByRole('button', { name: 'Remove Notch' }));
+		expect(await written()).toEqual([]);
+		// The draft row stays for the user to fill in.
+		expect(screen.getAllByPlaceholderText('Player name')).toHaveLength(1);
+		expect(draftName()).toHaveValue('');
+	});
+
 	it('removes a row with a labelled icon button', async () => {
 		await renderEditor('whitelist.json', JSON.stringify([{ uuid: NOTCH_UUID, name: 'Notch' }]));
 
@@ -236,8 +294,9 @@ describe('banned-ips.json', () => {
 	it('does not blur an IP being added, and never looks names up', async () => {
 		await renderEditor('banned-ips.json', IPS);
 		fireEvent.click(screen.getByRole('button', { name: 'Add IP' }));
-		fireEvent.change(screen.getByPlaceholderText('IP address'), { target: { value: '198.51.100.1' } });
-		const records = await save();
+		const written = captureSave();
+		typeAndLeaveRow(screen.getByPlaceholderText('IP address'), '198.51.100.1');
+		const records = await written();
 		expect(records[1]).toMatchObject({ ip: '198.51.100.1', source: 'mserve', reason: 'Banned by an operator.' });
 		expect(invokeMock).not.toHaveBeenCalledWith('resolve_player_profiles', expect.anything());
 	});

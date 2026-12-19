@@ -18,6 +18,7 @@ import {
 	detailJsonColumns,
 	findRowsNeedingProfiles,
 	inferJsonColumns,
+	isBlankJsonRow,
 	jsonRowsToRecords,
 	mainJsonColumns,
 	parseJsonRecordList,
@@ -89,35 +90,51 @@ const JsonArrayConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 	const [ipRevealed, setIpRevealed] = React.useState(false);
 	const [currentPage, setCurrentPage] = React.useState(1);
 
-	const isDirty = React.useMemo(() => !areJsonRowsEqual(rows, originalRows), [originalRows, rows]);
+	const originalIds = React.useMemo(() => new Set(originalRows.map((row) => row.id)), [originalRows]);
+	// A row just added and not filled in yet is a draft: it isn't saved until it names a player (or an IP).
+	const savableRows = React.useMemo(
+		() => rows.filter((row) => originalIds.has(row.id) || !isBlankJsonRow(row)),
+		[originalIds, rows],
+	);
+	const isDirty = React.useMemo(() => !areJsonRowsEqual(savableRows, originalRows), [originalRows, savableRows]);
 	const mainColumns = React.useMemo(() => mainJsonColumns(columns), [columns]);
 	const detailColumns = React.useMemo(() => detailJsonColumns(columns), [columns]);
-	const originalIds = React.useMemo(() => new Set(originalRows.map((row) => row.id)), [originalRows]);
 
-	const { isLoading, isLocked, isPending, error, setError, reload } = useManagedConfigFile({
+	const { isLoading, isLocked, isPending, error, setError, reload, flush, retry, status } = useManagedConfigFile({
 		...props,
 		isDirty,
-		applyContent: (content) => {
+		snapshot: rows,
+		saveOnFlushOnly: true,
+		applyContent: (content, reason) => {
 			const parsedRecords = parseJsonRecordList(content);
 			const nextColumns = inferJsonColumns(parsedRecords, definition.fileName);
 			const nextRows = createJsonRows(parsedRecords, nextColumns);
 
+			// Saved as sent: keep the rows (their ids hold the focus, drafts and the page).
+			if (reason === 'save' && areJsonRowsEqual(nextRows, savableRows)) {
+				setOriginalRows(savableRows);
+				setRowErrors({});
+				return;
+			}
+
 			setColumns(nextColumns);
 			setRows(nextRows);
 			setOriginalRows(nextRows);
+			setRowErrors({});
+			if (reason === 'save') return;
 			setSelectedRowIds([]);
 			setExpandedRowIds([]);
-			setRowErrors({});
 			setAddedRowId(null);
 			setIsSelectionMode(false);
 			setCurrentPage(1);
 		},
 		buildContent: async () => {
+			let snapshot: unknown = rows;
 			const originalById = new Map(originalRows.map((row) => [row.id, row.values]));
-			let nextRows = rows;
+			let nextRows = savableRows;
 
 			// Rows added or renamed by name get their UUID (and the name's canonical spelling).
-			const { requests, missingName } = findRowsNeedingProfiles(definition.fileName, rows, originalById);
+			const { requests, missingName } = findRowsNeedingProfiles(definition.fileName, nextRows, originalById);
 			const errors: Record<string, string> = {};
 			for (const rowId of missingName) errors[rowId] = 'Enter a player name.';
 			if (requests.length > 0) {
@@ -125,20 +142,39 @@ const JsonArrayConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 					serverDirectory,
 					requests.map((request) => request.name),
 				);
-				const resolved = applyResolvedProfiles(rows, requests, results);
+				const resolved = applyResolvedProfiles(nextRows, requests, results);
 				nextRows = resolved.rows;
 				Object.assign(errors, resolved.errors);
-				setRows(nextRows);
+				// Drafts stay in the editor, after the rows that were saved.
+				const resolvedById = new Map(nextRows.map((row) => [row.id, row]));
+				const lookedUpRows = rows;
+				const editorRows = lookedUpRows.map((row) => resolvedById.get(row.id) ?? row);
+				// Only on a real change: a lookup that keeps failing must not look like a new edit.
+				if (!areJsonRowsEqual(editorRows, lookedUpRows)) {
+					// Into the rows as they are now: one edited during the lookup keeps its
+					// edit (and saves next), the rest get their UUID and canonical name.
+					const sentValues = new Map(lookedUpRows.map((row) => [row.id, row.values]));
+					setRows((current) =>
+						current === lookedUpRows
+							? editorRows
+							: current.map((row) => {
+									const resolved = resolvedById.get(row.id);
+									const sent = sentValues.get(row.id);
+									return resolved && sent && sameStringRecord(sent, row.values) ? resolved : row;
+								}),
+					);
+					snapshot = editorRows;
+				}
 			}
 			const errorRowIds = Object.keys(errors);
 			if (errorRowIds.length > 0) {
 				setRowErrors(errors);
-				const firstIndex = nextRows.findIndex((row) => errors[row.id] !== undefined);
+				const firstIndex = rows.findIndex((row) => errors[row.id] !== undefined);
 				if (firstIndex >= 0) setCurrentPage(Math.floor(firstIndex / PAGE_SIZE) + 1);
 				throw new Error(
 					errorRowIds.length === 1
 						? errors[errorRowIds[0]]
-						: `${errorRowIds.length} rows need attention. Check the highlighted rows, then save again.`,
+						: `${errorRowIds.length} rows need attention. Fix the highlighted rows to save them.`,
 				);
 			}
 
@@ -147,15 +183,7 @@ const JsonArrayConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 				const original = originalById.get(nextRows[index].id);
 				return !original || !sameStringRecord(original, nextRows[index].values);
 			});
-			return `${JSON.stringify(records, null, 2)}\n`;
-		},
-		resetValues: () => {
-			setRows(originalRows);
-			setSelectedRowIds([]);
-			setRowErrors({});
-			setAddedRowId(null);
-			setIsSelectionMode(false);
-			setCurrentPage(1);
+			return { content: `${JSON.stringify(records, null, 2)}\n`, snapshot };
 		},
 	});
 
@@ -249,6 +277,19 @@ const JsonArrayConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 		[visibleRows],
 	);
 
+	// A row saves when the focus leaves it, not between its fields: a name is
+	// never looked up (or sent to the server as a command) half typed.
+	const handleTableBlur = React.useCallback(
+		(event: React.FocusEvent<HTMLTableSectionElement>) => {
+			const rowOf = (node: EventTarget | null) =>
+				node instanceof Element ? node.closest('[data-row-id]')?.getAttribute('data-row-id') : undefined;
+			const leftRow = rowOf(event.target);
+			if (leftRow && leftRow === rowOf(event.relatedTarget)) return;
+			flush();
+		},
+		[flush],
+	);
+
 	// The page clamp above keeps the view on the current page (or the new last one).
 	const deleteRows = React.useCallback(
 		(rowIds: string[], exitSelectionMode = false) => {
@@ -268,7 +309,13 @@ const JsonArrayConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 
 	return (
 		<div className='space-y-6'>
-			<EditorHeader isDirty={isDirty} onReload={reload} disabled={isLocked} pending={isPending} />
+			<EditorHeader
+				status={status}
+				onRetry={() => void retry()}
+				onReload={reload}
+				disabled={isLocked}
+				pending={isPending}
+			/>
 			<NetworkingDisclaimer definition={definition} />
 			<div className='space-y-4'>
 				<div className='flex flex-wrap items-center justify-between gap-3'>
@@ -364,7 +411,7 @@ const JsonArrayConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 										</th>
 									</tr>
 								</thead>
-								<tbody>
+								<tbody onBlur={handleTableBlur}>
 									{visibleRows.map((row, visibleIndex) => (
 										<JsonTableRow
 											key={row.id}

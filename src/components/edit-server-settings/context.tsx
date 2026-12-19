@@ -1,22 +1,22 @@
 import React from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { Loader, Save, Trash } from 'lucide-react';
 import { toast } from 'sonner';
 import { isStoppedStatus, type Server, useServers } from '@/data/servers';
 import { useUser } from '@/data/user';
-import { Button } from '@/components/ui/button';
 import { type Provider, type TelemetryKey } from '@/lib/mserve-schema';
 import { getDefaultProviderCommandSupport } from '@/lib/server-provider-capabilities';
 import { createProvider } from '@/lib/server-provider';
 import { type JavaRuntimeInfo } from '@/lib/java-runtime-service';
 import { type JavaResolution, javaResolutionLabel, resolveServerJavaExecutable } from '@/lib/java-resolution';
 import { getServerNameFromDirectory } from '@/lib/mserve-server-mapper';
+import { parseJdkVersions } from '@/lib/java-compatibility';
 import {
 	buildServerRunCommandPreview,
 	buildSettingsFormFromServer,
 	buildUpdateServerSettingsPayload,
 	formatCustomFlagsInput,
+	parseCustomFlagsInput,
 	resolveNewDirectory,
 } from '@/pages/server/server-utils';
 import type { ServerSettingsForm, UpdateServerSettingsResult } from '@/pages/server/server-types';
@@ -24,7 +24,8 @@ import { useAutoRamPlan } from '@/hooks/use-auto-ram-plan';
 import { type DownloadedJarSelection } from '@/components/jar-browser/jar-download-modal';
 import { getErrorMessage } from '@/lib/utils';
 import { usePendingSettings } from '@/components/pending-settings/pending-settings-context';
-import { isJvmRunningStatus, overlayPendingOnServer, PENDING_SAVE_MESSAGE } from '@/lib/pending-settings';
+import { isJvmRunningStatus, overlayPendingOnServer } from '@/lib/pending-settings';
+import { type AutoSaveStatus, useAutoSave } from '@/hooks/use-auto-save';
 
 /**
  * What saving `form` would write, so two forms that save the same compare equal.
@@ -38,6 +39,21 @@ const settingsFormKey = (directory: string, form: ServerSettingsForm) => {
 	const { sleep_enabled, sleep_idle_minutes, sleep_motd, ...saved } = payload;
 	return JSON.stringify(saved);
 };
+
+/**
+ * Every field the form saves (the folder and a jar to swap included), whatever
+ * the server's directory: equal keys mean the form holds no edit made since.
+ */
+const settingsEditKey = (form: ServerSettingsForm) => {
+	const { sleep_enabled, sleep_idle_minutes, sleep_motd, ...saved } = buildUpdateServerSettingsPayload('', form);
+	return JSON.stringify(saved);
+};
+
+const sameList = <T,>(left: readonly T[], right: readonly T[]) =>
+	left.length === right.length && left.every((item, index) => item === right[index]);
+
+const parentDirectory = (directory: string) =>
+	directory.slice(0, Math.max(directory.lastIndexOf('/'), directory.lastIndexOf('\\')) + 1);
 
 type EditServerSettingsContextValue = {
 	server: Server;
@@ -55,7 +71,10 @@ type EditServerSettingsContextValue = {
 	toggleSupportedTelemetry: (key: TelemetryKey, enabled: boolean) => void;
 	handleProviderJarDownloaded: (selection: DownloadedJarSelection) => void;
 	pickSwapJarFile: () => Promise<void>;
-	pickNewDirectory: () => Promise<void>;
+	/** Swaps in the jar at `path` now (staged while the server runs). */
+	swapJarFromPath: (path: string) => void;
+	/** Renames or moves the server folder to `directory` now. */
+	moveServerDirectory: (directory: string) => void;
 	providerCommandSupport: ReturnType<typeof getDefaultProviderCommandSupport>;
 	runCommandPreview: string;
 	javaResolution: JavaResolution;
@@ -65,6 +84,10 @@ type EditServerSettingsContextValue = {
 	/** The page is busy with something else (an action on the server): nothing may be edited. */
 	isBusy: boolean;
 	isSaving: boolean;
+	/** The form's auto-save, shown next to the page title. */
+	saveStatus: AutoSaveStatus;
+	/** Tries the form's failed save again. */
+	retrySave: () => void;
 	/** Offline or crashed. Renaming, moving and syncing mserve.json need it. */
 	isOffline: boolean;
 	/** A JVM runs: saves are staged and apply on the next start. */
@@ -104,7 +127,6 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 	const { updateServer } = useServers();
 	const { user } = useUser();
 	const { pending, refresh: refreshPending } = usePendingSettings();
-	const [isSaving, setIsSaving] = React.useState(false);
 	const [settingsError, setSettingsError] = React.useState<string | null>(null);
 	const [customFlagsDraft, setCustomFlagsDraft] = React.useState('');
 	const [jdkVersionsDraft, setJdkVersionsDraft] = React.useState('21');
@@ -123,45 +145,66 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 	const baselineRef = React.useRef(baselineForm);
 	baselineRef.current = baselineForm;
 	const [settingsForm, setSettingsForm] = React.useState<ServerSettingsForm>(baselineForm);
-	// The baseline the form was last reset to. Until the reset below catches up
+	// The baseline the form was last synced to. Until the effect below catches up
 	// with a new baseline (pending settings loading in, a save), the form still
 	// holds the old one, which is no unsaved edit.
 	const [resetBaselineKey, setResetBaselineKey] = React.useState<string | null>(null);
 
+	const formKey = React.useMemo(
+		() => settingsFormKey(server.directory, settingsForm),
+		[server.directory, settingsForm],
+	);
+	const formRef = React.useRef(settingsForm);
+	formRef.current = settingsForm;
+	// The edits of the baseline last synced and of the last save sent: a form that
+	// still matches one of them has no edit the next baseline would wipe.
+	const syncedEditKeyRef = React.useRef<string | null>(null);
+	const sentEditKeyRef = React.useRef<string | null>(null);
+
 	const serverId = server.id;
-	const unsavedToastId = React.useMemo(() => `server-settings-unsaved-${serverId}`, [serverId]);
 	const providerCommandSupport = React.useMemo(
 		() => getDefaultProviderCommandSupport(settingsForm.provider.name),
 		[settingsForm.provider.name],
 	);
 	const isOffline = isStoppedStatus(server.status);
 	const isJvmRunning = isJvmRunningStatus(server.status);
-	// Edits save in every state: while a JVM runs they are staged for the next start.
-	const isFormLocked = Boolean(disabled || isSaving);
+	// Edits save in every state: while a JVM runs they are staged for the next
+	// start. A save in progress doesn't lock the form, which would take the focus
+	// from the field being typed in.
+	const isFormLocked = Boolean(disabled);
 
-	const hasUnsavedChanges = React.useMemo(
-		() => resetBaselineKey === baselineKey && settingsFormKey(server.directory, settingsForm) !== baselineKey,
-		[baselineKey, resetBaselineKey, server.directory, settingsForm],
-	);
+	const hasUnsavedChanges = resetBaselineKey === baselineKey && formKey !== baselineKey;
 
 	const resetToBaseline = React.useCallback(() => {
 		const baseline = baselineRef.current;
 		setSettingsForm(baseline);
-		setCustomFlagsDraft(formatCustomFlagsInput(baseline.custom_flags));
-		setJdkVersionsDraft(baseline.provider.jdk_versions.join(', '));
+		// A draft that already reads as the baseline keeps its text: a save landing
+		// mid-typing must not eat the newline or comma just typed.
+		setCustomFlagsDraft((draft) =>
+			sameList(parseCustomFlagsInput(draft), baseline.custom_flags)
+				? draft
+				: formatCustomFlagsInput(baseline.custom_flags),
+		);
+		setJdkVersionsDraft((draft) =>
+			sameList(parseJdkVersions(draft), baseline.provider.jdk_versions)
+				? draft
+				: baseline.provider.jdk_versions.join(', '),
+		);
 		setSettingsError(null);
 	}, []);
 
+	// A new baseline (a save landing, pending settings changing, a sync from disk)
+	// replaces the form, unless it holds edits made since, which save next.
 	React.useEffect(() => {
-		resetToBaseline();
+		const editKey = settingsEditKey(formRef.current);
+		const hasNewerEdits =
+			syncedEditKeyRef.current !== null &&
+			editKey !== syncedEditKeyRef.current &&
+			editKey !== sentEditKeyRef.current;
+		syncedEditKeyRef.current = settingsEditKey(baselineRef.current);
+		if (!hasNewerEdits) resetToBaseline();
 		setResetBaselineKey(baselineKey);
 	}, [baselineKey, resetToBaseline]);
-
-	React.useEffect(() => {
-		return () => {
-			toast.dismiss(unsavedToastId);
-		};
-	}, [unsavedToastId]);
 
 	const updateSettingsField = React.useCallback(
 		<K extends keyof ServerSettingsForm>(key: K, value: ServerSettingsForm[K]) => {
@@ -195,88 +238,45 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 		[updateProvider],
 	);
 
-	const pickSwapJarFile = React.useCallback(async () => {
-		try {
-			const selected = await openDialog({
-				directory: false,
-				multiple: false,
-				filters: [{ extensions: ['jar'], name: 'Jar Files' }],
-				title: 'Choose jar file to swap with server jar',
-			});
-
-			if (typeof selected === 'string') {
-				updateSettingsField('jar_swap_path', selected);
-				setSettingsError(null);
-			}
-		} catch (err) {
-			const message = getErrorMessage(err, 'Could not open file picker.');
-			setSettingsError(message);
-		}
-	}, [updateSettingsField]);
-
-	const handleProviderJarDownloaded = React.useCallback(
-		(selection: DownloadedJarSelection) => {
-			// The downloaded jar is swapped into the server directory, which keeps
-			// the existing jar filename — only the contents and provider metadata
-			// (version, jdk, stability, …) change.
-			updateSettingsField('jar_swap_path', selection.filePath);
-			updateProvider((prev) => ({ ...selection.provider, file: prev.file }));
-			setJdkVersionsDraft(selection.provider.jdk_versions.join(', '));
-			setSettingsError(null);
-			toast.success(`Selected ${selection.selectionLabel}. Save to apply the update.`);
-		},
-		[updateProvider, updateSettingsField],
-	);
-
-	const pickNewDirectory = React.useCallback(async () => {
-		try {
-			const selected = await openDialog({
-				directory: true,
-				multiple: false,
-				title: 'Choose new server directory location',
-			});
-
-			if (typeof selected === 'string') {
-				updateSettingsField('new_directory', selected);
-				setSettingsError(null);
-			}
-		} catch (err) {
-			const message = getErrorMessage(err, 'Could not open directory picker.');
-			setSettingsError(message);
-		}
-	}, [updateSettingsField]);
-
-	const handleResetSettingsForm = React.useCallback(() => {
-		resetToBaseline();
-		toast.dismiss(unsavedToastId);
-	}, [resetToBaseline, unsavedToastId]);
-
-	const handleSaveSettings = React.useCallback(async () => {
-		if (isFormLocked) return;
-
+	const saveSettings = React.useCallback(async () => {
 		// Automatic stays automatic (empty java_installation). The runtime is
 		// resolved at start time from the live compatibility matrix + detected
 		// runtimes, so there's no need to bake a path in here.
-		const payload = buildUpdateServerSettingsPayload(server.directory, settingsForm);
+		const form = formRef.current;
+		const payload = buildUpdateServerSettingsPayload(server.directory, form);
 		payload.new_directory = resolveNewDirectory(payload, server.directory);
+		const movesFolder = Boolean(payload.new_directory);
+		const swapsJar = Boolean(payload.jar_swap_path?.trim());
 
 		setSettingsError(null);
-		setIsSaving(true);
+		sentEditKeyRef.current = settingsEditKey(form);
+		// Clears what this save carried out (the jar to swap, the folder to move
+		// to), but not one asked for again while it ran: that one saves next.
+		const settleExplicitFields = (directory: string) => {
+			const settled = { ...form, jar_swap_path: '', new_directory: directory };
+			sentEditKeyRef.current = settingsEditKey(settled);
+			setSettingsForm((prev) => ({
+				...prev,
+				jar_swap_path: prev.jar_swap_path === form.jar_swap_path ? '' : prev.jar_swap_path,
+				new_directory: prev.new_directory === form.new_directory ? directory : prev.new_directory,
+			}));
+		};
 		try {
-			const savePromise = invoke<UpdateServerSettingsResult>('update_server_settings', { payload });
-			toast.promise(savePromise, {
-				loading: 'Saving server settings...',
-				success: (result) => (result.staged ? PENDING_SAVE_MESSAGE : 'Server settings updated'),
-				error: (err) => getErrorMessage(err, 'Failed to update server settings.'),
-			});
-			const result = await savePromise;
+			const result = await invoke<UpdateServerSettingsResult>('update_server_settings', { payload });
 			// Staged, or (saved directly) the pending set applied first: the
-			// baseline the form resets to changes either way.
+			// baseline the form syncs to changes either way.
 			await refreshPending();
 
+			// Renaming, moving and swapping are actions the user asked for: say they happened.
+			if (swapsJar) {
+				toast.success(result.staged ? 'The new jar is swapped in on the next start.' : 'Server jar swapped.');
+			} else if (movesFolder) {
+				const renamed = parentDirectory(result.directory) === parentDirectory(server.directory);
+				toast.success(renamed ? 'Server renamed.' : 'Server folder moved.');
+			}
+
 			if (result.staged) {
-				setSettingsForm((prev) => ({ ...prev, jar_swap_path: '' }));
-				toast.dismiss(unsavedToastId);
+				settleExplicitFields(form.new_directory);
 				return;
 			}
 
@@ -300,63 +300,86 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 				telemetry_port: result.telemetryPort,
 			});
 
-			setSettingsForm((prev) => ({
-				...prev,
-				jar_swap_path: '',
-				new_directory: result.directory,
-			}));
-			toast.dismiss(unsavedToastId);
+			settleExplicitFields(result.directory);
 			await onSaved?.();
 		} catch (err) {
 			const message = getErrorMessage(err, 'Failed to update server settings.');
 			setSettingsError(message);
-		} finally {
-			setIsSaving(false);
+			toast.error(message);
+			// A rename, move or swap that failed is not retried with every later
+			// edit, and a downloaded jar's version doesn't stay without its jar.
+			if (movesFolder || swapsJar) {
+				const baseline = baselineRef.current;
+				setSettingsForm((prev) => ({
+					...prev,
+					jar_swap_path: '',
+					new_directory: server.directory,
+					provider: swapsJar ? baseline.provider : prev.provider,
+				}));
+				if (swapsJar) setJdkVersionsDraft(baseline.provider.jdk_versions.join(', '));
+			}
+			throw err;
 		}
-	}, [
-		isFormLocked,
-		onSaved,
-		refreshPending,
-		server.directory,
-		serverId,
-		settingsForm,
-		unsavedToastId,
-		updateServer,
-	]);
+	}, [onSaved, refreshPending, server.directory, serverId, updateServer]);
 
-	React.useEffect(() => {
-		if (isFormLocked || !hasUnsavedChanges) {
-			toast.dismiss(unsavedToastId);
-			return;
+	const { status: saveStatus, flush, retry: retrySave } = useAutoSave({
+		changeKey: formKey,
+		isDirty: hasUnsavedChanges,
+		enabled: !isFormLocked,
+		save: saveSettings,
+		onAbandoned: (err) =>
+			toast.error(`Server settings were not saved. ${getErrorMessage(err, 'The change could not be saved.')}`),
+	});
+
+	const swapJarFromPath = React.useCallback(
+		(path: string) => {
+			const trimmed = path.trim();
+			if (!trimmed) return;
+			updateSettingsField('jar_swap_path', trimmed);
+			setSettingsError(null);
+			flush();
+		},
+		[flush, updateSettingsField],
+	);
+
+	const moveServerDirectory = React.useCallback(
+		(directory: string) => {
+			const trimmed = directory.trim();
+			if (!trimmed || trimmed === server.directory) return;
+			updateSettingsField('new_directory', trimmed);
+			setSettingsError(null);
+			flush();
+		},
+		[flush, server.directory, updateSettingsField],
+	);
+
+	const pickSwapJarFile = React.useCallback(async () => {
+		try {
+			const selected = await openDialog({
+				directory: false,
+				multiple: false,
+				filters: [{ extensions: ['jar'], name: 'Jar Files' }],
+				title: 'Choose jar file to swap with server jar',
+			});
+
+			if (typeof selected === 'string') swapJarFromPath(selected);
+		} catch (err) {
+			const message = getErrorMessage(err, 'Could not open file picker.');
+			setSettingsError(message);
 		}
+	}, [swapJarFromPath]);
 
-		toast('You have unsaved changes', {
-			id: unsavedToastId,
-			duration: Number.POSITIVE_INFINITY,
-			dismissible: false,
-			style: {
-				'--width': 'min(32rem, calc(100vw - 2rem))',
-			} as React.CSSProperties,
-			action: (
-				<div className='ml-auto flex items-center gap-2'>
-					<Button type='button' variant='destructive-secondary' onClick={handleResetSettingsForm}>
-						<Trash className='size-4' /> Reset
-					</Button>
-					<Button type='button' onClick={handleSaveSettings}>
-						{isSaving ? <Loader className='animate-spin size-4' /> : <Save className='size-4' />}
-						{isSaving ? 'Saving...' : 'Save properties'}
-					</Button>
-				</div>
-			),
-		});
-	}, [
-		handleResetSettingsForm,
-		handleSaveSettings,
-		hasUnsavedChanges,
-		isFormLocked,
-		isSaving,
-		unsavedToastId,
-	]);
+	const handleProviderJarDownloaded = React.useCallback(
+		(selection: DownloadedJarSelection) => {
+			// The downloaded jar is swapped into the server directory, which keeps
+			// the existing jar filename: only the contents and provider metadata
+			// (version, jdk, stability, …) change. Both save together, now.
+			updateProvider((prev) => ({ ...selection.provider, file: prev.file }));
+			setJdkVersionsDraft(selection.provider.jdk_versions.join(', '));
+			swapJarFromPath(selection.filePath);
+		},
+		[swapJarFromPath, updateProvider],
+	);
 
 	const javaResolution = React.useMemo(
 		() =>
@@ -402,7 +425,8 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 		toggleSupportedTelemetry,
 		handleProviderJarDownloaded,
 		pickSwapJarFile,
-		pickNewDirectory,
+		swapJarFromPath,
+		moveServerDirectory,
 		providerCommandSupport,
 		runCommandPreview,
 		javaResolution,
@@ -410,12 +434,21 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 		settingsError,
 		isFormLocked,
 		isBusy: Boolean(disabled),
-		isSaving,
+		isSaving: saveStatus === 'saving',
+		saveStatus,
+		retrySave: () => void retrySave(),
 		isOffline,
 		isJvmRunning,
 		baselineForm,
 		onManualSync,
 	};
 
-	return <EditServerSettingsContext.Provider value={value}>{children}</EditServerSettingsContext.Provider>;
+	return (
+		<EditServerSettingsContext.Provider value={value}>
+			{/* Leaving a field saves what was typed in it. */}
+			<div className='contents' onBlur={flush}>
+				{children}
+			</div>
+		</EditServerSettingsContext.Provider>
+	);
 };

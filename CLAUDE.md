@@ -109,6 +109,14 @@ the **run-debug** skill.
   server changed it since). `start_server_internal` applies the set before it reads
   mserve.json, and a direct save applies it first. The Settings tab shows the
   pending values with a "Pending" badge (`components/pending-settings/`).
+- **Settings auto-save, no Save buttons:** server settings, the config-file
+  editors and the backup settings sheet save each change through
+  `hooks/use-auto-save.ts`: controls at once, typed fields after a pause or on
+  blur (player-list rows and backup limits on blur only), never two saves at once,
+  status shown by `components/auto-save/auto-save-indicator.tsx` next to the page
+  title instead of success toasts. Renaming, moving the folder and swapping the
+  jar stay explicit buttons. A save must not lock the fields or overwrite what
+  was typed while it ran. New settings use the hook rather than a Save button.
 - **RCON is auto-provisioned:** on start, mserve writes `enable-rcon=true` + a
   random port and 24-char password into `server.properties`. The server binds RCON
   like the game port (`server-ip`, or all interfaces), so it is LAN-reachable and

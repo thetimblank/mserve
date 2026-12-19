@@ -13,9 +13,10 @@ const PlainTextConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 	const [originalContent, setOriginalContent] = React.useState('');
 
 	const isDirty = content !== originalContent;
-	const { isLoading, isLocked, isPending, error, setError, reload } = useManagedConfigFile({
+	const { isLoading, isLocked, isPending, error, setError, reload, flush, retry, status } = useManagedConfigFile({
 		...props,
 		isDirty,
+		snapshot: content,
 		applyContent: (loaded) => {
 			setContent(loaded);
 			setOriginalContent(loaded);
@@ -24,12 +25,17 @@ const PlainTextConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 			validatePlainTextContent(content, definition.format);
 			return content;
 		},
-		resetValues: () => setContent(originalContent),
 	});
 
 	return (
 		<div className='space-y-6'>
-			<EditorHeader isDirty={isDirty} onReload={reload} disabled={isLocked} pending={isPending} />
+			<EditorHeader
+				status={status}
+				onRetry={() => void retry()}
+				onReload={reload}
+				disabled={isLocked}
+				pending={isPending}
+			/>
 			<NetworkingDisclaimer definition={definition} />
 			{isLoading ? (
 				<LoadingFileContents />
@@ -41,6 +47,7 @@ const PlainTextConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 						setContent(event.target.value);
 						setError(null);
 					}}
+					onBlur={flush}
 					disabled={isLocked}
 					spellCheck={false}
 				/>

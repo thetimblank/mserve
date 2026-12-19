@@ -113,12 +113,11 @@ describe('SleepModeSettingsSection', () => {
 		expect(screen.getByRole('button', { name: 'Add a server icon' })).toBeDisabled();
 	});
 
-	it('saves the sleep settings directly, also with auto sleep off', async () => {
+	it('saves the sleep settings as soon as they change, also with auto sleep off', async () => {
 		context.server = makeServer({ status: 'online' });
 		renderSection();
 
 		fireEvent.click(screen.getByRole('radio', { name: '30 minutes' }));
-		fireEvent.click(await screen.findByRole('button', { name: /Save sleep settings/ }));
 
 		await waitFor(() =>
 			expect(invokeMock).toHaveBeenCalledWith('set_server_sleep_settings', {

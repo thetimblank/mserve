@@ -28,9 +28,10 @@ const VelocityTomlEditor: React.FC<ServerConfigFileEditorProps> = (props) => {
 		[featuredKeySet, root],
 	);
 
-	const { isLocked, isPending, error, setError, reload } = useManagedConfigFile({
+	const { isLocked, isPending, error, setError, reload, flush, retry, status } = useManagedConfigFile({
 		...props,
 		isDirty,
+		snapshot: values,
 		applyContent: (loaded) => {
 			const nextState = parseVelocityEditorState(loaded, definition);
 			setContent(loaded);
@@ -47,7 +48,6 @@ const VelocityTomlEditor: React.FC<ServerConfigFileEditorProps> = (props) => {
 				featuredKeySet,
 				definition,
 			}),
-		resetValues: () => setValues(originalValues),
 	});
 
 	const updateValue = React.useCallback(
@@ -59,8 +59,14 @@ const VelocityTomlEditor: React.FC<ServerConfigFileEditorProps> = (props) => {
 	);
 
 	return (
-		<div className='space-y-8'>
-			<EditorHeader isDirty={isDirty} onReload={reload} disabled={isLocked} pending={isPending} />
+		<div className='space-y-8' onBlur={flush}>
+			<EditorHeader
+				status={status}
+				onRetry={() => void retry()}
+				onReload={reload}
+				disabled={isLocked}
+				pending={isPending}
+			/>
 			<NetworkingDisclaimer definition={definition} />
 			<AdvancedModeDisclaimer />
 			<FeaturedPropertyFields
