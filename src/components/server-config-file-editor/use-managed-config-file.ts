@@ -10,8 +10,11 @@ import { useUnsavedChangesToast } from './use-unsaved-changes-toast';
 type UseManagedConfigFileOptions = ServerConfigFileEditorProps & {
 	/** Loads file content into the editor's state. Throw to report unreadable content. */
 	applyContent: (content: string) => void;
-	/** The text to write. Throw to report a validation error instead of saving. */
-	buildContent: () => string;
+	/**
+	 * The text to write. Throw (or reject) to report a validation error instead of
+	 * saving. It may be async, e.g. to look up data the file needs.
+	 */
+	buildContent: () => string | Promise<string>;
 	isDirty: boolean;
 	/** Puts the editor's state back to what was last loaded. */
 	resetValues: () => void;
@@ -84,7 +87,7 @@ export const useManagedConfigFile = ({
 		setError(null);
 		setIsSaving(true);
 		try {
-			const content = callbacksRef.current.buildContent();
+			const content = await callbacksRef.current.buildContent();
 			const result = await writeManagedConfigFile(serverDirectory, fileName, content, loadedContentRef.current);
 			loadContent(result.content);
 			if (result.warning) {

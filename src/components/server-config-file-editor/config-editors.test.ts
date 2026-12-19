@@ -1,7 +1,16 @@
 import * as TOML from '@iarna/toml';
 import { describe, expect, it } from 'vitest';
 import { getManagedServerConfigFileDefinitions, type ManagedServerConfigFileDefinition } from '@/lib/server-config-files';
-import { inferJsonColumns, jsonColumnDefaultValue, validateJsonRecords } from './json-config';
+import {
+	applyResolvedProfiles,
+	buildNewJsonRowValues,
+	findRowsNeedingProfiles,
+	formatMinecraftDate,
+	inferJsonColumns,
+	jsonColumnDefaultValue,
+	parseOpPermissionLevel,
+	validateJsonRecords,
+} from './json-config';
 import { parsePropertiesMap } from './properties-config';
 import { validatePlainTextContent } from './text-validation';
 import { createVelocityTomlContent, parseVelocityEditorState } from './toml-config';
@@ -43,6 +52,74 @@ describe('JSON list files', () => {
 		expect(() => validateJsonRecords('banned-ips.json', [{ ip: '1.2.3.4' }])).not.toThrow();
 		// Rows the user didn't touch aren't checked.
 		expect(() => validateJsonRecords('whitelist.json', [{ name: 'Steve' }], () => false)).not.toThrow();
+	});
+});
+
+describe('JSON player lists: add by name', () => {
+	const NOTCH = '069a79f4-44e9-4726-a5be-fca90e38aaf5';
+
+	it('reads op-permission-level, defaulting to 4', () => {
+		expect(parseOpPermissionLevel('op-permission-level=2\n')).toBe(2);
+		expect(parseOpPermissionLevel('op-permission-level=\n')).toBe(4);
+		expect(parseOpPermissionLevel('op-permission-level=9\n')).toBe(4);
+		expect(parseOpPermissionLevel(null)).toBe(4);
+	});
+
+	it('fills ops and ban defaults for a new row', () => {
+		const ops = buildNewJsonRowValues('ops.json', inferJsonColumns([], 'ops.json'), { opPermissionLevel: 3 });
+		expect(ops).toMatchObject({ uuid: '', name: '', level: '3', bypassesPlayerLimit: 'false' });
+
+		const now = new Date(2026, 11, 18, 9, 5, 7);
+		const ban = buildNewJsonRowValues('banned-players.json', inferJsonColumns([], 'banned-players.json'), { now });
+		expect(ban).toMatchObject({
+			created: formatMinecraftDate(now),
+			source: 'mserve',
+			expires: 'forever',
+			reason: 'Banned by an operator.',
+		});
+		expect(formatMinecraftDate(now)).toMatch(/^2026-12-18 09:05:07 [+-]\d{4}$/);
+	});
+
+	it('looks up new rows without a UUID and renamed rows, not untouched or hand-filled ones', () => {
+		const original = new Map([
+			['kept', { uuid: NOTCH, name: 'Notch' }],
+			['renamed', { uuid: NOTCH, name: 'Notch' }],
+		]);
+		const rows = [
+			{ id: 'kept', values: { uuid: NOTCH, name: 'Notch' } },
+			{ id: 'renamed', values: { uuid: NOTCH, name: 'jeb_' } },
+			{ id: 'new', values: { uuid: '', name: ' Steve ' } },
+			{ id: 'typed', values: { uuid: NOTCH, name: 'Alex' } },
+			{ id: 'blank', values: { uuid: '', name: '' } },
+		];
+		const { requests, missingName } = findRowsNeedingProfiles('whitelist.json', rows, original);
+		expect(requests).toEqual([
+			{ rowId: 'renamed', name: 'jeb_' },
+			{ rowId: 'new', name: 'Steve' },
+		]);
+		expect(missingName).toEqual(['blank']);
+		expect(findRowsNeedingProfiles('banned-ips.json', rows, original).requests).toEqual([]);
+	});
+
+	it('applies found profiles and reports the rest per row', () => {
+		const rows = [
+			{ id: 'a', values: { uuid: '', name: 'notch' } },
+			{ id: 'b', values: { uuid: '', name: 'ghost' } },
+		];
+		const { rows: next, errors } = applyResolvedProfiles(
+			rows,
+			[
+				{ rowId: 'a', name: 'notch' },
+				{ rowId: 'b', name: 'ghost' },
+			],
+			[
+				{ query: 'notch', status: 'found', name: 'Notch', uuid: NOTCH, source: 'usercache', error: null },
+				{ query: 'ghost', status: 'lookup-failed', name: null, uuid: null, source: null, error: 'Offline.' },
+			],
+		);
+		expect(next[0].values).toEqual({ uuid: NOTCH, name: 'Notch' });
+		expect(next[1]).toBe(rows[1]);
+		expect(errors).toEqual({ b: 'Offline.' });
 	});
 });
 
