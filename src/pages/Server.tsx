@@ -356,6 +356,7 @@ const Server: React.FC = () => {
 						items={server.worlds}
 						onChanged={syncServerContents}
 						disabled={isContentLocked}
+						onOpenExportSettings={() => navigate('/settings#data')}
 					/>
 				)}
 				{activeTab === 'datapacks' && providerCapabilities.kind !== 'proxy' && (

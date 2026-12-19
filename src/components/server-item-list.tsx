@@ -19,6 +19,7 @@ import { ReplaceWorldsDialog } from './server-item-list/replace-worlds-dialog';
 import { ServerItemCard } from './server-item-list/server-item-card';
 import type { Item, ItemType } from './server-item-list/types';
 import { useServerItemUpload } from './server-item-list/use-server-item-upload';
+import { useWorldExport } from './server-item-list/use-world-export';
 
 type ServerItemListProps = {
 	type: ItemType;
@@ -36,6 +37,8 @@ type ServerItemListProps = {
 	onDeleteItem?: (item: Item, type: ItemType) => Promise<void> | void;
 	onUninstallItem?: (item: Item, type: ItemType) => Promise<void> | void;
 	onExportItem?: (item: Item, type: ItemType) => Promise<void> | void;
+	/** Opens Settings > Data & storage, linked from the error when the export folder is gone. */
+	onOpenExportSettings?: () => void;
 };
 
 const STATUS_OPTIONS = [
@@ -73,7 +76,9 @@ const ServerItemList: React.FC<ServerItemListProps> = ({
 	onDeleteItem,
 	onUninstallItem,
 	onExportItem,
+	onOpenExportSettings,
 }) => {
+	const { folderName: exportFolderName, exportWorld } = useWorldExport(serverDirectory, onOpenExportSettings);
 	const [query, setQuery] = React.useState<ServerItemQuery>(DEFAULT_SERVER_ITEM_QUERY);
 	const [busyFile, setBusyFile] = React.useState<string | null>(null);
 	const filtered = React.useMemo(() => filterServerItems(items, query), [items, query]);
@@ -178,31 +183,13 @@ const ServerItemList: React.FC<ServerItemListProps> = ({
 
 		try {
 			// Hold the busy lock until the export finishes.
-			await toast
-				.promise(
-					(async () => {
-						if (onExportItem) {
-							await onExportItem(item, type);
-						} else {
-							await invoke<{ path: string }>('export_server_world', {
-								payload: {
-									directory: serverDirectory,
-									itemType: type,
-									file: item.file,
-								},
-							});
-						}
-						return { name: item.file };
-					})(),
-					{
-						loading: 'Loading...',
-						success: (data) => `${data.name} has been exported to your downloads!`,
-						error: (err) => getErrorMessage(err, 'Failed to export item.'),
-					},
-				)
-				.unwrap();
-		} catch {
-			// Already surfaced by the toast.
+			if (onExportItem) {
+				await onExportItem(item, type);
+			} else {
+				await exportWorld(item);
+			}
+		} catch (err) {
+			toast.error(getErrorMessage(err, 'Failed to export item.'));
 		} finally {
 			setBusyFile(null);
 		}
@@ -295,6 +282,7 @@ const ServerItemList: React.FC<ServerItemListProps> = ({
 								isBusy={busyFile === item.file}
 								onToggleActive={handleToggleActive}
 								onExport={handleExport}
+								exportFolderName={exportFolderName}
 								onUninstall={handleUninstall}
 								onDelete={handleDelete}
 							/>

@@ -147,6 +147,7 @@ pub fn run() {
             delete_server_item,
             uninstall_server_item,
             export_server_world,
+            get_default_export_dir,
             create_server_backup,
             update_server_settings,
             update_server_backup_settings,

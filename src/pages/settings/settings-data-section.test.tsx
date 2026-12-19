@@ -1,0 +1,61 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { UserProvider } from '@/data/user';
+import SettingsDataSection from './settings-data-section';
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(async () => null) }));
+
+const STORAGE_KEY = 'mserve.user.v1';
+
+const renderSection = (stored: object = {}) => {
+	localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+	return render(
+		<UserProvider>
+			<SettingsDataSection onClearAllData={() => {}} canClearAllData />
+		</UserProvider>,
+	);
+};
+
+const storedExportFolder = () => JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}').export_folder;
+
+afterEach(() => {
+	localStorage.clear();
+});
+
+describe('SettingsDataSection export folder', () => {
+	it('starts empty (Downloads) with Reset disabled', async () => {
+		renderSection();
+		const input = await screen.findByLabelText('Export folder');
+		expect(input).toHaveValue('');
+		expect(screen.getByRole('button', { name: 'Reset to Downloads' })).toBeDisabled();
+	});
+
+	it('saves a typed folder on blur', async () => {
+		renderSection();
+		const input = await screen.findByLabelText('Export folder');
+		fireEvent.change(input, { target: { value: '  D:\\Exports ' } });
+		fireEvent.blur(input);
+
+		await waitFor(() => expect(storedExportFolder()).toBe('D:\\Exports'));
+	});
+
+	it('saves the folder picked with Browse', async () => {
+		vi.mocked(openDialog).mockResolvedValueOnce('/home/you/worlds');
+		renderSection();
+		fireEvent.click(await screen.findByRole('button', { name: 'Browse for export folder' }));
+
+		await waitFor(() => expect(storedExportFolder()).toBe('/home/you/worlds'));
+		expect(screen.getByLabelText('Export folder')).toHaveValue('/home/you/worlds');
+	});
+
+	it('Reset goes back to the Downloads folder', async () => {
+		renderSection({ export_folder: '/home/you/worlds' });
+		const reset = await screen.findByRole('button', { name: 'Reset to Downloads' });
+		await waitFor(() => expect(reset).toBeEnabled());
+		fireEvent.click(reset);
+
+		await waitFor(() => expect(storedExportFolder()).toBeNull());
+		expect(screen.getByLabelText('Export folder')).toHaveValue('');
+	});
+});
