@@ -10,9 +10,12 @@ import { cn, getErrorMessage } from '@/lib/utils';
 import MotdEditor from '@/components/motd-editor';
 import { DurationPicker } from '@/components/duration-picker';
 import { ServerIconTile } from '@/components/server-icon-tile';
-import { useUnsavedChangesToast } from '@/components/server-config-file-editor/use-unsaved-changes-toast';
+import { AutoSaveIndicator } from '@/components/auto-save/auto-save-indicator';
+import { useAutoSave } from '@/hooks/use-auto-save';
 import { SettingsRow, SettingsRows } from '../settings/settings-row';
 import { useEditServerSettings } from './context';
+
+type SleepSettings = { sleep_enabled: boolean; sleep_idle_minutes: number; sleep_motd: string };
 
 /** What the sleeping server shows when its MOTD is cleared (the backend does the same). */
 const storedSleepMotd = (editorValue: string) => {
@@ -35,39 +38,47 @@ export const SleepModeSettingsSection: React.FC = () => {
 	const [enabled, setEnabled] = React.useState(server.sleep_enabled);
 	const [idleMinutes, setIdleMinutes] = React.useState(server.sleep_idle_minutes);
 	const [motd, setMotd] = React.useState(() => getEditableLiteralMotdValue(server.sleep_motd));
-	const [isSaving, setIsSaving] = React.useState(false);
 
 	const { id: serverId, directory } = server;
 	const savedEnabled = server.sleep_enabled;
 	const savedIdleMinutes = server.sleep_idle_minutes;
 	const savedMotd = server.sleep_motd;
 	const isSleeping = server.status === 'sleeping';
+	// What our last save wrote: when the saved values become that, the fields
+	// already show it (or something typed since, which saves next).
+	const lastSentRef = React.useRef<SleepSettings | null>(null);
 
-	// Follow the saved values when they change underneath (a sync from disk, or
-	// our own save landing).
+	// Follow the saved values when they change underneath (a sync from disk).
+	// A field that already reads as the saved value keeps its text.
 	React.useEffect(() => {
+		const sent = lastSentRef.current;
+		if (
+			sent &&
+			sent.sleep_enabled === savedEnabled &&
+			sent.sleep_idle_minutes === savedIdleMinutes &&
+			sent.sleep_motd === savedMotd
+		) {
+			// Our own save landing, once: a later change to the same values is followed.
+			lastSentRef.current = null;
+			return;
+		}
 		setEnabled(savedEnabled);
 		setIdleMinutes(savedIdleMinutes);
-		setMotd(getEditableLiteralMotdValue(savedMotd));
+		setMotd((current) => (storedSleepMotd(current) === savedMotd ? current : getEditableLiteralMotdValue(savedMotd)));
 	}, [savedEnabled, savedIdleMinutes, savedMotd]);
 
+	const next: SleepSettings = {
+		sleep_enabled: enabled,
+		sleep_idle_minutes: Math.max(1, idleMinutes),
+		sleep_motd: storedSleepMotd(motd),
+	};
 	const isDirty =
-		enabled !== savedEnabled || idleMinutes !== savedIdleMinutes || storedSleepMotd(motd) !== savedMotd;
+		next.sleep_enabled !== savedEnabled ||
+		next.sleep_idle_minutes !== savedIdleMinutes ||
+		next.sleep_motd !== savedMotd;
 
-	const reset = React.useCallback(() => {
-		setEnabled(savedEnabled);
-		setIdleMinutes(savedIdleMinutes);
-		setMotd(getEditableLiteralMotdValue(savedMotd));
-	}, [savedEnabled, savedIdleMinutes, savedMotd]);
-
-	const save = React.useCallback(async () => {
-		if (isBusy) return;
-		const next = {
-			sleep_enabled: enabled,
-			sleep_idle_minutes: Math.max(1, idleMinutes),
-			sleep_motd: storedSleepMotd(motd),
-		};
-		setIsSaving(true);
+	const save = async () => {
+		lastSentRef.current = next;
 		try {
 			await invoke('set_server_sleep_settings', {
 				directory,
@@ -80,70 +91,72 @@ export const SleepModeSettingsSection: React.FC = () => {
 			updateSettingsField('sleep_enabled', next.sleep_enabled);
 			updateSettingsField('sleep_idle_minutes', next.sleep_idle_minutes);
 			updateSettingsField('sleep_motd', next.sleep_motd);
-			toast.success(
-				isSleeping
-					? 'Sleep settings saved. They apply the next time the server sleeps.'
-					: 'Sleep settings saved.',
-			);
 		} catch (err) {
 			toast.error(getErrorMessage(err, 'Could not save the sleep settings.'));
-		} finally {
-			setIsSaving(false);
+			throw err;
 		}
-	}, [directory, enabled, idleMinutes, isBusy, isSleeping, motd, serverId, updateServer, updateSettingsField]);
+	};
 
-	useUnsavedChangesToast({
-		toastId: `sleep-settings-${serverId}`,
+	const { status, flush, retry } = useAutoSave({
+		changeKey: `${next.sleep_enabled}|${next.sleep_idle_minutes}|${next.sleep_motd}`,
 		isDirty,
-		isLocked: isBusy,
-		isSaving,
-		onReset: reset,
-		onSave: save,
-		saveLabel: 'Save sleep settings',
+		enabled: !isBusy,
+		save,
+		onAbandoned: (err) =>
+			toast.error(`The sleep settings were not saved. ${getErrorMessage(err, 'The change could not be saved.')}`),
 	});
 
 	return (
-		<SettingsRows
-			aria-disabled={isBusy}
-			className={cn('transition-opacity', isBusy && 'pointer-events-none opacity-50')}>
-			<SettingsRow
-				title='Sleep when no one is playing'
-				htmlFor='edit-sleep-enabled'
-				description='After the server sits empty for a while, mserve stops it to free up memory and holds its port. Players still see it in their server list, and it boots back up the moment someone tries to join. Sleep state is in-memory, so it resets if mserve is closed.'
-				control={
-					<Checkbox
-						id='edit-sleep-enabled'
-						checked={enabled}
-						disabled={isBusy}
-						onCheckedChange={(checked) => setEnabled(typeof checked === 'boolean' ? checked : false)}
-					/>
-				}
-			/>
-
-			<SettingsRow
-				title={<span id='sleep-idle-label'>Idle time before sleeping</span>}
-				description='How long the server stays empty before it goes to sleep.'>
-				<DurationPicker
-					aria-labelledby='sleep-idle-label'
-					value={idleMinutes}
-					presets={SLEEP_IDLE_PRESETS_MINUTES}
-					min={1}
-					disabled={isBusy}
-					onValueChange={setIdleMinutes}
+		<>
+			<AutoSaveIndicator status={status} onRetry={() => void retry()} />
+			{isSleeping && (
+				<p className='mb-6 text-sm text-muted-foreground'>
+					The server is asleep: changes apply the next time it sleeps.
+				</p>
+			)}
+			<SettingsRows
+				aria-disabled={isBusy}
+				onBlur={flush}
+				className={cn('transition-opacity', isBusy && 'pointer-events-none opacity-50')}>
+				<SettingsRow
+					title='Sleep when no one is playing'
+					htmlFor='edit-sleep-enabled'
+					description='After the server sits empty for a while, mserve stops it to free up memory and holds its port. Players still see it in their server list, and it boots back up the moment someone tries to join. Sleep state is in-memory, so it resets if mserve is closed.'
+					control={
+						<Checkbox
+							id='edit-sleep-enabled'
+							checked={enabled}
+							disabled={isBusy}
+							onCheckedChange={(checked) => setEnabled(typeof checked === 'boolean' ? checked : false)}
+						/>
+					}
 				/>
-			</SettingsRow>
 
-			<MotdEditor
-				label='Sleeping server list message (MOTD)'
-				description='Shown in the multiplayer list while the server is asleep, next to the server icon. Used whenever the server sleeps, automatically or when you press Sleep.'
-				title={server.name}
-				icon={<ServerIconTile directory={directory} disabled={isBusy} />}
-				value={motd}
-				onChange={setMotd}
-				format='legacy'
-				advancedMode={isAdvanced}
-				disabled={isBusy}
-			/>
-		</SettingsRows>
+				<SettingsRow
+					title={<span id='sleep-idle-label'>Idle time before sleeping</span>}
+					description='How long the server stays empty before it goes to sleep.'>
+					<DurationPicker
+						aria-labelledby='sleep-idle-label'
+						value={idleMinutes}
+						presets={SLEEP_IDLE_PRESETS_MINUTES}
+						min={1}
+						disabled={isBusy}
+						onValueChange={setIdleMinutes}
+					/>
+				</SettingsRow>
+
+				<MotdEditor
+					label='Sleeping server list message (MOTD)'
+					description='Shown in the multiplayer list while the server is asleep, next to the server icon. Used whenever the server sleeps, automatically or when you press Sleep.'
+					title={server.name}
+					icon={<ServerIconTile directory={directory} disabled={isBusy} />}
+					value={motd}
+					onChange={setMotd}
+					format='legacy'
+					advancedMode={isAdvanced}
+					disabled={isBusy}
+				/>
+			</SettingsRows>
+		</>
 	);
 };

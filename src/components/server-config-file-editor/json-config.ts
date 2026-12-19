@@ -355,6 +355,10 @@ export const createJsonRows = (records: JsonRecord[], columns: JsonColumn[]): Js
 		values: stringifyJsonRow(record, columns),
 	}));
 
+/** A row with no player or IP in it yet (a new row before anything is typed). */
+export const isBlankJsonRow = (row: JsonRow) =>
+	!['name', 'uuid', 'ip'].some((key) => (row.values[key] ?? '').trim().length > 0);
+
 export const areJsonRowsEqual = (left: JsonRow[], right: JsonRow[]) => {
 	if (left.length !== right.length) return false;
 

@@ -137,13 +137,6 @@ alerts, so players without GitHub can report bugs. Security notes:
   sent. Release builds need `VITE_SENTRY_DSN` set as a CI secret; builds without it
   fall back to the GitHub link.
 
-**Autosave for settings and config files.** Save changes as they're made instead of
-through a Save button and an "unsaved changes" toast. That would make an "unsaved
-changes" warning redundant. Today there is no such warning: switching settings sections
-or tabs with unsaved edits discards them without asking (the toast closes since BUG-010,
-and the MOTD section always worked this way). Autosave needs a plan for settings that
-can't change while the server runs (see the "dont lock server settings" item above).
-
 **IPv6 address for advanced users.** Show the public IPv6 as a secondary address.
 IPv4 stays primary: about half of internet connections still lack IPv6, and Windows
 rotates temporary IPv6 addresses.

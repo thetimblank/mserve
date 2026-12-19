@@ -1,4 +1,6 @@
 import React from 'react';
+import { toast } from 'sonner';
+import { AutoSaveIndicator } from '@/components/auto-save/auto-save-indicator';
 import { StorageLimitField } from '@/components/storage-limit-field';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -15,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DurationPicker } from '@/components/duration-picker';
 import { type Server } from '@/data/servers';
+import { useAutoSave } from '@/hooks/use-auto-save';
 import type { AutoBackupMode, BackupPolicy, BackupScopeItem } from '@/lib/mserve-schema';
 import { getServerProviderCapabilities } from '@/lib/server-provider-capabilities';
 import type { BackupSettingsUpdate } from './hooks/use-server-backup-actions';
@@ -32,6 +35,8 @@ const SCOPE_DESCRIPTIONS: Record<BackupScopeItem, string> = {
 	mods: 'The mods folder.',
 	configs: 'server.properties, whitelist/ops, YAML configs and the config folder.',
 };
+
+const NO_SCOPE_MESSAGE = 'Select at least one thing to back up.';
 
 const BACKUP_TRIGGERS: { value: AutoBackupMode; label: string; description: string }[] = [
 	{ value: 'on_start', label: 'When the server starts', description: 'Snapshot right after startup.' },
@@ -57,14 +62,12 @@ export const BackupSettingsDrawer: React.FC<{
 	const [maxCount, setMaxCount] = React.useState(server.backup_max_count);
 	const [maxAgeDays, setMaxAgeDays] = React.useState(server.backup_max_age_days);
 	const [storageLimit, setStorageLimit] = React.useState(server.storage_limit);
-	const [isSaving, setIsSaving] = React.useState(false);
 
 	// Re-seed the form each time the sheet opens so stale edits don't linger.
 	// Only on open: `server` is a new object on every telemetry sample.
 	const serverRef = React.useRef(server);
 	serverRef.current = server;
-	React.useEffect(() => {
-		if (!open) return;
+	const reseed = React.useCallback(() => {
 		const current = serverRef.current;
 		setAutoBackup(current.auto_backup);
 		setInterval(current.auto_backup_interval);
@@ -73,7 +76,10 @@ export const BackupSettingsDrawer: React.FC<{
 		setMaxCount(current.backup_max_count);
 		setMaxAgeDays(current.backup_max_age_days);
 		setStorageLimit(current.storage_limit);
-	}, [open]);
+	}, []);
+	React.useEffect(() => {
+		if (open) reseed();
+	}, [open, reseed]);
 
 	// Mods only exist on modded servers; plugins only where a plugins folder
 	// makes sense. Hiding irrelevant scopes keeps the sheet approachable.
@@ -100,38 +106,77 @@ export const BackupSettingsDrawer: React.FC<{
 
 	const parseCap = (value: string) => Math.max(0, Math.round(Number(value) || 0));
 
-	const handleSave = async () => {
-		if (scope.length === 0) return;
-		setIsSaving(true);
-		try {
-			await onSave({
-				auto_backup: autoBackup,
-				auto_backup_interval: Math.max(1, Math.round(Number(interval) || DEFAULT_AUTO_BACKUP_INTERVAL_MINUTES)),
-				storage_limit: Math.max(1, Math.round(Number(storageLimit) || DEFAULT_STORAGE_LIMIT_GB)),
-				backup_policy: policy,
-				backup_max_count: maxCount,
-				backup_max_age_days: maxAgeDays,
-				backup_scope: scope,
-			});
-			onOpenChange(false);
-		} catch {
-			// Error toasts are handled by the callback.
-		} finally {
-			setIsSaving(false);
+	const settings: BackupSettingsUpdate = {
+		auto_backup: autoBackup,
+		auto_backup_interval: Math.max(1, Math.round(Number(interval) || DEFAULT_AUTO_BACKUP_INTERVAL_MINUTES)),
+		storage_limit: Math.max(1, Math.round(Number(storageLimit) || DEFAULT_STORAGE_LIMIT_GB)),
+		backup_policy: policy,
+		backup_max_count: maxCount,
+		backup_max_age_days: maxAgeDays,
+		backup_scope: scope,
+	};
+	const settingsKey = JSON.stringify(settings);
+	const savedKey = JSON.stringify({
+		auto_backup: server.auto_backup,
+		auto_backup_interval: server.auto_backup_interval,
+		storage_limit: server.storage_limit,
+		backup_policy: server.backup_policy,
+		backup_max_count: server.backup_max_count,
+		backup_max_age_days: server.backup_max_age_days,
+		backup_scope: server.backup_scope,
+	} satisfies BackupSettingsUpdate);
+	const isDirty = settingsKey !== savedKey;
+
+	// Retention runs after every save, so a typed limit saves only when its field
+	// loses focus: a pause while typing "10" must never apply a limit of 1. Saves
+	// start only while the sheet is open; one asked for before it closed still runs.
+	const { status, flush, saveNow, retry } = useAutoSave({
+		changeKey: settingsKey,
+		isDirty,
+		enabled: open,
+		delayMs: null,
+		save: async () => {
+			if (scope.length === 0) throw new Error(NO_SCOPE_MESSAGE);
+			// The callback toasts its own errors.
+			await onSave(settings);
+		},
+	});
+
+	// Closed, the fields follow the saved settings once no save runs, so nothing
+	// writes old values back. (A follow-up save waiting for the one running starts
+	// before this effect, from the hook's, with the values it was asked for.)
+	const openRef = React.useRef(open);
+	openRef.current = open;
+	React.useEffect(() => {
+		if (!openRef.current && status !== 'saving') reseed();
+	}, [reseed, savedKey, status]);
+
+	const handleOpenChange = (nextOpen: boolean) => {
+		if (!nextOpen) {
+			if (isDirty && scope.length === 0) {
+				toast.error(`Backup settings were not saved. ${NO_SCOPE_MESSAGE}`);
+			} else {
+				void saveNow();
+			}
 		}
+		onOpenChange(nextOpen);
 	};
 
 	return (
-		<Drawer open={open} onOpenChange={onOpenChange} direction='right'>
+		<Drawer open={open} onOpenChange={handleOpenChange} direction='right'>
 			<DrawerContent className='!max-w-md'>
 				<DrawerHeader>
-					<DrawerTitle>Backup settings</DrawerTitle>
+					<div className='flex items-center justify-between gap-3'>
+						<DrawerTitle>Backup settings</DrawerTitle>
+						<AutoSaveIndicator status={status} onRetry={() => void retry()} />
+					</div>
 					<DrawerDescription>
-						Changes apply to future backups. Retention runs immediately after saving.
+						Changes save as you make them and apply to future backups. Retention runs right after each
+						change.
 					</DrawerDescription>
 				</DrawerHeader>
 
-				<div className='flex-1 space-y-6 overflow-y-auto px-4 pb-4'>
+				<div className='flex-1 space-y-6 overflow-y-auto px-4 pb-4' onBlur={flush}>
 					<section>
 						<p className='mb-2 text-xs font-bold uppercase tracking-wider text-muted-foreground'>
 							Automatic backups
@@ -189,7 +234,7 @@ export const BackupSettingsDrawer: React.FC<{
 							))}
 						</div>
 						{scope.length === 0 && (
-							<p className='mt-2 text-xs text-destructive'>Select at least one thing to back up.</p>
+							<p className='mt-2 text-xs text-destructive'>{NO_SCOPE_MESSAGE}</p>
 						)}
 					</section>
 
@@ -252,12 +297,7 @@ export const BackupSettingsDrawer: React.FC<{
 				</div>
 
 				<DrawerFooter className='flex-row justify-end gap-2'>
-					<Button variant='secondary' onClick={() => onOpenChange(false)}>
-						Cancel
-					</Button>
-					<Button onClick={handleSave} disabled={isSaving || scope.length === 0}>
-						Save settings
-					</Button>
+					<Button onClick={() => handleOpenChange(false)}>Done</Button>
 				</DrawerFooter>
 			</DrawerContent>
 		</Drawer>

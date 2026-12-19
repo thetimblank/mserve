@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 
 import MotdEditor from '@/components/motd-editor';
 import { ServerIconPicker } from '@/components/server-icon-picker';
-import { useUnsavedChangesToast } from '@/components/server-config-file-editor/use-unsaved-changes-toast';
+import { AutoSaveIndicator } from '@/components/auto-save/auto-save-indicator';
 import { SettingsRow, SettingsRows } from '@/components/settings/settings-row';
 import type { Server } from '@/data/servers';
 import { useExperience } from '@/data/user';
@@ -12,7 +12,7 @@ import { loadServerIcon, setServerIconFromPath } from '@/lib/server-icon';
 import { cn, getErrorMessage } from '@/lib/utils';
 import { PendingBadge } from '@/components/pending-settings/pending-badge';
 import { usePendingSettings } from '@/components/pending-settings/pending-settings-context';
-import { PENDING_SAVE_MESSAGE } from '@/lib/pending-settings';
+import { useAutoSave } from '@/hooks/use-auto-save';
 
 import { type LoadedServerListMotd, resolveServerListMotdSource, type ServerListMotdSource } from './server-list-motd';
 
@@ -41,7 +41,6 @@ export function ServerListSettingsSection({ server, disabled, onPropertiesSaved 
 	const [loaded, setLoaded] = React.useState<LoadedServerListMotd | null>(null);
 	const [motd, setMotd] = React.useState('');
 	const [motdError, setMotdError] = React.useState<string | null>(null);
-	const [isSaving, setIsSaving] = React.useState(false);
 	const { isPropertyPending } = usePendingSettings();
 
 	React.useEffect(() => {
@@ -91,34 +90,30 @@ export function ServerListSettingsSection({ server, disabled, onPropertiesSaved 
 	// A proxy writes its config on its first start; until then there is nothing to patch.
 	const isMissingFile = loaded !== null && loaded.content === null && !source?.creatableBeforeFirstStart;
 	const canEditMotd = !disabled && loaded !== null && !isMissingFile;
-	const toastId = `server-list-motd-${directory}`;
 	const isDirty = loaded !== null && motd !== loaded.value;
 
-	const resetMotd = React.useCallback(() => setMotd(loaded?.value ?? ''), [loaded]);
-
-	const saveMotd = React.useCallback(async () => {
-		if (!source || !canEditMotd || loaded === null) return;
-		setIsSaving(true);
+	// The field keeps what is typed while a save runs; a newer edit saves next.
+	const saveMotd = async () => {
+		if (!source || loaded === null) return;
 		try {
 			const saved = await source.save(directory, loaded, motd);
 			setLoaded(saved);
-			toast.success(saved.staged ? PENDING_SAVE_MESSAGE : 'Server list message saved.');
 			await onPropertiesSaved?.();
 		} catch (err) {
 			toast.error(getErrorMessage(err, 'Could not save the server list message.'));
-		} finally {
-			setIsSaving(false);
+			throw err;
 		}
-	}, [canEditMotd, directory, loaded, motd, onPropertiesSaved, source]);
+	};
 
-	useUnsavedChangesToast({
-		toastId,
+	const { status, flush, retry } = useAutoSave({
+		changeKey: motd,
 		isDirty,
-		isLocked: disabled,
-		isSaving,
-		onReset: resetMotd,
-		onSave: saveMotd,
-		saveLabel: 'Save message',
+		enabled: canEditMotd,
+		save: saveMotd,
+		onAbandoned: (err) =>
+			toast.error(
+				`The server list message was not saved. ${getErrorMessage(err, 'The change could not be saved.')}`,
+			),
 	});
 
 	const iconPicker = (
@@ -153,7 +148,8 @@ export function ServerListSettingsSection({ server, disabled, onPropertiesSaved 
 	].filter((note): note is string => Boolean(note));
 
 	return (
-		<SettingsRows aria-disabled={disabled} className={rowsClassName}>
+		<SettingsRows aria-disabled={disabled} className={rowsClassName} onBlur={flush}>
+			<AutoSaveIndicator status={status} onRetry={() => void retry()} />
 			<div className='space-y-3'>
 				<MotdEditor
 					label='Message (MOTD)'

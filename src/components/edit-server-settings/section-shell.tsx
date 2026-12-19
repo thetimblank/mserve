@@ -1,4 +1,5 @@
 import React from 'react';
+import { AutoSaveIndicator } from '../auto-save/auto-save-indicator';
 import { SettingsRows } from '../settings/settings-row';
 import { cn } from '@/lib/utils';
 import { useEditServerSettings } from './context';
@@ -8,14 +9,17 @@ export const SectionShell: React.FC<{ children: React.ReactNode; needsStopped?: 
 	children,
 	needsStopped = false,
 }) => {
-	const { isFormLocked, isOffline } = useEditServerSettings();
+	const { isFormLocked, isOffline, saveStatus, retrySave } = useEditServerSettings();
 	const isLocked = isFormLocked || (needsStopped && !isOffline);
 	return (
-		<SettingsRows
-			aria-disabled={isLocked}
-			className={cn('transition-opacity', isLocked && 'pointer-events-none opacity-50')}>
-			{children}
-		</SettingsRows>
+		<>
+			<AutoSaveIndicator status={saveStatus} onRetry={retrySave} />
+			<SettingsRows
+				aria-disabled={isLocked}
+				className={cn('transition-opacity', isLocked && 'pointer-events-none opacity-50')}>
+				{children}
+			</SettingsRows>
+		</>
 	);
 };
 

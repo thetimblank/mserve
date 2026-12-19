@@ -142,8 +142,9 @@ export const useServerBackupActions = ({
 	);
 
 	/**
-	 * Persists the whole backup settings sheet (triggers + retention + scope),
-	 * then re-applies retention so the user immediately sees its effect.
+	 * Persists the whole backup settings sheet (triggers + retention + scope) as
+	 * it auto-saves, then re-applies retention so the user immediately sees its
+	 * effect. Quiet on success: the sheet shows "Saved".
 	 */
 	const handleSaveBackupSettings = React.useCallback(
 		async (settings: BackupSettingsUpdate) => {
@@ -191,7 +192,6 @@ export const useServerBackupActions = ({
 				}
 
 				await syncServerContents();
-				toast.success('Backup settings saved.');
 			} catch (err) {
 				showError(err, 'Failed to save backup settings.');
 				throw err;

@@ -16,6 +16,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, m } from 'motion/react';
 import { Loader2, Search } from 'lucide-react';
 
+import { SettingsTitleSlotContext } from '@/components/auto-save/auto-save-indicator';
 import EmptyState from '@/components/empty-state';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -110,6 +111,8 @@ export function SettingsLayout({
 	const [query, setQuery] = React.useState('');
 	const [activeId, setActiveId] = React.useState(() => resolveSectionHash(hash, hashAliases));
 	const scrollRef = React.useRef<HTMLDivElement>(null);
+	// Next to the page title: where an auto-saving section shows "Saving... / Saved".
+	const [titleSlot, setTitleSlot] = React.useState<HTMLElement | null>(null);
 
 	React.useEffect(() => {
 		const requested = resolveSectionHash(hash, hashAliases);
@@ -251,6 +254,7 @@ export function SettingsLayout({
 									{displayed.title}
 								</h2>
 								{displayed.titleAddon}
+								<span ref={setTitleSlot} className='ml-auto flex items-center gap-3' />
 							</div>
 							{displayed.description && (
 								<p className='text-sm text-muted-foreground'>{displayed.description}</p>
@@ -259,7 +263,9 @@ export function SettingsLayout({
 
 						<div className='relative'>
 							{overlay && <div className='absolute inset-x-0 top-0 z-10'>{overlay}</div>}
-							<div key={displayed.id}>{displayed.render()}</div>
+							<SettingsTitleSlotContext.Provider value={titleSlot}>
+								<div key={displayed.id}>{displayed.render()}</div>
+							</SettingsTitleSlotContext.Provider>
 						</div>
 					</div>
 				) : (
