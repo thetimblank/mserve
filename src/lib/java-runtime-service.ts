@@ -10,6 +10,8 @@ export type JavaRuntimeInfo = {
 	source: JavaRuntimeSource;
 	/** CPU architecture from the runtime's `release` file (`x64`, `x86`, `aarch64`, `arm`, …); null = unknown. */
 	arch?: string | null;
+	/** Raw `IMPLEMENTOR` from the runtime's `release` file (e.g. `Eclipse Adoptium`); null = unknown. */
+	vendor?: string | null;
 };
 
 export type JavaRuntimeDetectionResult = {
