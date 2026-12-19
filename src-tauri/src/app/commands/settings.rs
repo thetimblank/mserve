@@ -1,19 +1,38 @@
+mod pending;
+
 use super::super::support::{
-    DEFAULT_SLEEP_MOTD, disable_rcon, home_dir, is_rcon_managed, move_directory_with_fallback,
-    normalize_auto_backup_modes, normalize_backup_policy, normalize_backup_scope,
-    normalize_custom_flags, normalize_provider, normalize_ram_mode, parse_mserve_top_level_object,
-    patch_mserve_json, sanitize_mserve_value_config, server_key, swap_files,
-    write_synced_mserve_json,
+    DEFAULT_SLEEP_MOTD, copy_pending_jar, disable_rcon, home_dir, is_rcon_managed,
+    move_directory_with_fallback, normalize_auto_backup_modes, normalize_backup_policy,
+    normalize_backup_scope, normalize_custom_flags, normalize_provider, normalize_ram_mode,
+    parse_mserve_top_level_object, patch_mserve_json, sanitize_mserve_value_config, server_key,
+    swap_files, synced_mserve_json_value, update_pending_settings, write_synced_mserve_json,
 };
 use super::super::{
-    LifecycleState, RuntimeState, UpdateServerSettingsPayload, UpdateServerSettingsResult,
+    LifecycleState, RuntimeState, SyncedMserveConfig, UpdateServerSettingsPayload,
+    UpdateServerSettingsResult,
 };
 use super::run_blocking;
 use super::runtime::{emit_offline, release_sleeping};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::State;
+
+pub(in crate::app) use pending::*;
+
+/// The mserve.json keys the settings form stages while a JVM runs: the ones a
+/// run reads at launch. The backup and sleep fields aren't among them: their
+/// own sections save them live, and a running server picks them up.
+const STAGED_FORM_KEYS: [&str; 8] = [
+    "ram",
+    "ram_mode",
+    "auto_restart",
+    "custom_flags",
+    "java_installation",
+    "provider",
+    "telemetry_host",
+    "telemetry_port",
+];
 
 #[tauri::command]
 pub(in crate::app) fn get_default_servers_root_path() -> Result<String, String> {
@@ -158,23 +177,23 @@ fn sleep_settings_updates(
 
 /// Turns mserve's use of RCON on or off for a server (mserve.json
 /// `rcon_enabled`). Off also turns RCON off in server.properties, then leaves
-/// the RCON keys to the user; on lets the next start provision it again. The
-/// server must not be running: a live run keeps the RCON link it started with.
+/// the RCON keys to the user; on lets the next start provision it again. While
+/// a JVM runs the change is staged: a live run keeps the RCON link it started with.
 #[tauri::command]
 pub(in crate::app) fn set_server_rcon(
     directory: String,
     enabled: bool,
     state: State<'_, RuntimeState>,
-) -> Result<(), String> {
+    app: tauri::AppHandle,
+) -> Result<SettingsSaveOutcome, String> {
     let directory_path = managed_server_directory(&directory)?;
     {
         let mut processes = state.processes.lock().map_err(|_| "Runtime lock failed.")?;
-        let runtime = processes.get_mut(&server_key(&directory));
-        let running = runtime.as_ref().is_some_and(|runtime| {
-            runtime.state.is_active() && runtime.state != LifecycleState::Sleeping
-        });
-        if running {
-            return Err("Stop the server before changing RCON.".to_string());
+        let mut runtime = processes.get_mut(&server_key(&directory));
+        if runtime.as_mut().is_some_and(|runtime| jvm_running(runtime)) {
+            drop(processes);
+            stage_server_rcon(&directory_path, enabled)?;
+            return Ok(SettingsSaveOutcome { staged: true });
         }
         // A sleeping server's run already closed its session; this makes sure
         // nothing tracked keeps an RCON link the user just turned off.
@@ -182,7 +201,22 @@ pub(in crate::app) fn set_server_rcon(
             session.close();
         }
     }
-    set_server_rcon_blocking(&directory_path, enabled)
+    apply_pending_before_save(Some(&app), &directory);
+    set_server_rcon_blocking(&directory_path, enabled)?;
+    Ok(SettingsSaveOutcome { staged: false })
+}
+
+fn stage_server_rcon(directory: &Path, enabled: bool) -> Result<(), String> {
+    let mut saved = serde_json::Map::new();
+    saved.insert(
+        "rcon_enabled".to_string(),
+        json!(is_rcon_managed(directory)),
+    );
+    update_pending_settings(directory, |pending| {
+        pending.stage_mserve(&saved, [("rcon_enabled".to_string(), json!(enabled))]);
+        Ok(())
+    })
+    .map(|_| ())
 }
 
 fn set_server_rcon_blocking(directory: &Path, enabled: bool) -> Result<(), String> {
@@ -195,12 +229,15 @@ fn set_server_rcon_blocking(directory: &Path, enabled: bool) -> Result<(), Strin
 }
 
 /// Whether mserve manages RCON for a server (for the settings toggle and the
-/// server.properties editor).
+/// server.properties editor), counting a change pending for the next start.
 #[tauri::command]
 pub(in crate::app) fn get_server_rcon(directory: String) -> Result<bool, String> {
-    Ok(is_rcon_managed(Path::new(directory.trim())))
+    Ok(rcon_managed_after_pending(Path::new(directory.trim())))
 }
 
+/// Saves the settings form. While the server's JVM runs, the changes are
+/// staged for its next start instead (the result says `staged`); renaming or
+/// moving the server still needs it stopped.
 #[tauri::command]
 pub(in crate::app) async fn update_server_settings(
     app: tauri::AppHandle,
@@ -213,40 +250,35 @@ pub(in crate::app) async fn update_server_settings(
     }
 
     let key = server_key(&current_directory);
-    let sleeping_generation = {
+    let (sleeping_generation, running) = {
         let mut processes = state.processes.lock().map_err(|_| "Runtime lock failed.")?;
         match processes.get_mut(&key) {
             Some(existing) => {
-                let alive = existing
-                    .child
-                    .as_mut()
-                    .is_some_and(|child| matches!(child.try_wait(), Ok(None)));
-                let active = alive
-                    || matches!(
-                        existing.state,
-                        LifecycleState::Starting
-                            | LifecycleState::Online
-                            | LifecycleState::Stopping
-                            | LifecycleState::RunningExternal
-                    );
-                if active {
-                    return Err("Server must be offline before editing settings.".to_string());
-                }
-                if existing.state == LifecycleState::Sleeping {
+                if jvm_running(existing) {
+                    (None, true)
+                } else if existing.state == LifecycleState::Sleeping {
                     // Torn down only once the update succeeds (below), so a
                     // failed edit leaves the server asleep and wakeable.
-                    Some(existing.generation)
+                    (Some(existing.generation), false)
                 } else {
                     processes.remove(&key);
-                    None
+                    (None, false)
                 }
             }
-            None => None,
+            None => (None, false),
         }
     };
 
     let directory = current_directory.clone();
-    let result = run_blocking(move || update_server_settings_blocking(&directory, payload)).await?;
+    if running {
+        return run_blocking(move || stage_server_settings_blocking(&directory, &payload)).await;
+    }
+    let blocking_app = app.clone();
+    let result = run_blocking(move || {
+        apply_pending_before_save(Some(&blocking_app), &directory);
+        update_server_settings_blocking(&directory, payload)
+    })
+    .await?;
 
     // A sleeping server's wake listener (and tunnel) would keep the port and
     // wake the old configuration, so shut them down now that it's changed.
@@ -273,39 +305,157 @@ pub(in crate::app) async fn update_server_settings(
     Ok(result)
 }
 
+/// mserve.json in `directory`, as mserve reads and normalizes it.
+fn read_saved_config(directory: &Path) -> Result<(SyncedMserveConfig, Map<String, Value>), String> {
+    if !directory.is_dir() {
+        return Err("Server directory does not exist.".to_string());
+    }
+    let mserve_path = directory.join("mserve.json");
+    if !mserve_path.exists() {
+        return Err("mserve.json not found in server directory.".to_string());
+    }
+    let config_text = fs::read_to_string(&mserve_path).map_err(|err| err.to_string())?;
+    let object = parse_mserve_top_level_object(&config_text)
+        .map_err(|_| "Invalid mserve.json format.".to_string())?;
+    let config = sanitize_mserve_value_config(directory, &object);
+    if config.file.trim().is_empty() {
+        return Err("Invalid server jar file in mserve.json.".to_string());
+    }
+    Ok((config, object))
+}
+
+/// The form fields a launch reads ([`STAGED_FORM_KEYS`]).
+fn apply_launch_settings(config: &mut SyncedMserveConfig, payload: &UpdateServerSettingsPayload) {
+    config.ram = payload.ram.max(0.25);
+    if let Some(mode) = payload.ram_mode.as_deref() {
+        config.ram_mode = normalize_ram_mode(Some(mode), &config.ram_mode);
+    }
+    config.auto_restart = payload.auto_restart;
+    config.custom_flags = normalize_custom_flags(payload.custom_flags.clone());
+    config.java_installation = payload
+        .java_installation
+        .as_deref()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    config.provider = normalize_provider(&payload.provider, &config.file);
+    config.telemetry_host = payload
+        .telemetry_host
+        .as_deref()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| config.telemetry_host.clone());
+    config.telemetry_port = payload
+        .telemetry_port
+        .filter(|value| *value > 0)
+        .unwrap_or(config.telemetry_port);
+}
+
+/// The backup and sleep fields, which also save live through their own commands.
+fn apply_live_settings(config: &mut SyncedMserveConfig, payload: &UpdateServerSettingsPayload) {
+    config.auto_backup = normalize_auto_backup_modes(payload.auto_backup.clone());
+    config.storage_limit = payload.storage_limit.max(1);
+    config.auto_backup_interval = payload.auto_backup_interval.max(1);
+    config.sleep_enabled = payload.sleep_enabled;
+    config.sleep_idle_minutes = payload
+        .sleep_idle_minutes
+        .unwrap_or(config.sleep_idle_minutes)
+        .max(1);
+    // Kept verbatim — leading spaces are the MOTD editor's alignment padding.
+    if let Some(motd) = payload
+        .sleep_motd
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
+        config.sleep_motd = motd.to_string();
+    }
+    if let Some(policy) = payload.backup_policy.as_deref() {
+        config.backup_policy = normalize_backup_policy(Some(policy));
+    }
+    if let Some(max_count) = payload.backup_max_count {
+        config.backup_max_count = max_count;
+    }
+    if let Some(max_age_days) = payload.backup_max_age_days {
+        config.backup_max_age_days = max_age_days;
+    }
+    if let Some(scope) = payload.backup_scope.as_deref() {
+        config.backup_scope = normalize_backup_scope(Some(scope));
+    }
+}
+
+/// The jar chosen to swap in, when the form has one.
+fn jar_swap_source(payload: &UpdateServerSettingsPayload) -> Result<Option<PathBuf>, String> {
+    let Some(swap_path) = payload
+        .jar_swap_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    else {
+        return Ok(None);
+    };
+    if !swap_path.to_lowercase().ends_with(".jar") {
+        return Err("Selected file must be a .jar file.".to_string());
+    }
+    Ok(Some(PathBuf::from(swap_path)))
+}
+
+/// The settings form while the server's JVM runs: stages what differs from the
+/// saved mserve.json (and the new jar, copied into the server folder) for the
+/// next start. Refuses a rename or move, which needs the server stopped.
+fn stage_server_settings_blocking(
+    current_directory: &str,
+    payload: &UpdateServerSettingsPayload,
+) -> Result<UpdateServerSettingsResult, String> {
+    let directory_path = PathBuf::from(current_directory);
+    let renamed = payload
+        .new_directory
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|target| !target.is_empty() && Path::new(target) != directory_path);
+    if renamed {
+        return Err("Stop the server before renaming or moving it.".to_string());
+    }
+    let (saved, _) = read_saved_config(&directory_path)?;
+    let jar_source = jar_swap_source(payload)?;
+
+    let mut next = saved.clone();
+    apply_launch_settings(&mut next, payload);
+    let saved_value = synced_mserve_json_value(&saved);
+    let next_value = synced_mserve_json_value(&next);
+    let saved_object = saved_value.as_object().cloned().unwrap_or_default();
+    let staged = STAGED_FORM_KEYS.iter().map(|key| {
+        (
+            (*key).to_string(),
+            next_value.get(*key).cloned().unwrap_or(Value::Null),
+        )
+    });
+    update_pending_settings(&directory_path, |pending| {
+        pending.stage_mserve(&saved_object, staged);
+        if let Some(source) = &jar_source {
+            pending.jar = Some(copy_pending_jar(&directory_path, source)?);
+        }
+        Ok(())
+    })?;
+
+    Ok(UpdateServerSettingsResult {
+        directory: current_directory.to_string(),
+        file: saved.file,
+        provider: saved.provider,
+        telemetry_host: saved.telemetry_host,
+        telemetry_port: saved.telemetry_port,
+        staged: true,
+    })
+}
+
 fn update_server_settings_blocking(
     current_directory: &str,
     payload: UpdateServerSettingsPayload,
 ) -> Result<UpdateServerSettingsResult, String> {
     let mut directory_path = PathBuf::from(current_directory);
-    if !directory_path.exists() || !directory_path.is_dir() {
-        return Err("Server directory does not exist.".to_string());
-    }
+    let (mut config, _) = read_saved_config(&directory_path)?;
 
-    let mserve_path = directory_path.join("mserve.json");
-    if !mserve_path.exists() {
-        return Err("mserve.json not found in server directory.".to_string());
-    }
-
-    let config_text = fs::read_to_string(&mserve_path).map_err(|err| err.to_string())?;
-    let object = parse_mserve_top_level_object(&config_text)
-        .map_err(|_| "Invalid mserve.json format.".to_string())?;
-
-    let mut config = sanitize_mserve_value_config(&directory_path, &object);
-    if config.file.trim().is_empty() {
-        return Err("Invalid server jar file in mserve.json.".to_string());
-    }
-
-    if let Some(raw_swap_path) = payload.jar_swap_path.as_deref() {
-        let swap_path = raw_swap_path.trim();
-        if !swap_path.is_empty() {
-            if !swap_path.to_lowercase().ends_with(".jar") {
-                return Err("Selected file must be a .jar file.".to_string());
-            }
-            let current_jar = directory_path.join(&config.file);
-            let selected_jar = PathBuf::from(swap_path);
-            swap_files(&current_jar, &selected_jar)?;
-        }
+    if let Some(selected_jar) = jar_swap_source(&payload)? {
+        let current_jar = directory_path.join(&config.file);
+        swap_files(&current_jar, &selected_jar)?;
     }
 
     if let Some(new_directory_raw) = payload.new_directory.as_deref() {
@@ -323,58 +473,8 @@ fn update_server_settings_blocking(
         }
     }
 
-    config.auto_backup = normalize_auto_backup_modes(payload.auto_backup);
-
-    let custom_flags = normalize_custom_flags(payload.custom_flags);
-
-    config.ram = payload.ram.max(0.25);
-    if let Some(mode) = payload.ram_mode.as_deref() {
-        config.ram_mode = normalize_ram_mode(Some(mode), &config.ram_mode);
-    }
-    config.storage_limit = payload.storage_limit.max(1);
-    config.auto_backup_interval = payload.auto_backup_interval.max(1);
-    config.auto_restart = payload.auto_restart;
-    config.sleep_enabled = payload.sleep_enabled;
-    config.sleep_idle_minutes = payload
-        .sleep_idle_minutes
-        .unwrap_or(config.sleep_idle_minutes)
-        .max(1);
-    // Kept verbatim — leading spaces are the MOTD editor's alignment padding.
-    config.sleep_motd = payload
-        .sleep_motd
-        .as_deref()
-        .filter(|value| !value.trim().is_empty())
-        .map_or(config.sleep_motd, str::to_string);
-    if let Some(policy) = payload.backup_policy.as_deref() {
-        config.backup_policy = normalize_backup_policy(Some(policy));
-    }
-    if let Some(max_count) = payload.backup_max_count {
-        config.backup_max_count = max_count;
-    }
-    if let Some(max_age_days) = payload.backup_max_age_days {
-        config.backup_max_age_days = max_age_days;
-    }
-    if let Some(scope) = payload.backup_scope.as_deref() {
-        config.backup_scope = normalize_backup_scope(Some(scope));
-    }
-    config.custom_flags = custom_flags;
-    config.java_installation = payload
-        .java_installation
-        .as_deref()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    config.provider = normalize_provider(&payload.provider, &config.file);
-    config.telemetry_host = payload
-        .telemetry_host
-        .as_deref()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| config.telemetry_host.clone());
-    config.telemetry_port = payload
-        .telemetry_port
-        .filter(|value| *value > 0)
-        .unwrap_or(config.telemetry_port);
-
+    apply_launch_settings(&mut config, &payload);
+    apply_live_settings(&mut config, &payload);
     write_synced_mserve_json(&directory_path, &config)?;
 
     Ok(UpdateServerSettingsResult {
@@ -383,6 +483,7 @@ fn update_server_settings_blocking(
         provider: config.provider,
         telemetry_host: config.telemetry_host,
         telemetry_port: config.telemetry_port,
+        staged: false,
     })
 }
 
@@ -461,6 +562,164 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let directory = dir.path().to_string_lossy().to_string();
         assert!(set_server_sleep_settings(directory, true, 5, "x".to_string()).is_err());
+    }
+
+    const PROVIDER: &str = r#"{"name":"paper","file":"server.jar","provider_version":"1",
+        "minecraft_version":"1.21.3","jdk_versions":[21],"supported_telemetry":[],"stable":true}"#;
+
+    fn saved_server() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("mserve.json"),
+            format!(
+                r#"{{"id":"srv","file":"server.jar","ram":4.0,"auto_restart":false,"provider":{PROVIDER}}}"#
+            ),
+        )
+        .unwrap();
+        fs::write(dir.path().join("server.jar"), "old jar").unwrap();
+        dir
+    }
+
+    /// The form as the page sends it, with `changes` over the saved values.
+    fn form(directory: &Path, changes: Value) -> UpdateServerSettingsPayload {
+        let mut payload = json!({
+            "directory": directory.to_string_lossy(),
+            "ram": 4.0,
+            "storage_limit": 50,
+            "auto_backup": [],
+            "auto_backup_interval": 60,
+            "auto_restart": false,
+            "custom_flags": [],
+            "java_installation": null,
+            "provider": serde_json::from_str::<Value>(PROVIDER).unwrap(),
+            "telemetry_host": null,
+            "telemetry_port": null,
+            "jar_swap_path": null,
+            "new_directory": null,
+            "backup_policy": null,
+            "backup_max_count": null,
+            "backup_max_age_days": null,
+            "backup_scope": null,
+        });
+        for (key, value) in changes.as_object().unwrap() {
+            payload[key] = value.clone();
+        }
+        serde_json::from_value(payload).unwrap()
+    }
+
+    fn saved_ram(directory: &Path) -> Option<f64> {
+        get_runtime_config(directory).unwrap().ram
+    }
+
+    #[test]
+    fn the_form_saved_while_the_jvm_runs_stages_only_what_changed() {
+        let dir = saved_server();
+        let directory = dir.path().to_string_lossy().to_string();
+
+        let result =
+            stage_server_settings_blocking(&directory, &form(dir.path(), json!({ "ram": 6.0 })))
+                .unwrap();
+
+        assert!(result.staged);
+        assert_eq!(saved_ram(dir.path()), Some(4.0));
+        let pending = crate::app::support::read_pending_settings(dir.path()).unwrap();
+        assert_eq!(pending.mserve.keys().collect::<Vec<_>>(), ["ram"]);
+        assert_eq!(pending.mserve["ram"], json!(6.0));
+
+        // Saving the saved value again leaves nothing pending.
+        stage_server_settings_blocking(&directory, &form(dir.path(), json!({}))).unwrap();
+        assert!(!dir.path().join(".mserve-pending.json").exists());
+    }
+
+    #[test]
+    fn a_running_server_cannot_be_renamed_or_moved() {
+        let dir = saved_server();
+        let directory = dir.path().to_string_lossy().to_string();
+        let moved = dir.path().with_file_name("elsewhere");
+
+        let err = stage_server_settings_blocking(
+            &directory,
+            &form(
+                dir.path(),
+                json!({ "new_directory": moved.to_string_lossy() }),
+            ),
+        )
+        .unwrap_err();
+
+        assert_eq!(err, "Stop the server before renaming or moving it.");
+        // Its own directory is no move.
+        stage_server_settings_blocking(
+            &directory,
+            &form(dir.path(), json!({ "new_directory": directory })),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_jar_swap_while_running_is_copied_in_and_applied_by_the_next_start() {
+        let dir = saved_server();
+        let directory = dir.path().to_string_lossy().to_string();
+        let downloads = tempfile::tempdir().unwrap();
+        let new_jar = downloads.path().join("paper-1.21.4.jar");
+        fs::write(&new_jar, "new jar").unwrap();
+
+        stage_server_settings_blocking(
+            &directory,
+            &form(
+                dir.path(),
+                json!({ "jar_swap_path": new_jar.to_string_lossy() }),
+            ),
+        )
+        .unwrap();
+
+        assert_eq!(
+            fs::read_to_string(dir.path().join("server.jar")).unwrap(),
+            "old jar"
+        );
+        // The wizard's download folder is swept, so the jar waits in the server's own.
+        fs::remove_file(&new_jar).unwrap();
+        let report = crate::app::support::apply_pending_settings(dir.path());
+        assert_eq!(report.lines(), ["Applied 1 pending setting."]);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("server.jar")).unwrap(),
+            "new jar"
+        );
+    }
+
+    #[test]
+    fn a_save_with_no_jvm_lands_on_top_of_the_pending_set() {
+        let dir = saved_server();
+        let directory = dir.path().to_string_lossy().to_string();
+        stage_server_settings_blocking(
+            &directory,
+            &form(dir.path(), json!({ "ram": 6.0, "auto_restart": true })),
+        )
+        .unwrap();
+
+        // The server stopped; the page shows the pending values and saves them
+        // with one more edit.
+        apply_pending_before_save(None, &directory);
+        update_server_settings_blocking(
+            &directory,
+            form(dir.path(), json!({ "ram": 8.0, "auto_restart": true })),
+        )
+        .unwrap();
+
+        let config = get_runtime_config(dir.path()).unwrap();
+        assert_eq!(config.ram, Some(8.0));
+        assert!(config.auto_restart);
+        assert!(!dir.path().join(".mserve-pending.json").exists());
+    }
+
+    #[test]
+    fn rcon_changed_while_running_is_staged_and_unstaged() {
+        let dir = saved_server();
+        stage_server_rcon(dir.path(), false).unwrap();
+        assert!(is_rcon_managed(dir.path()));
+        assert!(!rcon_managed_after_pending(dir.path()));
+
+        stage_server_rcon(dir.path(), true).unwrap();
+        assert!(!dir.path().join(".mserve-pending.json").exists());
     }
 
     #[test]

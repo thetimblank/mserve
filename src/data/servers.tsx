@@ -1,6 +1,6 @@
 import React from 'react';
 import { toast } from 'sonner';
-import { syncMserveJsonWithRepair } from '@/lib/mserve-sync';
+import { type SyncedMserveConfig, syncMserveJsonWithRepair, syncServerMserveJson } from '@/lib/mserve-sync';
 import { mapSyncedConfigToServer } from '@/lib/mserve-server-mapper';
 import { createProvider } from '@/lib/server-provider';
 import { hasLocalStorage, readStoredJson, writeStoredString } from '@/lib/local-storage';
@@ -48,7 +48,40 @@ interface ServersContextValue {
 	setServerStatus: (id: string, status: ServerStatus) => void;
 	updateServerStats: (id: string, stats: Partial<Server['stats']>) => void;
 	getServerById: (id: string) => Server | undefined;
+	/**
+	 * Re-reads a server's mserve.json (no repair prompt) and takes its values,
+	 * e.g. after a start applied settings that were pending.
+	 */
+	reloadServerConfig: (id: string) => Promise<void>;
 }
+
+/** Whether mserve.json (as synced) holds settings `server` doesn't have. */
+const hasSyncedConfigChanged = (server: Server, config: SyncedMserveConfig): boolean => {
+	const configProvider = createProvider(config.provider, {
+		file: config.file,
+	});
+	return (
+		server.file !== config.file ||
+		server.ram !== config.ram ||
+		server.ram_mode !== normalizeRamMode(config.ram_mode) ||
+		server.storage_limit !== config.storage_limit ||
+		server.auto_backup_interval !== config.auto_backup_interval ||
+		server.backup_policy !== normalizeBackupPolicy(config.backup_policy) ||
+		server.backup_max_count !== config.backup_max_count ||
+		server.backup_max_age_days !== config.backup_max_age_days ||
+		!sameStringList(server.backup_scope, normalizeBackupScope(config.backup_scope)) ||
+		server.auto_restart !== config.auto_restart ||
+		server.sleep_enabled !== config.sleep_enabled ||
+		server.sleep_idle_minutes !== config.sleep_idle_minutes ||
+		server.sleep_motd !== config.sleep_motd ||
+		(server.java_installation ?? '') !== (config.java_installation ?? '') ||
+		!sameStringList(server.auto_backup, config.auto_backup) ||
+		!sameStringList(server.custom_flags, config.custom_flags) ||
+		!sameProvider(server.provider, configProvider) ||
+		normalizeTelemetryHost(server.telemetry_host) !== normalizeTelemetryHost(config.telemetry_host) ||
+		normalizeTelemetryPort(server.telemetry_port) !== normalizeTelemetryPort(config.telemetry_port)
+	);
+};
 
 const STORAGE_KEY = 'mserve.servers.v4';
 let memoryStore: Server[] | null = null;
@@ -142,31 +175,7 @@ export const ServersProvider: React.FC<{ children: React.ReactNode }> = ({ child
 			if (!active) return;
 
 			const config = synced.config;
-			const configProvider = createProvider(config.provider, {
-				file: config.file,
-			});
-			const changed =
-				server.file !== config.file ||
-				server.ram !== config.ram ||
-				server.ram_mode !== normalizeRamMode(config.ram_mode) ||
-				server.storage_limit !== config.storage_limit ||
-				server.auto_backup_interval !== config.auto_backup_interval ||
-				server.backup_policy !== normalizeBackupPolicy(config.backup_policy) ||
-				server.backup_max_count !== config.backup_max_count ||
-				server.backup_max_age_days !== config.backup_max_age_days ||
-				!sameStringList(server.backup_scope, normalizeBackupScope(config.backup_scope)) ||
-				server.auto_restart !== config.auto_restart ||
-				server.sleep_enabled !== config.sleep_enabled ||
-				server.sleep_idle_minutes !== config.sleep_idle_minutes ||
-				server.sleep_motd !== config.sleep_motd ||
-				(server.java_installation ?? '') !== (config.java_installation ?? '') ||
-				!sameStringList(server.auto_backup, config.auto_backup) ||
-				!sameStringList(server.custom_flags, config.custom_flags) ||
-				!sameProvider(server.provider, configProvider) ||
-				normalizeTelemetryHost(server.telemetry_host) !== normalizeTelemetryHost(config.telemetry_host) ||
-				normalizeTelemetryPort(server.telemetry_port) !== normalizeTelemetryPort(config.telemetry_port);
-
-			if (!changed) return;
+			if (!hasSyncedConfigChanged(server, config)) return;
 
 			setServers((prev) =>
 				prev.map((candidate) => {
@@ -285,6 +294,21 @@ export const ServersProvider: React.FC<{ children: React.ReactNode }> = ({ child
 		[servers],
 	);
 
+	const reloadServerConfig = React.useCallback(async (id: string) => {
+		const server = serversRef.current.find((candidate) => candidate.id === id);
+		if (!server) return;
+		const synced = await syncServerMserveJson(server.directory, server.id);
+		const config = synced.config;
+		if (synced.status !== 'synced' || !config) return;
+		setServers((prev) =>
+			updateServerInList(prev, id, (candidate) =>
+				hasSyncedConfigChanged(candidate, config)
+					? normalizeServer({ ...candidate, ...mapSyncedConfigToServer(config) })
+					: candidate,
+			),
+		);
+	}, []);
+
 	const value: ServersContextValue = {
 		servers,
 		isReady,
@@ -296,6 +320,7 @@ export const ServersProvider: React.FC<{ children: React.ReactNode }> = ({ child
 		setServerStatus,
 		updateServerStats,
 		getServerById,
+		reloadServerConfig,
 	};
 
 	return <ServersContext.Provider value={value}>{children}</ServersContext.Provider>;

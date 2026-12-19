@@ -7,6 +7,8 @@ import { TELEMETRY_POLLING } from '@/lib/mserve-consts';
 import { type TelemetryKey } from '@/lib/mserve-schema';
 import type { Server } from '@/data/servers';
 import { RconSettingRow } from '@/pages/server/rcon-setting-row';
+import { PendingBadge } from '../pending-settings/pending-badge';
+import { usePendingSettings } from '../pending-settings/pending-settings-context';
 import { SettingsRow } from '../settings/settings-row';
 import { useEditServerSettings } from './context';
 import { SectionShell } from './section-shell';
@@ -34,11 +36,13 @@ export const TelemetryRconSettingsSection: React.FC<{
 	const { settingsForm, updateSettingsField, toggleSupportedTelemetry, providerCommandSupport } =
 		useEditServerSettings();
 	const { isAdvanced } = useExperience();
+	const { isMservePending, pendingProviderFields } = usePendingSettings();
 
 	return (
 		<SectionShell>
 			<SettingsRow
 				title='Supported telemetry'
+				titleAddon={<PendingBadge show={pendingProviderFields.has('supported_telemetry')} />}
 				description='Which telemetry checks mserve is allowed to run for this server provider.'>
 				<div className='flex flex-col gap-3'>
 					{TELEMETRY_POLLING.map((telemetryKey) => {
@@ -65,7 +69,12 @@ export const TelemetryRconSettingsSection: React.FC<{
 			{showRcon && <RconSettingRow server={server} disabled={disabled} />}
 
 			{isAdvanced && (
-				<SettingsRow title='Telemetry target' description='The address mserve polls for telemetry.'>
+				<SettingsRow
+					title='Telemetry target'
+					titleAddon={
+						<PendingBadge show={isMservePending('telemetry_host') || isMservePending('telemetry_port')} />
+					}
+					description='The address mserve polls for telemetry.'>
 					<div className='grid gap-4 @md:grid-cols-[minmax(0,1fr)_10rem]'>
 						<div className='space-y-2'>
 							<Label htmlFor='edit-telemetry-host'>Telemetry host</Label>

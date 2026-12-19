@@ -8,10 +8,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { useExperience } from '@/data/user';
 import type { ManagedConfigPropertyDefinition } from '@/lib/server-config-files';
+import { PendingBadge } from '@/components/pending-settings/pending-badge';
 
-const propertyLabel = (property: ManagedConfigPropertyDefinition) => (
+const PendingContext = React.createContext(false);
+
+const propertyLabel = (property: ManagedConfigPropertyDefinition, pending: boolean) => (
 	<span className='flex items-center gap-2'>
 		<span>{property.label}</span>
+		<PendingBadge show={pending} />
 	</span>
 );
 
@@ -23,22 +27,27 @@ const FieldShell = ({
 	property: ManagedConfigPropertyDefinition;
 	htmlFor?: string;
 	children: React.ReactNode;
-}) => (
-	<div className='space-y-2 max-w-lg'>
-		<Label htmlFor={htmlFor} className='text-xl'>
-			{propertyLabel(property)}
-		</Label>
-		<p className='text-sm text-muted-foreground'>{property.description}</p>
-		{children}
-	</div>
-);
+}) => {
+	const pending = React.useContext(PendingContext);
+	return (
+		<div className='space-y-2 max-w-lg'>
+			<Label htmlFor={htmlFor} className='text-xl'>
+				{propertyLabel(property, pending)}
+			</Label>
+			<p className='text-sm text-muted-foreground'>{property.description}</p>
+			{children}
+		</div>
+	);
+};
 
-const PropertyField: React.FC<{
+type PropertyFieldProps = {
 	property: ManagedConfigPropertyDefinition;
 	value: string;
 	onChange: (nextValue: string) => void;
 	disabled?: boolean;
-}> = ({ property, value, onChange, disabled }) => {
+};
+
+const PropertyFieldBody: React.FC<PropertyFieldProps> = ({ property, value, onChange, disabled }) => {
 	const { isAdvanced } = useExperience();
 	const id = `managed-config-${property.key}`;
 
@@ -139,5 +148,12 @@ const PropertyField: React.FC<{
 		</FieldShell>
 	);
 };
+
+/** `pending` badges the label: the shown value applies on the server's next start. */
+const PropertyField: React.FC<PropertyFieldProps & { pending?: boolean }> = ({ pending = false, ...props }) => (
+	<PendingContext.Provider value={pending}>
+		<PropertyFieldBody {...props} />
+	</PendingContext.Provider>
+);
 
 export default PropertyField;

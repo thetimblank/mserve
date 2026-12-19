@@ -14,6 +14,7 @@ import { useUser } from '@/data/user';
 import { useJavaRuntimes } from '@/data/java-runtimes';
 import { useJavaDownload } from '@/data/java-download';
 import { resolveServerJavaExecutable } from '@/lib/java-resolution';
+import { resolveLaunchJavaFields } from '@/lib/pending-settings';
 import { setServerJavaInstallation } from '@/lib/java-runtime-service';
 import { scanServerContents } from '@/lib/server-contents';
 import {
@@ -145,9 +146,16 @@ export const useServerRuntime = ({
 		executablePath: string;
 		majorVersion: number | null;
 	} | null> => {
-		const resolution = resolveServerJavaExecutable({
+		// The start applies pending settings first, so pick for those.
+		const launch = await resolveLaunchJavaFields({
 			provider: server?.provider,
-			javaInstallation: server?.java_installation,
+			java_installation: server?.java_installation,
+			file: server?.file,
+			directory: server?.directory,
+		});
+		const resolution = resolveServerJavaExecutable({
+			provider: launch.provider,
+			javaInstallation: launch.java_installation,
 			globalDefault: user.java_installation_default,
 			runtimes: await waitForRuntimes(),
 		});
@@ -156,7 +164,15 @@ export const useServerRuntime = ({
 		}
 		const runtime = await ensureJava(resolution.requirement.recommendedMajor);
 		return runtime ? { executablePath: runtime.executablePath, majorVersion: runtime.majorVersion } : null;
-	}, [ensureJava, server?.java_installation, server?.provider, user.java_installation_default, waitForRuntimes]);
+	}, [
+		ensureJava,
+		server?.directory,
+		server?.file,
+		server?.java_installation,
+		server?.provider,
+		user.java_installation_default,
+		waitForRuntimes,
+	]);
 
 	const startWithJava = React.useCallback(
 		async (javaExecutable: string) => {

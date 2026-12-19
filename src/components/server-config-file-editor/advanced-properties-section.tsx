@@ -7,6 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 
 import type { PropertyValues, TomlValueKind } from './types';
 import { prettifyKey } from './utils';
+import { PendingBadge } from '@/components/pending-settings/pending-badge';
 
 type AdvancedPropertyKind = TomlValueKind | 'multiline';
 
@@ -23,6 +24,7 @@ export const AdvancedPropertiesSection = ({
 	onChange,
 	isReadOnlyKey,
 	readOnlyNote,
+	isPendingKey,
 }: {
 	fileName: string;
 	keys: string[];
@@ -35,6 +37,8 @@ export const AdvancedPropertiesSection = ({
 	isReadOnlyKey?: (key: string) => boolean;
 	/** Shown under each read-only key to say why it can't be changed. */
 	readOnlyNote?: React.ReactNode;
+	/** Keys whose shown value applies on the next start (a "Pending" badge). */
+	isPendingKey?: (key: string) => boolean;
 }) => {
 	if (keys.length === 0) return null;
 
@@ -55,8 +59,9 @@ export const AdvancedPropertiesSection = ({
 
 					return (
 						<div key={key} className='space-y-2 max-w-lg'>
-							<Label htmlFor={fieldId} className='text-xl'>
+							<Label htmlFor={fieldId} className='flex items-center gap-2 text-xl'>
 								{prettifyKey(key)}
+								<PendingBadge show={isPendingKey?.(key) ?? false} />
 							</Label>
 							{kind === 'boolean' ? (
 								<Label className='flex items-center gap-3'>

@@ -4,9 +4,15 @@ import { useNavigate } from 'react-router-dom';
 import { Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { EditServerSettingsProvider } from '@/components/edit-server-settings/context';
+import { PendingDot } from '@/components/pending-settings/pending-badge';
+import { PendingSettingsBanner } from '@/components/pending-settings/pending-settings-banner';
+import {
+	PendingSettingsProvider,
+	usePendingSettings,
+} from '@/components/pending-settings/pending-settings-context';
 import { type SettingsGroup, type SettingsSection, SettingsLayout } from '@/components/settings/settings-layout';
 import { useExperience } from '@/data/user';
-import { isStoppedStatus, useServers } from '@/data/servers';
+import { canRestartStatus, isStoppedStatus, useServers } from '@/data/servers';
 import { syncMserveJsonWithRepair } from '@/lib/mserve-sync';
 import { mapSyncedConfigToServer } from '@/lib/mserve-server-mapper';
 import { getServerProviderCapabilities } from '@/lib/server-provider-capabilities';
@@ -20,8 +26,8 @@ import {
 	DANGER_ZONE_SECTION,
 	getBaseSections,
 	getConfigFileSection,
+	isSectionLockedWhileRunning,
 	LEGACY_SECTION_HASHES,
-	LOCKED_SECTION_IDS,
 	type ServerSettingsPanelProps,
 	type SectionId,
 	type SectionProps,
@@ -41,15 +47,30 @@ const LockedNotice: React.FC = () => (
 	</div>
 );
 
-export default function ServerSettingsPanel({
+type PanelProps = ServerSettingsPanelProps & {
+	/** Restarts the server, offered while changes wait for the next start. */
+	onRestart?: () => void;
+};
+
+export default function ServerSettingsPanel(props: PanelProps) {
+	return (
+		<PendingSettingsProvider server={props.server}>
+			<ServerSettingsPanelBody {...props} />
+		</PendingSettingsProvider>
+	);
+}
+
+function ServerSettingsPanelBody({
 	clearTerminalSession,
 	server,
 	javaRuntimes,
 	isBusy,
 	setIsBusy,
 	syncServerContents,
-}: ServerSettingsPanelProps) {
+	onRestart,
+}: PanelProps) {
 	const navigate = useNavigate();
+	const { refresh: refreshPending, pendingSectionIds } = usePendingSettings();
 	const { removeServer, updateServer } = useServers();
 	const experienceLevel = useExperience().level;
 	const cacheKey = React.useMemo(() => server.directory.trim().toLowerCase(), [server.directory]);
@@ -93,6 +114,11 @@ export default function ServerSettingsPanel({
 
 		void refreshManagedConfigFiles();
 	}, [cacheKey, refreshManagedConfigFiles]);
+
+	// A config file save may have staged a change for the next start.
+	const handleConfigFilesChanged = React.useCallback(async () => {
+		await Promise.all([refreshManagedConfigFiles(), refreshPending()]);
+	}, [refreshManagedConfigFiles, refreshPending]);
 
 	const handleManualSync = React.useCallback(async () => {
 		if (isBusy || !isStoppedStatus(server.status)) return;
@@ -182,11 +208,15 @@ export default function ServerSettingsPanel({
 		isLocked,
 		onRemoveServer: handleRemoveServer,
 		onDeleteServer: handleDelete,
-		onConfigFilesChanged: refreshManagedConfigFiles,
+		onConfigFilesChanged: handleConfigFilesChanged,
 	};
 
 	const sections: SettingsSection[] = [...baseSections, ...configFileSections, DANGER_ZONE_SECTION].map(
-		(section) => ({ ...section, render: () => section.render(sectionProps) }),
+		(section) => ({
+			...section,
+			sidebarAddon: pendingSectionIds.has(section.id) ? <PendingDot /> : undefined,
+			render: () => section.render(sectionProps),
+		}),
 	);
 
 	// Only show the loading row on the very first scan; later refreshes (e.g. after
@@ -214,8 +244,16 @@ export default function ServerSettingsPanel({
 				sections={sections}
 				hashAliases={LEGACY_SECTION_HASHES}
 				navigationDisabled={isBusy}
+				banner={
+					<PendingSettingsBanner
+						onRestart={onRestart && canRestartStatus(server.status) ? onRestart : undefined}
+						disabled={isBusy}
+					/>
+				}
 				renderOverlay={(section) =>
-					isLocked && LOCKED_SECTION_IDS.has(section.id as SectionId) ? <LockedNotice /> : null
+					isLocked && isSectionLockedWhileRunning(section.id as SectionId, providerKind) ? (
+						<LockedNotice />
+					) : null
 				}
 			/>
 		</EditServerSettingsProvider>

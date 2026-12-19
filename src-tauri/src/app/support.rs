@@ -13,6 +13,7 @@ mod jvm_options;
 mod linux_firewall;
 mod mc_protocol;
 mod mserve_config;
+mod pending_settings;
 // Namespaced (not glob re-exported) so its generically-named helpers
 // (`read_secret`, `start_tunnel`, …) stay under `support::playit::`.
 mod player_profiles;
@@ -53,6 +54,7 @@ pub(super) use jvm_options::effective_jvm_options;
 #[cfg(target_os = "linux")]
 pub(super) use linux_firewall::*;
 pub(super) use mserve_config::*;
+pub(super) use pending_settings::*;
 pub(super) use player_profiles::{
     MojangProfileApi, ResolvedPlayerProfile, resolve_player_profiles,
 };
