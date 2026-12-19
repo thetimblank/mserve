@@ -287,7 +287,7 @@ const MANAGED_SERVER_CONFIG_FILE_DEFINITIONS: ManagedServerConfigFileDefinition[
 		description: 'Players who can join while whitelist mode is enabled.',
 		providerKinds: ['plugin', 'vanilla', 'modded'],
 		format: 'json',
-		keywords: ['whitelist', 'allowed players'],
+		keywords: ['whitelist', 'allowed players', 'join prompt', 'tried to join'],
 		featuredProperties: [],
 	},
 	{

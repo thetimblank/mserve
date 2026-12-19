@@ -11,6 +11,7 @@ import SecuritySettingsSection from './security/security-settings-section';
 import ServerConfigFileEditor from '@/components/server-config-file-editor';
 import { NetworkSettingsSection } from './network-settings-section';
 import { ServerListSettingsSection } from './server-list-settings-section';
+import { WhitelistJoinPromptSetting } from './whitelist-join-prompt-setting';
 import { type SettingsSection } from '@/components/settings/settings-layout';
 import { SettingsRow, SettingsRows } from '@/components/settings/settings-row';
 import { Button } from '@/components/ui/button';
@@ -278,18 +279,28 @@ export const getConfigFileSection = (definition: ManagedServerConfigFileDefiniti
 	title: definition.title,
 	description: definition.description,
 	keywords: getManagedServerConfigFileKeywords(definition),
-	render: (props) => (
-		<ServerConfigFileEditor
-			serverDirectory={props.server.directory}
-			definition={definition}
-			disabled={
-				LOCKED_SECTION_IDS.has(definition.kind)
-					? props.isLocked
-					: props.isBusy && definition.kind === 'server-properties'
-			}
-			onSaved={props.onConfigFilesChanged}
-		/>
-	),
+	render: (props) => {
+		const editor = (
+			<ServerConfigFileEditor
+				serverDirectory={props.server.directory}
+				definition={definition}
+				disabled={
+					LOCKED_SECTION_IDS.has(definition.kind)
+						? props.isLocked
+						: props.isBusy && definition.kind === 'server-properties'
+				}
+				onSaved={props.onConfigFilesChanged}
+			/>
+		);
+		if (definition.kind !== 'whitelist-json') return editor;
+		// The players panel's join prompt is set above the table it adds to.
+		return (
+			<div className='space-y-8'>
+				<WhitelistJoinPromptSetting server={props.server} />
+				{editor}
+			</div>
+		);
+	},
 });
 
 const DangerZoneSection: React.FC<SectionProps> = ({ server, isBusy, onRemoveServer, onDeleteServer }) => {

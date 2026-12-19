@@ -140,6 +140,10 @@ pub(super) struct SyncedMserveConfig {
     /// "local", set by the wizard and moved by later tunnel/UPnP toggles. `None`
     /// for servers mserve didn't create (see `support/mserve_config/hosting_choice.rs`).
     pub(super) hosting_choice: Option<String>,
+    /// What the players panel does when a player who isn't whitelisted tries
+    /// to join: "until-handled" | "auto-hide" | "off" (see
+    /// `support/mserve_config/whitelist_join_prompt.rs`). Saved live, never staged.
+    pub(super) whitelist_join_prompt: String,
 }
 
 #[derive(Debug, Serialize)]

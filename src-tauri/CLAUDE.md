@@ -33,7 +33,8 @@ src/app/
 ├── commands/         # #[tauri::command] IPC handlers — the frontend-facing API
 │   ├── runtime.rs        background mode, delete_server, shared helpers; runtime/ has start.rs,
 │   │                     stop.rs (stop/sleep/restart), force_kill.rs, console.rs (send
-│   │                     command, get_online_players for the players panel), snapshot.rs,
+│   │                     command, get_online_players for the players panel), ip_bans.rs
+│   │                     (the panel's ban_player_ip / pardon_player_ip), snapshot.rs,
 │   │                     tunnel.rs, launch_args.rs, heap.rs (auto RAM), start_ports.rs
 │   │                     and reservation.rs (claiming a directory for a start)
 │   ├── setup.rs          initialize/import a server; setup/sync.rs syncs & repairs mserve.json
@@ -49,7 +50,8 @@ src/app/
 │   ├── networks.rs       networks.json + per-server network file (Velocity forwarding)
 │   ├── settings.rs       update_server_settings / backup settings, Java + custom flags,
 │   │                     default servers root, set/get_server_rcon (RCON opt-out),
-│   │                     set_server_sleep_settings (saves while the server runs);
+│   │                     set_server_sleep_settings and set_server_whitelist_join_prompt
+│   │                     (save while the server runs, never staged);
 │   │                     settings/pending.rs: get/discard_pending_settings, jvm_running,
 │   │                     and the apply the start path and direct saves run first
 │   ├── backups.rs        create/restore/delete/lock backups, apply retention
@@ -77,7 +79,8 @@ src/app/
     │                      (SLP, RCON TPS, sysinfo)
     ├── telemetry_store.rs  SQLite time-series (append + bucket-averaged range query)
     ├── mserve_config.rs   mserve.json read/normalize/write (atomic); provider inference in
-    │                      mserve_config/provider.rs, field clean-up in sanitize.rs
+    │                      mserve_config/provider.rs, field clean-up in sanitize.rs, the
+    │                      hosting choice and whitelist join prompt values in their own files
     ├── server_properties.rs  server.properties read/update (byte-level, keeps the file's
     │                      encoding: UTF-8 or Latin-1); RCON provisioning in
     │                      server_properties/rcon_keys.rs
@@ -85,6 +88,8 @@ src/app/
     ├── rcon.rs            hand-rolled Source RCON client; rcon/session.rs is the one
     │                      shared connection per run (RconSession, on ServerRuntime::rcon)
     ├── players.rs         `list` + keepInventory over RCON, ops/whitelist lookup (players panel)
+    ├── ip_bans.rs         .mserve-ip-bans.json sidecar: who an IP ban mserve made was for, merged
+    │                      with banned-ips.json for the players panel's Banned list
     ├── player_profiles.rs  name → canonical name + UUID for the player-list editors: usercache,
     │                      offline UUID (offline server not behind a forwarding proxy), Mojang
     ├── mc_protocol.rs     Minecraft VarInt/String codec, handshake + status packets
