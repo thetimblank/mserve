@@ -35,8 +35,10 @@ src/app/
 │   │                     stop.rs (stop/sleep/restart), force_kill.rs, console.rs (send
 │   │                     command, get_online_players for the players panel), ip_bans.rs
 │   │                     (the panel's ban_player_ip / pardon_player_ip), snapshot.rs,
-│   │                     tunnel.rs, launch_args.rs, heap.rs (auto RAM), start_ports.rs
-│   │                     and reservation.rs (claiming a directory for a start)
+│   │                     tunnel.rs, launch_args.rs, heap.rs (auto RAM), start_ports.rs,
+│   │                     reservation.rs (claiming a directory for a start, and the
+│   │                     WakeHandoff a wake carries over) and relay_start.rs (binding
+│   │                     the seamless-wake relay and rewriting the files for a run)
 │   ├── setup.rs          initialize/import a server; setup/sync.rs syncs & repairs mserve.json
 │   ├── providers.rs      list/resolve provider versions (+ the cached-fetch, Fabric and
 │   │                     Forge installer helpers that modrinth.rs/modpack.rs reuse),
@@ -51,7 +53,8 @@ src/app/
 │   ├── settings.rs       update_server_settings / backup settings, Java + custom flags,
 │   │                     default servers root, set/get_server_rcon (RCON opt-out),
 │   │                     set_server_sleep_settings and set_server_whitelist_join_prompt
-│   │                     (save while the server runs, never staged);
+│   │                     (save while the server runs, never staged),
+│   │                     settings/seamless_wake.rs (set/get_server_seamless_wake);
 │   │                     settings/pending.rs: get/discard_pending_settings, jvm_running,
 │   │                     and the apply the start path and direct saves run first
 │   ├── backups.rs        create/restore/delete/lock backups, apply retention
@@ -92,10 +95,16 @@ src/app/
     │                      with banned-ips.json for the players panel's Banned list
     ├── player_profiles.rs  name → canonical name + UUID for the player-list editors: usercache,
     │                      offline UUID (offline server not behind a forwarding proxy), Mojang
-    ├── mc_protocol.rs     Minecraft VarInt/String codec, handshake + status packets
+    ├── mc_protocol.rs     Minecraft VarInt/String codec, handshake + status packets, PROXY v2 headers
     ├── sleep_listener.rs  sleep-mode wake listener (holds the port, answers pings with the sleeping MOTD
     │                      and server-icon.png as favicon, wakes on join); SleepSettings re-reads the
     │                      sleep fields of mserve.json (supervisor every poll, listener as sleep starts)
+    ├── wake_relay.rs      seamless wake (opt-in, Paper/Purpur/Folia): holds the public port for the whole
+    │                      run and relays to the server on a loopback port with a PROXY v2 header; holds a
+    │                      join made while asleep until the server answers. wake_relay/ has connection.rs
+    │                      (one client), server_files.rs (the server.properties + Paper proxy-protocol
+    │                      rewrite, its .mserve-wake-relay.json sidecar and the restore), yaml_keys.rs
+    │                      and runtime_glue.rs (hooks into the supervisor and sleep listener)
     ├── content_meta.rs    .mserve-content.json provenance sidecar for installed content
     ├── pending_settings.rs  .mserve-pending.json: settings saved while a JVM runs (mserve.json
     │                      keys, server.properties keys, a staged jar in .mserve-pending-jar),

@@ -44,8 +44,10 @@ playit-api-client = { git = "https://github.com/playit-cloud/playit-agent", tag 
 playit-agent-proto = { git = "https://github.com/playit-cloud/playit-agent", tag = "v1.0.10" }
 uuid = "1"
 # Async timers for the in-process playit agent flows (claim polling, tunnel
-# allocation waits). The full tokio runtime is already pulled by playit-agent-core.
-tokio = { version = "1", features = ["time"] }
+# allocation waits), and the sockets of the seamless-wake relay
+# (support/wake_relay.rs). The full tokio runtime is already pulled by
+# playit-agent-core; the features used here are named so they stay on.
+tokio = { version = "1", features = ["time", "net", "io-util", "sync", "macros", "rt"] }
 # `CancellationToken`, the stop handle for the in-process playit agent (must unify
 # with the version `playit-agent-core` uses).
 tokio-util = "0.7"

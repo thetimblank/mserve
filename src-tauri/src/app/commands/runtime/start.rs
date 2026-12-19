@@ -5,20 +5,26 @@ use super::launch_args::{
     build_server_start_command, describe_ignored_heap_flags, resolve_server_start_args,
     split_config_flags,
 };
+use super::relay_start::{RelayStart, start_relay};
 use super::reservation::{
     REAP_WAIT, WakeHandoff, check_start_over_existing, new_runtime, release_reservation,
     wait_for_supervisor_reap,
 };
 use super::start_ports::resolve_start_port;
 use super::tunnel::launch_tunnel;
-use super::{Processes, ensure_java_executable_exists, provider_is_proxy, resolve_java_executable};
+use super::{
+    Processes, ensure_java_executable_exists, provider_is_proxy, resolve_java_executable,
+    resolve_server_id,
+};
 use crate::app::commands::{apply_pending_before_launch, launch_upnp, run_blocking};
 use crate::app::support::{
     RconSession, can_bind_port, emit_output_reader, emit_system_line, ensure_rcon_enabled,
-    get_runtime_config, is_restoring, isolate_in_own_process_group, kill_child_process_group,
-    next_generation, no_window_command, patch_mserve_json, release_child_from_app_lifetime,
-    resolve_listen_ip, resolve_telemetry_target, server_key, set_server_port, spawn_supervisor,
-    tie_child_to_app_lifetime, wait_for_auto_backup, wait_for_port_release,
+    estimated_start_secs, get_runtime_config, is_restoring, isolate_in_own_process_group,
+    kill_child_process_group, next_generation, no_window_command, patch_mserve_json,
+    plan_server_files, release_child_from_app_lifetime, resolve_bind_host, resolve_listen_ip,
+    resolve_telemetry_target, restore_leftover_server_files, server_key, set_server_port,
+    spawn_supervisor, tie_child_to_app_lifetime, wait_for_auto_backup, wait_for_port_release,
+    wants_wake_relay,
 };
 use crate::app::{LifecycleState, RuntimeState, ServerRuntimeStateEvent};
 use std::path::PathBuf;
@@ -41,6 +47,11 @@ pub(in crate::app) fn default_sleep_motd() -> String {
 /// port, RCON). **Spawn** starts Java. A sleeping server's wake listener keeps
 /// its port through prepare, so a player joining then gets the wake message
 /// instead of "Connection refused"; it lets go right before the spawn.
+///
+/// With seamless wake on, the start also puts the wake relay on the public port
+/// (keeping a sleeping run's, so a join it holds gets in) and points the server
+/// at an internal loopback port, after the pending settings are applied, so a
+/// port staged while the last run was up is the public port this one relays.
 pub(in crate::app) fn start_server_internal(
     directory: String,
     java_executable: Option<String>,
@@ -55,6 +66,13 @@ pub(in crate::app) fn start_server_internal(
     let key = server_key(&directory);
     wait_for_auto_backup(&app, &directory)?;
     wait_for_supervisor_reap(&processes, &key, REAP_WAIT);
+    // A relayed run mserve never saw end (a crash or a kill) left the server
+    // pointed at its old internal port: put the user's values back before
+    // anything below reads them.
+    // Starting on the old run's files would leave the server unreachable.
+    restore_leftover_server_files(&processes, &key, &directory_path).map_err(|err| {
+        format!("Could not put back the port settings seamless wake changed. {err}")
+    })?;
     // Settings saved while the last run was up apply here, ahead of everything
     // that reads them: mserve.json drives the Java, heap, port and RCON choices
     // below, and server.properties is read by the port checks and the launch.
@@ -66,6 +84,7 @@ pub(in crate::app) fn start_server_internal(
     let is_proxy = provider_is_proxy(&config);
     let listen_ip = resolve_listen_ip(&directory_path, config.provider_name(), &host);
     let auto_ram = read_auto_ram_inputs(&directory_path, &config, &java_executable);
+    let relay_wanted = !is_proxy && wants_wake_relay(&config);
     let generation = next_generation();
 
     // Claim the key in the same critical section as the "already running" check,
@@ -136,7 +155,7 @@ pub(in crate::app) fn start_server_internal(
     // The rest of prepare: write what this launch needs into the server's files
     // and build the command line. Work that changes those files before a start
     // belongs here, ahead of the RCON provisioning.
-    let prepare = || -> Result<(_, _), String> {
+    let prepare = || -> Result<(_, _, _), String> {
         let args = resolve_server_start_args(&directory_path, &config, &heap);
         let command_str =
             build_server_start_command(&directory_path, &config, &java_executable, &heap);
@@ -187,19 +206,82 @@ pub(in crate::app) fn start_server_internal(
                 })
                 .ok()
         };
-        Ok((args, rcon))
+
+        // Seamless wake: check the server's files allow it this run. The
+        // relay itself comes once the old run's port holders are released.
+        let relay_files = if relay_wanted {
+            let minecraft_version = config
+                .provider
+                .as_ref()
+                .map_or("", |provider| provider.minecraft_version.as_str());
+            let flags = config.custom_flags.as_deref().unwrap_or_default();
+            plan_server_files(&directory_path, minecraft_version, flags)
+                .map_err(|reason| {
+                    emit_system_line(
+                        &app,
+                        &directory,
+                        format!("Seamless wake is off for this run: {reason}"),
+                    );
+                })
+                .ok()
+        } else {
+            None
+        };
+        Ok((args, rcon, relay_files))
     };
 
     let spawn = || -> Result<u16, String> {
-        let (args, rcon) = prepare()?;
+        let (args, rcon, relay_files) = prepare()?;
+        // The user's server-ip (a relayed run's rewrite comes below).
+        let bind_host = resolve_bind_host(&directory_path);
 
-        // Let go of the wake listener (and the old run's tunnel and router
-        // forward), wait for the port to free, then start Java right away.
-        if let Some(handoff) = wake_handoff {
+        // A relayed sleeping run keeps its relay (and its tunnel and router
+        // forward) when this run relays the same port, so a join it holds gets
+        // in. Everything else of the old run is let go of here: wait for the
+        // port to free, then start Java right away.
+        let mut handoff = wake_handoff;
+        let kept = match (&relay_files, handoff.as_mut()) {
+            (Some(_), Some(handoff)) => handoff.keep_relay(&bind_host, server_port),
+            _ => None,
+        };
+        if let Some(handoff) = handoff {
             let port = handoff.port;
             handoff.release();
-            wait_for_port_release(&directory_path, port);
+            // A kept relay holds the port on purpose. Otherwise wait even when
+            // the handoff held no listener: one being set up as the run went
+            // to sleep may still hold it.
+            if kept.is_none() {
+                wait_for_port_release(&directory_path, port);
+            }
         }
+        let (kept_relay, mut public_access) =
+            kept.map_or((None, None), |(relay, access)| (Some(relay), Some(access)));
+
+        let mut relay_run = relay_files.and_then(|files| {
+            let start = RelayStart {
+                processes: &processes,
+                app: &app,
+                key: &key,
+                server_id: resolve_server_id(&config, &key),
+                directory: &directory_path,
+                bind_host: &bind_host,
+                public_port: server_port,
+                rcon_port: rcon.as_ref().map(|rcon| rcon.port),
+                estimate_secs: estimated_start_secs(&directory_path),
+            };
+            start_relay(&start, files, kept_relay)
+                .map_err(|reason| {
+                    emit_system_line(
+                        &app,
+                        &directory,
+                        format!("Seamless wake is off for this run: {reason}"),
+                    );
+                })
+                .ok()
+        });
+        let (keeps_tunnel, keeps_upnp) = public_access.as_ref().map_or((false, false), |access| {
+            (access.has_tunnel(), access.has_upnp())
+        });
 
         let mut command = no_window_command(&java_executable);
         command
@@ -236,8 +318,15 @@ pub(in crate::app) fn start_server_internal(
             runtime.stdin = stdin;
             runtime.pid = Some(pid);
             runtime.started_at = started_at;
+            // Behind the relay, mserve reaches the server (RCON too) on loopback.
+            if let Some(run) = relay_run.take() {
+                run.attach(runtime);
+            }
             runtime.rcon = rcon.map(|config| RconSession::new(runtime.host.clone(), config));
             runtime.server_port = server_port;
+            if let Some(access) = public_access.take() {
+                access.attach(runtime);
+            }
         }
         if let Some(mut child) = cancelled {
             kill_child_process_group(&child);
@@ -270,25 +359,30 @@ pub(in crate::app) fn start_server_internal(
 
         // Bring up the playit tunnel (if enabled) off the start path — it
         // provisions over the network and must not block or fail the server start.
-        launch_tunnel(
-            app.clone(),
-            processes.clone(),
-            key.clone(),
-            directory.clone(),
-            &config,
-            server_port,
-            generation,
-        );
+        // A kept relay's tunnel and forward are still up.
+        if !keeps_tunnel {
+            launch_tunnel(
+                app.clone(),
+                processes.clone(),
+                key.clone(),
+                directory.clone(),
+                &config,
+                server_port,
+                generation,
+            );
+        }
         // Likewise ask the router to forward the port (UPnP), when enabled.
-        launch_upnp(
-            app.clone(),
-            processes.clone(),
-            key.clone(),
-            directory.clone(),
-            config.upnp_enabled,
-            server_port,
-            generation,
-        );
+        if !keeps_upnp {
+            launch_upnp(
+                app.clone(),
+                processes.clone(),
+                key.clone(),
+                directory.clone(),
+                config.upnp_enabled,
+                server_port,
+                generation,
+            );
+        }
 
         spawn_supervisor(processes.clone(), app.clone(), key.clone(), generation);
 

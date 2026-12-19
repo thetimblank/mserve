@@ -23,7 +23,7 @@ use super::auto_backup::{AutoBackupReason, AutoBackupSettings, spawn_auto_backup
 use super::runtime_io::{emit_system_line, stop_request};
 use super::sleep_listener::SleepSettings;
 use super::telemetry::{
-    StatusPingResult, collect_process_metrics, collect_status_ping, collect_tps_via_rcon,
+    StatusPingResult, collect_process_metrics, collect_status_ping_via, collect_tps_via_rcon,
     probe_port,
 };
 use super::telemetry_store;
@@ -88,7 +88,7 @@ pub(in crate::app) fn spawn_supervisor(
             let snapshot = match phase1 {
                 Phase1::Stop => return,
                 Phase1::Terminal(outcome) => {
-                    finish_exit(&outcome, &key, &processes, &app);
+                    finish_exit(outcome, &key, &processes, &app);
                     return;
                 }
                 Phase1::Sleep(sleep) => {
@@ -98,10 +98,16 @@ pub(in crate::app) fn spawn_supervisor(
                 Phase1::Continue(snapshot) => snapshot,
             };
 
-            // Phase 2: slow work without the lock — probe + sample.
-            let accepting = probe_port(&snapshot.host, snapshot.server_port, PROBE_TIMEOUT);
+            // Phase 2: slow work without the lock — probe + sample. Behind the
+            // wake relay that is the server's internal port, not the relay's.
+            let accepting = probe_port(&snapshot.host, snapshot.backend_port, PROBE_TIMEOUT);
             let status: StatusPingResult = if accepting {
-                collect_status_ping(&snapshot.host, snapshot.server_port, PING_TIMEOUT)
+                collect_status_ping_via(
+                    &snapshot.host,
+                    snapshot.backend_port,
+                    PING_TIMEOUT,
+                    snapshot.proxy_protocol,
+                )
             } else {
                 StatusPingResult::default()
             };
@@ -332,7 +338,7 @@ pub(in crate::app) fn spawn_supervisor(
                     &snapshot.directory,
                     format!(
                         "Still waiting for the server to accept connections on {}:{}. If it has finished loading, check that server-ip and server-port in server.properties match that address.",
-                        snapshot.host, snapshot.server_port
+                        snapshot.host, snapshot.backend_port
                     ),
                 );
             }

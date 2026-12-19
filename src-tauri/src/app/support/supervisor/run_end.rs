@@ -9,7 +9,10 @@ use crate::app::support::playit;
 use crate::app::support::process::{kill_child_process_group, release_child_from_app_lifetime};
 use crate::app::support::rcon::RconSession;
 use crate::app::support::runtime_io::emit_system_line;
-use crate::app::support::sleep_listener::{SleepListenerParams, spawn_sleep_listener};
+use crate::app::support::sleep_listener::{
+    SleepListenerParams, record_sleeping_sample, spawn_sleep_listener,
+};
+use crate::app::support::wake_relay::{RelayHandle, WakeRelay, restore_leftover_server_files};
 use crate::app::{LifecycleState, ServerRuntime, ServerRuntimeStateEvent, TpsCommandState};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -26,7 +29,12 @@ pub(super) struct Snapshot {
     pub(super) pid: Option<u32>,
     pub(super) has_child: bool,
     pub(super) host: String,
-    pub(super) server_port: u16,
+    /// Where the game port is probed and pinged: the internal port behind the
+    /// wake relay, else `server_port`.
+    pub(super) backend_port: u16,
+    /// The server takes PROXY protocol (it runs behind the relay), so mserve's
+    /// own status pings need a header too.
+    pub(super) proxy_protocol: bool,
     pub(super) rcon: Option<RconSession>,
     pub(super) is_proxy: bool,
     pub(super) server_id: String,
@@ -49,6 +57,8 @@ pub(super) struct TerminalOutcome {
     pub(super) ever_online: bool,
     pub(super) force_killed: bool,
     pub(super) java_executable: Option<String>,
+    /// The run's wake relay, let go of with the run.
+    pub(super) relay: Option<WakeRelay>,
 }
 
 /// The server exited to enter sleep mode: the map entry is kept and a wake
@@ -57,6 +67,8 @@ pub(super) struct SleepOutcome {
     pub(super) event: ServerRuntimeStateEvent,
     pub(super) params: SleepListenerParams,
     pub(super) back_up: bool,
+    /// A relayed run's relay, which keeps the port instead of a sleep listener.
+    pub(super) relay: Option<RelayHandle>,
 }
 
 pub(super) enum Phase1 {
@@ -129,10 +141,14 @@ pub(super) fn read_runtime(
                         java_executable: runtime.java_executable.clone(),
                         generation,
                     };
+                    // The relay outlives the run's process; the next run
+                    // (the wake) reaches the server on a new internal port.
+                    runtime.internal_port = None;
                     Phase1::Sleep(SleepOutcome {
                         event: state_event(runtime),
                         params,
                         back_up: backs_up_on_close(runtime.ever_online, runtime.force_killed),
+                        relay: runtime.wake_relay.as_ref().map(WakeRelay::handle),
                     })
                 } else {
                     runtime.state = next;
@@ -144,6 +160,7 @@ pub(super) fn read_runtime(
                         ever_online: runtime.ever_online,
                         force_killed: runtime.force_killed,
                         java_executable: runtime.java_executable.clone(),
+                        relay: runtime.wake_relay.take(),
                     })
                 }
             } else {
@@ -165,7 +182,8 @@ pub(super) fn read_runtime(
                     pid: runtime.pid,
                     has_child: runtime.child.is_some(),
                     host: runtime.host.clone(),
-                    server_port: runtime.server_port,
+                    backend_port: runtime.backend_port(),
+                    proxy_protocol: runtime.internal_port.is_some(),
                     rcon: runtime.rcon.clone(),
                     is_proxy: runtime.is_proxy,
                     server_id: runtime.server_id.clone(),
@@ -192,12 +210,18 @@ pub(super) fn read_runtime(
 
 /// Announces a stop or crash, backs the server up, then restarts it if it should.
 pub(super) fn finish_exit(
-    outcome: &TerminalOutcome,
+    mut outcome: TerminalOutcome,
     key: &str,
     processes: &Arc<Mutex<HashMap<String, ServerRuntime>>>,
     app: &tauri::AppHandle,
 ) {
     let directory = outcome.event.directory.clone();
+    // A relayed run lets go of the public port and puts the server's own
+    // port settings back, before a restart could read them.
+    if let Some(relay) = outcome.relay.take() {
+        relay.shutdown_and_wait(RELAY_EXIT_WAIT);
+        restore_relayed_files(processes, key, app, &directory);
+    }
     // Claim the backup slot before announcing the exit, so a restart
     // can't start a JVM under the copy.
     let back_up = backs_up_on_close(outcome.ever_online, outcome.force_killed);
@@ -208,7 +232,30 @@ pub(super) fn finish_exit(
     if back_up {
         run_auto_backup(app, &directory, AutoBackupReason::OnClose, early_claim);
     }
-    maybe_auto_restart(key, outcome, processes, app);
+    maybe_auto_restart(key, &outcome, processes, app);
+}
+
+/// How long a run end waits for its relay to close the public port.
+const RELAY_EXIT_WAIT: Duration = Duration::from_secs(6);
+
+/// Puts back the port settings a relayed run rewrote (see `wake_relay`).
+fn restore_relayed_files(
+    processes: &Arc<Mutex<HashMap<String, ServerRuntime>>>,
+    key: &str,
+    app: &tauri::AppHandle,
+    directory: &str,
+) {
+    if let Err(err) =
+        restore_leftover_server_files(processes, key, std::path::Path::new(directory.trim()))
+    {
+        emit_system_line(
+            app,
+            directory,
+            format!(
+                "Could not put back the port settings seamless wake changed. mserve tries again on the next start. {err}"
+            ),
+        );
+    }
 }
 
 /// Hands the port of a server that stopped into sleep to a wake listener.
@@ -221,6 +268,41 @@ pub(super) fn enter_sleep(
 ) {
     let directory = sleep.event.directory.clone();
     let server_port = sleep.params.server_port;
+    // A relayed run keeps its relay on the port: it answers pings with the
+    // sleeping status and wakes the server on a join. The server's files go
+    // back to the user's values while it sleeps.
+    if let Some(relay) = sleep.relay {
+        restore_relayed_files(processes, key, app, &directory);
+        let mut params = sleep.params;
+        params.refresh_from_disk();
+        // Only while this sleeping run still owns the relay: a start that took
+        // it over meanwhile has already pointed it at a new backend. Done
+        // under the lock so such a start can't slip in between.
+        let still_sleeping = processes.lock().is_ok_and(|guard| {
+            guard.get(key).is_some_and(|runtime| {
+                runtime.generation == generation
+                    && matches!(runtime.state, LifecycleState::Sleeping)
+                    && runtime.wake_relay.is_some()
+            }) && {
+                relay.set_sleeping(params.motd, params.favicon);
+                true
+            }
+        });
+        if !still_sleeping {
+            return;
+        }
+        record_sleeping_sample(&params.server_id);
+        let _ = app.emit("server-runtime-state", sleep.event);
+        emit_system_line(
+            app,
+            &directory,
+            "No players online. The server is now sleeping and will let the next player in as it wakes.",
+        );
+        if sleep.back_up {
+            run_auto_backup(app, &directory, AutoBackupReason::OnClose, None);
+        }
+        return;
+    }
     // Hand the port to a wake listener. On bind failure, fall back
     // to plain offline so the server never gets stuck "sleeping"
     // with nothing holding the port.

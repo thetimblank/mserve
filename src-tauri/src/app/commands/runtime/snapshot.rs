@@ -6,7 +6,8 @@ use super::start_ports::is_port_claimed;
 use crate::app::commands::run_blocking;
 use crate::app::support::{
     RconSession, get_runtime_config, next_generation, probe_port, read_rcon_config,
-    resolve_listen_ip, resolve_telemetry_target, server_key, spawn_supervisor,
+    resolve_listen_ip, resolve_telemetry_target, restore_leftover_server_files, server_key,
+    spawn_supervisor,
 };
 use crate::app::{
     LifecycleState, RuntimeServerConfig, RuntimeState, ServerRuntime, ServerRuntimeSnapshot,
@@ -104,6 +105,12 @@ fn get_server_runtime_blocking(
     let directory_path = PathBuf::from(directory.trim());
     if !directory_path.is_dir() {
         return Ok(offline_snapshot());
+    }
+    // A seamless-wake run mserve never saw end (it crashed or was killed) left
+    // the server pointed at an internal port: the first look at the server
+    // after mserve starts puts the user's settings back.
+    if let Err(err) = restore_leftover_server_files(processes, &key, &directory_path) {
+        eprintln!("[Server] Could not put back the port settings seamless wake changed: {err}");
     }
     let config = get_runtime_config(&directory_path).unwrap_or_default();
     let (host, server_port) = resolve_telemetry_target(&config, &directory_path);

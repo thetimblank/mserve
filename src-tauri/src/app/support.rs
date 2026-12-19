@@ -35,6 +35,7 @@ mod telemetry_store;
 #[cfg(test)]
 pub(in crate::app) mod testkit;
 pub(in crate::app) mod upnp;
+mod wake_relay;
 #[cfg(windows)]
 mod windows_firewall;
 mod world_folders;
@@ -68,9 +69,16 @@ pub(super) use rcon::*;
 pub(super) use runtime_io::*;
 pub(super) use scan::*;
 pub(super) use server_properties::*;
-pub(super) use sleep_listener::{wait_for_listener_exit, wait_for_port_release};
+pub(super) use sleep_listener::{resolve_bind_host, wait_for_listener_exit, wait_for_port_release};
+pub(super) use start_times::estimated_start_secs;
 pub(super) use supervisor::*;
 pub(super) use telemetry::*;
 pub(super) use telemetry_store::*;
+pub(super) use wake_relay::{
+    AppRelayHooks, BACKEND_HOST, HOLD_TIMEOUT, ProxyProtocolKey, RelayOptions, RelayPhase,
+    WakeRelay, pick_internal_port, plan_server_files, restore_leftover_server_files,
+    restore_server_files, rewrite_server_files, user_values_in_copy, user_view_of_properties,
+    wants_wake_relay,
+};
 #[cfg(windows)]
 pub(super) use windows_firewall::*;

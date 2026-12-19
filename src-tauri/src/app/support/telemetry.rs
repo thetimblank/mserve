@@ -68,7 +68,7 @@ pub(in crate::app) fn infer_provider_version(config: &RuntimeServerConfig) -> Op
 /// the in-process fake Minecraft server. No JVM, deterministic, runs in ms.
 #[cfg(test)]
 mod pipeline_tests {
-    use super::{collect_status_ping, collect_tps_via_rcon, probe_port};
+    use super::{collect_status_ping_via, collect_tps_via_rcon, probe_port};
     use crate::app::RconConfig;
     use crate::app::TpsCommandState;
     use crate::app::support::RconSession;
@@ -101,7 +101,7 @@ mod pipeline_tests {
             version: "1.21.1".to_string(),
             ..FakeServerConfig::default()
         });
-        let status = collect_status_ping(&server.host, server.game_port, TIMEOUT);
+        let status = collect_status_ping_via(&server.host, server.game_port, TIMEOUT, false);
         assert_eq!(status.players_online, Some(3));
         assert_eq!(status.players_max, Some(20));
         assert_eq!(status.server_version.as_deref(), Some("1.21.1"));
@@ -110,7 +110,8 @@ mod pipeline_tests {
     #[test]
     fn slp_against_dead_port_is_offline_default() {
         let closed = ClosedPort::reserve();
-        let status = collect_status_ping("127.0.0.1", closed.port, Duration::from_millis(300));
+        let status =
+            collect_status_ping_via("127.0.0.1", closed.port, Duration::from_millis(300), false);
         assert_eq!(status.server_version, None);
         assert_eq!(status.players_online, None);
     }

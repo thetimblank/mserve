@@ -235,6 +235,12 @@ pub(super) struct RuntimeServerConfig {
     /// Read through `rcon_enabled()`: a missing key means on.
     pub(super) rcon_enabled: Option<bool>,
     pub(super) hosting_choice: Option<String>,
+    /// Seamless wake (`support/wake_relay.rs`): mserve holds the port for the
+    /// whole run and holds a join while the server wakes. Off when missing. Set
+    /// by `set_server_seamless_wake`; the synced config leaves the key alone
+    /// (it is kept as written, like any key it doesn't list).
+    #[serde(default)]
+    pub(super) seamless_wake: bool,
 }
 
 impl RuntimeServerConfig {
