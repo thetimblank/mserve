@@ -8,15 +8,18 @@ mod test_support;
 
 use super::super::support::{
     decode_properties, encode_properties_like_file, file_read_error, file_write_error,
-    is_rcon_managed, keep_managed_properties, keep_rcon_credentials, not_utf8_text_error,
-    replace_file, server_key,
+    keep_managed_properties, keep_rcon_credentials, not_utf8_text_error, read_pending_settings,
+    replace_file, server_key, update_pending_settings, with_properties,
 };
 use super::super::{Deserialize, RuntimeState, Serialize, ServerRuntime};
-use super::{reload_whitelist_blocking, run_blocking};
+use super::{
+    apply_pending_before_save, jvm_running, rcon_managed_after_pending, reload_whitelist_blocking,
+    run_blocking,
+};
 use std::collections::HashMap;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::State;
 
@@ -77,6 +80,9 @@ pub(crate) struct ManagedConfigFileContent {
     content: String,
     /// Set when the file was saved but the running server did not reload it.
     warning: Option<String>,
+    /// The server's JVM was running, so the change was staged for its next
+    /// start (server.properties only). `content` then has it applied.
+    staged: bool,
 }
 
 fn normalize_managed_config_file_name(file_name: &str) -> Result<&'static str, String> {
@@ -133,7 +139,12 @@ pub(in crate::app) fn read_managed_server_config_file(
     // server.properties may be ISO-8859-1, which Minecraft reads too; the
     // other files are read as UTF-8 by the server.
     let content = if file_name == SERVER_PROPERTIES_FILE_NAME {
-        decode_properties(&bytes)?.0
+        let text = decode_properties(&bytes)?.0;
+        // The editors show the values that apply on the next start.
+        match file_path.parent().map(read_pending_settings) {
+            Some(Ok(pending)) => with_properties(&text, &pending.property_updates()),
+            _ => text,
+        }
     } else {
         String::from_utf8(bytes).map_err(|_| not_utf8_text_error(file_name))?
     };
@@ -142,8 +153,11 @@ pub(in crate::app) fn read_managed_server_config_file(
         file_name: file_name.to_string(),
         content,
         warning: None,
+        staged: false,
     })
 }
+
+type ProcessesGuard<'a> = MutexGuard<'a, HashMap<String, ServerRuntime>>;
 
 /// Refuses a config file save unless the server is stopped, in the same states
 /// the settings page locks its editors in (a sleeping server can wake at any
@@ -153,7 +167,7 @@ fn lock_stopped_server<'a>(
     directory: &str,
     file_name: &str,
     processes: &'a Processes,
-) -> Result<MutexGuard<'a, HashMap<String, ServerRuntime>>, String> {
+) -> Result<ProcessesGuard<'a>, String> {
     let guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
     if guard
         .get(&server_key(directory))
@@ -164,16 +178,110 @@ fn lock_stopped_server<'a>(
     Ok(guard)
 }
 
+/// How a server.properties save lands: staged while the server's JVM runs,
+/// written otherwise (also while it sleeps: a wake reads the file only after
+/// the save, which holds the returned guard until the file is written).
+pub(super) enum PropertiesSave<'a> {
+    Stage,
+    Write(ProcessesGuard<'a>),
+}
+
+pub(super) fn lock_properties_save<'a>(
+    directory: &str,
+    processes: &'a Processes,
+) -> Result<PropertiesSave<'a>, String> {
+    let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
+    let runtime = guard.get_mut(&server_key(directory));
+    if runtime.is_some_and(jvm_running) {
+        return Ok(PropertiesSave::Stage);
+    }
+    Ok(PropertiesSave::Write(guard))
+}
+
+/// The decoded server.properties in `file_path` (empty when there is none yet).
+pub(super) fn read_current_properties(file_path: &Path) -> Result<String, String> {
+    match fs::read(file_path) {
+        Ok(bytes) => Ok(decode_properties(&bytes)?.0),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(err) => Err(file_read_error(SERVER_PROPERTIES_FILE_NAME, &err)),
+    }
+}
+
+/// While mserve manages RCON it resets those keys on every start, so an edit
+/// to them keeps the file's value and says so, rather than report a save the
+/// next start would undo. This also covers an editor that loaded the file
+/// before a start. With RCON turned off for the server, they save as edited.
+fn keep_mserve_rcon_keys(
+    directory: &Path,
+    current: &str,
+    loaded: Option<&str>,
+    content: String,
+) -> (String, Option<String>) {
+    if !rcon_managed_after_pending(directory) {
+        return (content, None);
+    }
+    let content = keep_rcon_credentials(current, loaded, content);
+    keep_managed_properties(current, content)
+}
+
+/// Stages a whole edited server.properties for the next start: the keys the
+/// user changed since the editor loaded it, merged into the file key by key
+/// when the server starts.
+fn stage_server_properties_text(
+    file_path: &Path,
+    content: String,
+    loaded: Option<&str>,
+) -> Result<ManagedConfigFileContent, String> {
+    let directory = file_path.parent().unwrap_or(Path::new("."));
+    let current = read_current_properties(file_path)?;
+    let (content, mut warning) = keep_mserve_rcon_keys(directory, &current, loaded, content);
+    let (removed, pending) = update_pending_settings(directory, |pending| {
+        Ok(pending.stage_properties_text(&current, loaded, &content))
+    })?;
+    if !removed.is_empty() {
+        let note = format!(
+            "Removing {} can only be saved while the server is stopped, so it stays in the file.",
+            removed.join(", ")
+        );
+        warning = Some(match warning {
+            Some(kept) => format!("{kept} {note}"),
+            None => note,
+        });
+    }
+    Ok(ManagedConfigFileContent {
+        file_name: SERVER_PROPERTIES_FILE_NAME.to_string(),
+        content: with_properties(&current, &pending.property_updates()),
+        warning,
+        staged: true,
+    })
+}
+
 fn write_managed_server_config_file_blocking(
     payload: ManagedConfigFileWritePayload,
     processes: &Processes,
+    app: Option<&tauri::AppHandle>,
 ) -> Result<ManagedConfigFileContent, String> {
     let (file_path, file_name) =
         resolve_managed_config_file_path(&payload.directory, &payload.file_name)?;
-    // A running server reloads a saved whitelist (below). It ignores changes to
-    // the other files, or writes its own version back over them.
+    // A running server reloads a saved whitelist (below), and a server.properties
+    // edit is staged for its next start. It ignores changes to the other files,
+    // or writes its own version back over them.
     let _stopped = if file_name == WHITELIST_FILE_NAME {
         None
+    } else if file_name == SERVER_PROPERTIES_FILE_NAME {
+        match lock_properties_save(&payload.directory, processes)? {
+            PropertiesSave::Stage => {
+                return stage_server_properties_text(
+                    &file_path,
+                    payload.content,
+                    payload.loaded_content.as_deref(),
+                );
+            }
+            PropertiesSave::Write(guard) => {
+                apply_pending_before_save(app, &payload.directory);
+                Some(guard)
+            }
+        }
     } else {
         Some(lock_stopped_server(
             &payload.directory,
@@ -181,20 +289,17 @@ fn write_managed_server_config_file_blocking(
             processes,
         )?)
     };
-    // While mserve manages RCON it resets those keys on every start, so an edit
-    // to them keeps the file's value and says so, rather than report a save the
-    // next start would undo. This also covers an editor that loaded the file
-    // before a start. With RCON turned off for the server, they save as edited.
     let mut content = payload.content;
     let mut kept_warning = None;
-    if file_name == SERVER_PROPERTIES_FILE_NAME && file_path.parent().is_none_or(is_rcon_managed) {
-        let current = match fs::read(&file_path) {
-            Ok(bytes) => decode_properties(&bytes)?.0,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(err) => return Err(file_read_error(file_name, &err)),
-        };
-        content = keep_rcon_credentials(&current, payload.loaded_content.as_deref(), content);
-        (content, kept_warning) = keep_managed_properties(&current, content);
+    if file_name == SERVER_PROPERTIES_FILE_NAME {
+        let current = read_current_properties(&file_path)?;
+        let directory = file_path.parent().unwrap_or(Path::new("."));
+        (content, kept_warning) = keep_mserve_rcon_keys(
+            directory,
+            &current,
+            payload.loaded_content.as_deref(),
+            content,
+        );
     }
     // Save server.properties in the encoding it already has, so a Latin-1 file
     // edited here still reads the same on servers that read it as Latin-1.
@@ -225,6 +330,7 @@ fn write_managed_server_config_file_blocking(
         file_name: file_name.to_string(),
         content,
         warning,
+        staged: false,
     })
 }
 
@@ -235,9 +341,11 @@ fn write_managed_server_config_file_blocking(
 pub(in crate::app) async fn write_managed_server_config_file(
     payload: ManagedConfigFileWritePayload,
     state: State<'_, RuntimeState>,
+    app: tauri::AppHandle,
 ) -> Result<ManagedConfigFileContent, String> {
     let processes = state.processes.clone();
-    run_blocking(move || write_managed_server_config_file_blocking(payload, &processes)).await
+    run_blocking(move || write_managed_server_config_file_blocking(payload, &processes, Some(&app)))
+        .await
 }
 
 #[cfg(test)]
@@ -248,7 +356,6 @@ mod tests {
     use crate::app::support::testkit::{FakeMinecraftServer, FakeServerConfig};
     use crate::app::support::{RconSession, StdinHandle};
     use crate::app::{LifecycleState, RconConfig, RuntimeServerConfig};
-    use std::path::Path;
 
     const WHITELIST_RELOAD: &str = "whitelist reload";
 
@@ -265,6 +372,7 @@ mod tests {
                 loaded_content: None,
             },
             processes,
+            None,
         )
     }
 
@@ -406,11 +514,11 @@ mod tests {
     }
 
     #[test]
-    fn a_running_server_refuses_every_config_file_but_the_whitelist() {
+    fn a_running_server_refuses_every_config_file_but_the_whitelist_and_properties() {
         let dir = tempfile::tempdir().unwrap();
-        let locked_files = MANAGED_CONFIG_FILE_NAMES
-            .into_iter()
-            .filter(|file_name| *file_name != WHITELIST_FILE_NAME);
+        let locked_files = MANAGED_CONFIG_FILE_NAMES.into_iter().filter(|file_name| {
+            *file_name != WHITELIST_FILE_NAME && *file_name != SERVER_PROPERTIES_FILE_NAME
+        });
         for file_name in locked_files {
             let path = dir.path().join(file_name);
             // The states the settings page locks the editors in.
@@ -436,6 +544,108 @@ mod tests {
                 save_empty_list(dir.path(), file_name, &processes).unwrap();
             }
         }
+    }
+
+    fn save_properties(
+        directory: &Path,
+        content: &str,
+        processes: &Processes,
+    ) -> ManagedConfigFileContent {
+        write_managed_server_config_file_blocking(
+            ManagedConfigFileWritePayload {
+                directory: directory.to_string_lossy().to_string(),
+                file_name: SERVER_PROPERTIES_FILE_NAME.to_string(),
+                content: content.to_string(),
+                loaded_content: None,
+            },
+            processes,
+            None,
+        )
+        .unwrap()
+    }
+
+    fn read_properties_editor(directory: &Path) -> String {
+        read_managed_server_config_file(super::test_support::managed_request(
+            directory,
+            SERVER_PROPERTIES_FILE_NAME,
+        ))
+        .unwrap()
+        .content
+    }
+
+    #[test]
+    fn server_properties_saved_while_the_jvm_runs_are_staged_for_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("mserve.json"), r#"{"rcon_enabled": false}"#).unwrap();
+        let before = "motd=Old\nmax-players=20\n";
+        std::fs::write(dir.path().join(SERVER_PROPERTIES_FILE_NAME), before).unwrap();
+        for state in [
+            LifecycleState::Starting,
+            LifecycleState::Online,
+            LifecycleState::Stopping,
+            LifecycleState::RunningExternal,
+        ] {
+            let processes = tracked(dir.path(), state, None, None);
+            let saved = save_properties(dir.path(), "motd=New\nmax-players=20\n", &processes);
+
+            assert!(saved.staged, "{state:?}");
+            assert_eq!(saved.content, "motd=New\nmax-players=20\n");
+            assert_eq!(read_saved(dir.path(), SERVER_PROPERTIES_FILE_NAME), before);
+            // The editor shows the value that applies on the next start.
+            assert_eq!(
+                read_properties_editor(dir.path()),
+                "motd=New\nmax-players=20\n"
+            );
+            let pending = read_pending_settings(dir.path()).unwrap();
+            assert_eq!(pending.property_updates(), [("motd", "New".to_string())]);
+
+            // Putting the value back unstages it.
+            save_properties(dir.path(), before, &processes);
+            assert!(read_pending_settings(dir.path()).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_save_with_no_jvm_writes_server_properties_over_the_pending_values() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("mserve.json"), r#"{"rcon_enabled": false}"#).unwrap();
+        std::fs::write(
+            dir.path().join(SERVER_PROPERTIES_FILE_NAME),
+            "motd=Old\npvp=true\n",
+        )
+        .unwrap();
+        let online = tracked(dir.path(), LifecycleState::Online, None, None);
+        save_properties(dir.path(), "motd=Staged\npvp=true\n", &online);
+
+        // Asleep, the JVM is gone: the save writes, and what was pending applies first.
+        let sleeping = tracked(dir.path(), LifecycleState::Sleeping, None, None);
+        let saved = save_properties(dir.path(), "motd=Staged\npvp=false\n", &sleeping);
+
+        assert!(!saved.staged);
+        assert_eq!(
+            read_saved(dir.path(), SERVER_PROPERTIES_FILE_NAME),
+            "motd=Staged\npvp=false\n"
+        );
+        assert!(read_pending_settings(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_staged_server_properties_keeps_the_rcon_keys_mserve_manages() {
+        let dir = tempfile::tempdir().unwrap();
+        let before = "enable-rcon=true\nrcon.password=secret\nmotd=x\n";
+        std::fs::write(dir.path().join(SERVER_PROPERTIES_FILE_NAME), before).unwrap();
+        let online = tracked(dir.path(), LifecycleState::Online, None, None);
+
+        let saved = save_properties(
+            dir.path(),
+            "enable-rcon=false\nrcon.password=secret\nmotd=y\n",
+            &online,
+        );
+
+        assert!(saved.staged);
+        assert!(saved.warning.unwrap().contains("enable-rcon=true"));
+        let pending = read_pending_settings(dir.path()).unwrap();
+        assert_eq!(pending.property_updates(), [("motd", "y".to_string())]);
     }
 
     #[test]

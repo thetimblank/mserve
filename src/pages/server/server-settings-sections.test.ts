@@ -7,6 +7,7 @@ import {
 	LEGACY_SECTION_HASHES,
 	LOCKED_SECTION_IDS,
 	getBaseSections,
+	isSectionLockedWhileRunning,
 	getTelemetryRconSection,
 } from './server-settings-sections';
 
@@ -80,10 +81,22 @@ describe('getTelemetryRconSection', () => {
 });
 
 describe('LOCKED_SECTION_IDS', () => {
-	it('locks the merged pages that held locked sections, and leaves Network editable', () => {
-		expect(LOCKED_SECTION_IDS.has('java-provider')).toBe(true);
-		expect(LOCKED_SECTION_IDS.has('telemetry-rcon')).toBe(true);
-		expect(LOCKED_SECTION_IDS.has('network')).toBe(false);
+	it('leaves the sections that stage their saves editable while the server runs', () => {
+		for (const id of ['general', 'java-provider', 'telemetry-rcon', 'server-properties', 'network'] as const) {
+			expect(LOCKED_SECTION_IDS.has(id)).toBe(false);
+		}
+	});
+
+	it('keeps Location, the Danger zone and the other config files locked', () => {
+		for (const id of ['location', 'danger-zone', 'ops-json', 'bukkit-yml'] as const) {
+			expect(LOCKED_SECTION_IDS.has(id)).toBe(true);
+		}
+	});
+
+	it('locks a proxy\'s Server list (its message lives in its own config file), not a game server\'s', () => {
+		expect(isSectionLockedWhileRunning('server-list', 'proxy')).toBe(true);
+		expect(isSectionLockedWhileRunning('server-list', 'plugin')).toBe(false);
+		expect(isSectionLockedWhileRunning('general', 'plugin')).toBe(false);
 	});
 
 	it('leaves Sleep Mode editable while the server runs, since it saves on its own', () => {

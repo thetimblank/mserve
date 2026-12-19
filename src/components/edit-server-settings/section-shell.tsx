@@ -3,12 +3,17 @@ import { SettingsRows } from '../settings/settings-row';
 import { cn } from '@/lib/utils';
 import { useEditServerSettings } from './context';
 
-export const SectionShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-	const { isFormLocked } = useEditServerSettings();
+/** `needsStopped` also locks the rows unless the server is offline (moving it). */
+export const SectionShell: React.FC<{ children: React.ReactNode; needsStopped?: boolean }> = ({
+	children,
+	needsStopped = false,
+}) => {
+	const { isFormLocked, isOffline } = useEditServerSettings();
+	const isLocked = isFormLocked || (needsStopped && !isOffline);
 	return (
 		<SettingsRows
-			aria-disabled={isFormLocked}
-			className={cn('transition-opacity', isFormLocked && 'pointer-events-none opacity-50')}>
+			aria-disabled={isLocked}
+			className={cn('transition-opacity', isLocked && 'pointer-events-none opacity-50')}>
 			{children}
 		</SettingsRows>
 	);

@@ -35,6 +35,8 @@ type MotdEditorProps = {
 	advancedMode?: boolean;
 	disabled?: boolean;
 	label: string;
+	/** Rendered next to the label (a badge). */
+	labelAddon?: React.ReactNode;
 	description: React.ReactNode;
 	/** Shown above the message in white, like the server name in the multiplayer list. */
 	title?: React.ReactNode;
@@ -50,6 +52,7 @@ const MotdEditor: React.FC<MotdEditorProps> = ({
 	advancedMode = false,
 	disabled = false,
 	label,
+	labelAddon,
 	description,
 	title,
 	icon,
@@ -203,7 +206,10 @@ const MotdEditor: React.FC<MotdEditorProps> = ({
 		<div className={cn('space-y-4 max-w-3xl', className)}>
 			<div className='flex flex-wrap items-start justify-between gap-3'>
 				<div className='min-w-0 flex-1 space-y-1'>
-					<p className='text-base leading-snug font-semibold'>{label}</p>
+					<div className='flex flex-wrap items-center gap-2'>
+						<p className='text-base leading-snug font-semibold'>{label}</p>
+						{labelAddon}
+					</div>
 					<div className='text-sm text-muted-foreground'>{description}</div>
 				</div>
 				{advancedMode && (

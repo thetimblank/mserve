@@ -2,7 +2,7 @@ import React from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { ArrowUpCircle, CircleCheck, Download, Loader, RefreshCcw, TriangleAlert } from 'lucide-react';
 import { toast } from 'sonner';
-import { isStoppedStatus, type Server, useServers } from '@/data/servers';
+import { type Server, useServers } from '@/data/servers';
 import { useServerUpdates } from '@/data/server-updates';
 import { Button } from '@/components/ui/button';
 import { SettingsRow } from '@/components/settings/settings-row';
@@ -30,21 +30,29 @@ import type {
 	UpdateServerSettingsResult,
 } from '@/pages/server/server-types';
 import { getErrorMessage } from '@/lib/utils';
+import { usePendingSettings } from '@/components/pending-settings/pending-settings-context';
+import { isJvmRunningStatus, PENDING_SAVE_MESSAGE } from '@/lib/pending-settings';
 
 type Props = {
 	server: Server;
-	/** True while the surrounding settings form is locked (busy or server online). */
+	/**
+	 * The settings the update saves along with the jar: the saved ones with the
+	 * pending ones in place, so an update staged while the server runs keeps them.
+	 */
+	baseForm?: ServerSettingsForm;
+	/** True while the surrounding settings form is locked (busy or saving). */
 	disabled: boolean;
 };
 
 const buildUpdatePayload = (
 	server: Server,
+	baseForm: ServerSettingsForm,
 	target: ServerUpdateTarget,
 	downloadedJarPath: string,
 ): UpdateServerSettingsPayload => {
 	// Keep the existing jar filename — only the contents + provider metadata change.
 	const form: ServerSettingsForm = {
-		...buildSettingsFormFromServer(server),
+		...baseForm,
 		provider: createProvider(target.provider, { file: server.file }),
 		jar_swap_path: downloadedJarPath,
 	};
@@ -54,16 +62,17 @@ const buildUpdatePayload = (
 	return payload;
 };
 
-const ServerJarUpdateSection: React.FC<Props> = ({ server, disabled }) => {
+const ServerJarUpdateSection: React.FC<Props> = ({ server, baseForm, disabled }) => {
 	const { updateServer } = useServers();
 	const { getEntry, checkServer } = useServerUpdates();
+	const { refresh: refreshPending } = usePendingSettings();
 	const [isUpdating, setIsUpdating] = React.useState(false);
 	const [confirmTarget, setConfirmTarget] = React.useState<ServerUpdateTarget | null>(null);
 
 	const entry = getEntry(server.id);
-	const isOffline = isStoppedStatus(server.status);
+	const isJvmRunning = isJvmRunningStatus(server.status);
 	const isChecking = entry.status === 'checking';
-	const actionsDisabled = disabled || isUpdating || !isOffline;
+	const actionsDisabled = disabled || isUpdating;
 
 	const handleCheck = React.useCallback(() => {
 		void checkServer(server);
@@ -87,7 +96,12 @@ const ServerJarUpdateSection: React.FC<Props> = ({ server, disabled }) => {
 
 				const updatePromise = (async () => {
 					const { result } = await downloadAndResolveJarRow(target.row);
-					const payload = buildUpdatePayload(server, target, result.path);
+					const payload = buildUpdatePayload(
+						server,
+						baseForm ?? buildSettingsFormFromServer(server),
+						target,
+						result.path,
+					);
 					const settingsResult = await invoke<UpdateServerSettingsResult>('update_server_settings', {
 						payload,
 					});
@@ -96,11 +110,13 @@ const ServerJarUpdateSection: React.FC<Props> = ({ server, disabled }) => {
 
 				toast.promise(updatePromise, {
 					loading: 'Downloading and installing the new jar...',
-					success: 'Server jar updated.',
+					success: (result) => (result.staged ? PENDING_SAVE_MESSAGE : 'Server jar updated.'),
 					error: (err) => getErrorMessage(err, 'Failed to update server jar.'),
 				});
 
 				const settingsResult = await updatePromise;
+				await refreshPending();
+				if (settingsResult.staged) return;
 				const updatedProvider = createProvider(settingsResult.provider, {
 					file: settingsResult.file,
 				});
@@ -123,7 +139,7 @@ const ServerJarUpdateSection: React.FC<Props> = ({ server, disabled }) => {
 				setIsUpdating(false);
 			}
 		},
-		[checkServer, server, updateServer],
+		[baseForm, checkServer, refreshPending, server, updateServer],
 	);
 
 	const handleUpdateClick = React.useCallback(() => {
@@ -203,8 +219,10 @@ const ServerJarUpdateSection: React.FC<Props> = ({ server, disabled }) => {
 				</Button>
 			</div>
 
-			{hasUpdate && !isOffline && (
-				<p className='text-sm text-muted-foreground'>The server must be offline to install an update.</p>
+			{hasUpdate && isJvmRunning && (
+				<p className='text-sm text-muted-foreground'>
+					The server is running, so the update is installed on its next start.
+				</p>
 			)}
 
 			<AlertDialog open={confirmTarget !== null} onOpenChange={(open) => !open && setConfirmTarget(null)}>

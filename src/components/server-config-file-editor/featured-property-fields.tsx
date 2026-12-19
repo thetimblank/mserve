@@ -12,11 +12,14 @@ export const FeaturedPropertyFields = ({
 	values,
 	disabled,
 	onChange,
+	isPendingKey,
 }: {
 	properties: ManagedConfigPropertyDefinition[];
 	values: PropertyValues;
 	disabled: boolean;
 	onChange: (key: string, nextValue: string) => void;
+	/** Keys whose shown value applies on the next start (a "Pending" badge). */
+	isPendingKey?: (key: string) => boolean;
 }) => (
 	<>
 		{properties.map((property) => (
@@ -26,6 +29,7 @@ export const FeaturedPropertyFields = ({
 				value={values[property.key] ?? ''}
 				onChange={(nextValue) => onChange(property.key, nextValue)}
 				disabled={disabled}
+				pending={isPendingKey?.(property.key) ?? false}
 			/>
 		))}
 	</>

@@ -33,6 +33,8 @@ export type LoadedServerListMotd = {
 	content: string | null;
 	/** How many listeners share the message (config.yml only). */
 	listenerCount?: number;
+	/** The last save was staged for the next start (the server's JVM was running). */
+	staged?: boolean;
 };
 
 export type ServerListMotdSource = {
@@ -66,10 +68,10 @@ const SERVER_PROPERTIES_SOURCE: ServerListMotdSource = {
 	},
 	// The backend's property update keeps the rest of the file (and its encoding) as is.
 	save: async (directory, loaded, value) => {
-		await invoke('apply_server_properties', {
+		const outcome = await invoke<{ staged: boolean } | undefined>('apply_server_properties', {
 			payload: { directory, updates: [{ key: 'motd', value: getStoredMotdValue(value, 'legacy') }] },
 		});
-		return { ...loaded, value };
+		return { ...loaded, value, staged: outcome?.staged ?? false };
 	},
 };
 

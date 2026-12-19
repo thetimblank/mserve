@@ -6,18 +6,21 @@ import { forgetCriticalCount, scanServerSecurity } from '@/lib/server-security-s
 import type { Server } from '@/data/servers';
 import { useNetworks } from '@/data/networks';
 import { getErrorMessage } from '@/lib/utils';
+import { usePendingSettings } from '@/components/pending-settings/pending-settings-context';
+import { PENDING_SAVE_MESSAGE } from '@/lib/pending-settings';
 
 /**
  * Reads the server's `server.properties` (and `whitelist.json` count), runs the
  * pure audit rules (`lib/server-security-scan`), and exposes `applyPropertyUpdates`
  * for one-click fixes, which writes back through the comment-preserving
- * `apply_server_properties` backend command. Fixes should only be offered while the server is stopped
- * (server.properties is read at boot).
+ * `apply_server_properties` backend command. server.properties is read at boot, so a fix made
+ * while the server runs is staged for its next start (the audit reads the staged values).
  */
 export const useSecurityAudit = (server: Server) => {
 	const [findings, setFindings] = React.useState<SecurityFinding[]>([]);
 	const [isLoading, setIsLoading] = React.useState(true);
 	const [isApplying, setIsApplying] = React.useState(false);
+	const { refresh: refreshPending } = usePendingSettings();
 
 	const directory = server.directory;
 	const ram = server.ram;
@@ -54,18 +57,20 @@ export const useSecurityAudit = (server: Server) => {
 			if (updates.length === 0) return;
 			setIsApplying(true);
 			try {
-				await invoke('apply_server_properties', { payload: { directory, updates } });
+				const outcome = await invoke<{ staged: boolean } | undefined>('apply_server_properties', {
+					payload: { directory, updates },
+				});
 				// The dashboard's "Could use a look" feed re-reads on its next visit.
 				forgetCriticalCount(directory);
-				toast.success(successMessage);
-				await refresh();
+				toast.success(outcome?.staged ? `${successMessage} ${PENDING_SAVE_MESSAGE}` : successMessage);
+				await Promise.all([refresh(), refreshPending()]);
 			} catch (err) {
 				toast.error(getErrorMessage(err, 'Could not apply the fix.'));
 			} finally {
 				setIsApplying(false);
 			}
 		},
-		[directory, refresh],
+		[directory, refresh, refreshPending],
 	);
 
 	/** Applies every property-based fix across the current findings in one write. */

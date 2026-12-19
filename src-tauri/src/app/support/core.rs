@@ -113,7 +113,7 @@ fn fill_temp_file(temp: &mut File, target: &Path, bytes: &[u8]) -> io::Result<()
 
 /// Renames `temp_path` over `target`, waiting briefly for a program that holds
 /// either one open (antivirus, a sync client) to let go.
-fn rename_over(temp_path: &Path, target: &Path) -> io::Result<()> {
+pub(in crate::app) fn rename_over(temp_path: &Path, target: &Path) -> io::Result<()> {
     const RETRIES: u32 = 5;
     const RETRY_DELAY: Duration = Duration::from_millis(50);
     let mut retries = 0;
