@@ -51,7 +51,8 @@ This is the full inventory to cover if RCON is ever replaced. Paths are under
 | Stopping a server mserve didn't start (`running-external`, for example after mserve restarted) | `stop` (the provider's first shutdown command) | `commands/runtime/stop.rs` `stop_server_blocking` | stdin, not RCON | Only Force Kill works |
 | Console commands to a server mserve didn't start | whatever the user types | `commands/runtime/console.rs` `send_server_command_blocking` | stdin, not RCON | Refused with an error |
 | Reloading whitelist.json after saving it, for a server mserve didn't start | `whitelist reload` | `commands/runtime/console.rs` `reload_whitelist_blocking` | stdin, not RCON | File is saved with a warning. The server may write its old list back |
-| Reconnecting to a running server | none (reads `rcon.port` and `rcon.password` from server.properties) | `commands/runtime/snapshot.rs` `register_external` via `read_rcon_config` | n/a | Not read, so the three rows above lose RCON |
+| Applying an ops or ban list edit live while the server runs | `op`, `deop`, `ban`, `pardon`, `ban-ip`, `pardon-ip` | `commands/config_files/player_lists.rs` `save_running_player_list`, via `send_list_command_blocking` in `commands/runtime/console.rs` | RCON (its reply says whether the server took it) | Sent through stdin when mserve started the server, and also staged, since stdin has no reply. Otherwise staged and merged into the file on the next start |
+| Reconnecting to a running server | none (reads `rcon.port` and `rcon.password` from server.properties) | `commands/runtime/snapshot.rs` `register_external` via `read_rcon_config` | n/a | Not read, so the four rows above lose RCON |
 
 These don't use RCON: player count, MOTD and version (Server List Ping, which also
 drives sleep mode's idle check), CPU and RAM (`sysinfo`), the console of a server

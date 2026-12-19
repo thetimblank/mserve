@@ -9,7 +9,26 @@ import { invoke } from '@tauri-apps/api/core';
 
 import type { Server, ServerStatus } from '@/data/servers';
 import type { Provider } from '@/lib/mserve-schema';
+import { resolveConfigFileSectionId } from '@/lib/server-config-files';
 import { createProvider } from '@/lib/server-provider';
+
+/**
+ * A staged change to one row of a player list (ops.json, banned-players.json,
+ * banned-ips.json), merged into the file at the next start. The row is matched
+ * by UUID, then by name, or by IP for an IP ban.
+ */
+export type PendingFileRow = {
+	change: 'add' | 'update' | 'remove';
+	uuid?: string;
+	name?: string;
+	ip?: string;
+	values?: Record<string, unknown>;
+};
+
+/** A staged config file: row changes to a player list, or a whole edited file. */
+export type PendingFile =
+	| { kind: 'rows'; rows: Record<string, PendingFileRow> }
+	| { kind: 'text'; content: string; baseHash: string };
 
 /** `get_pending_settings`: mserve.json keys (snake_case values), server.properties keys, the jar, staged files. */
 export type PendingSettings = {
@@ -17,7 +36,8 @@ export type PendingSettings = {
 	mserve?: Record<string, unknown>;
 	properties?: Record<string, string>;
 	jar?: { sourceName: string };
-	files?: Record<string, unknown>;
+	/** By file name. */
+	files?: Record<string, PendingFile>;
 };
 
 export const NO_PENDING_SETTINGS: PendingSettings = { count: 0 };
@@ -116,6 +136,38 @@ export const resolveLaunchJavaFields = async <T extends LaunchJavaInput>(server:
 	}
 };
 
+const pendingFile = (pending: PendingSettings, fileName: string): PendingFile | undefined => {
+	const files = pending.files;
+	const name = fileName.trim().toLowerCase();
+	return files && Object.prototype.hasOwnProperty.call(files, name) ? files[name] : undefined;
+};
+
+/** True when a config file has staged changes (whole, or some of its rows). */
+export const isPendingFile = (pending: PendingSettings, fileName: string): boolean =>
+	pendingFile(pending, fileName) !== undefined;
+
+const sameText = (left: unknown, right: string | undefined) =>
+	typeof left === 'string' && !!right?.trim() && left.trim().toLowerCase() === right.trim().toLowerCase();
+
+/**
+ * True when a player list row, as the editor shows it, has a staged change: an
+ * add or an update the next start merges in. Matched like the backend does: by
+ * IP for an IP ban, else by UUID, falling back to the name.
+ */
+export const isPendingListRow = (
+	pending: PendingSettings,
+	fileName: string,
+	values: Record<string, string | undefined>,
+): boolean => {
+	const file = pendingFile(pending, fileName);
+	if (file?.kind !== 'rows') return false;
+	const rows = Object.values(file.rows).filter((row) => row.change !== 'remove');
+	if (fileName.trim().toLowerCase() === 'banned-ips.json') return rows.some((row) => sameText(row.ip, values.ip));
+	return (
+		rows.some((row) => sameText(row.uuid, values.uuid)) || rows.some((row) => sameText(row.name, values.name))
+	);
+};
+
 /** Which settings sections hold pending changes (by section id). */
 export const resolvePendingSectionIds = (pending: PendingSettings, server: Server): Set<string> => {
 	const sections = new Set<string>();
@@ -132,5 +184,9 @@ export const resolvePendingSectionIds = (pending: PendingSettings, server: Serve
 	const properties = Object.keys(pending.properties ?? {});
 	if (properties.length > 0) sections.add('server-properties');
 	if (properties.includes('motd')) sections.add('server-list');
+	for (const fileName of Object.keys(pending.files ?? {})) {
+		const section = resolveConfigFileSectionId(fileName);
+		if (section) sections.add(section);
+	}
 	return sections;
 };

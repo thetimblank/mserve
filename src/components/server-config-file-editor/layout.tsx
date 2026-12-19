@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Info, Loader, RefreshCcw } from 'lucide-react';
 
+import { PendingBadge } from '@/components/pending-settings/pending-badge';
 import { Button } from '@/components/ui/button';
 import { useExperience } from '@/data/user';
 import type { ManagedServerConfigFileDefinition } from '@/lib/server-config-files';
@@ -10,12 +11,16 @@ export const EditorHeader = ({
 	isDirty,
 	onReload,
 	disabled,
+	pending = false,
 }: {
 	isDirty: boolean;
 	onReload: () => Promise<void> | void;
 	disabled: boolean;
+	/** The file has changes saved while the server runs, applying on the next start. */
+	pending?: boolean;
 }) => (
 	<div className='flex flex-wrap items-center justify-end gap-2'>
+		<PendingBadge show={pending} />
 		{isDirty && (
 			<span className='rounded-md border-2 font-semibold border-destructive px-3 text-sm py-1 text-destructive'>
 				Unsaved

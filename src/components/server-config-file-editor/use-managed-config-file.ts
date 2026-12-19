@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 
 import { getErrorMessage } from '@/lib/utils';
 import { PENDING_SAVE_MESSAGE } from '@/lib/pending-settings';
+import { usePendingSettings } from '@/components/pending-settings/pending-settings-context';
 
 import { getManagedConfigToastId, readManagedConfigFile, writeManagedConfigFile } from './file-operations';
 import type { ServerConfigFileEditorProps } from './types';
@@ -39,6 +40,7 @@ export const useManagedConfigFile = ({
 	const [isLoading, setIsLoading] = React.useState(true);
 	const [isSaving, setIsSaving] = React.useState(false);
 	const [error, setError] = React.useState<string | null>(null);
+	const { isFilePending } = usePendingSettings();
 
 	// Latest callbacks, so editors don't have to memoize them to avoid reloads.
 	const callbacksRef = React.useRef({ applyContent, buildContent, resetValues, onSaved });
@@ -110,5 +112,8 @@ export const useManagedConfigFile = ({
 
 	useUnsavedChangesToast({ toastId, isDirty, isLocked, isSaving, onReset: reset, onSave: save });
 
-	return { isLoading, isLocked, error, setError, reload, reset, save };
+	/** The file has changes staged for the next start. */
+	const isPending = isFilePending(fileName);
+
+	return { isLoading, isLocked, isPending, error, setError, reload, reset, save };
 };

@@ -8,6 +8,9 @@ import { mockInvoke } from '@/test/tauri-mock';
 import {
 	describePendingCount,
 	isJvmRunningStatus,
+	isPendingFile,
+	isPendingListRow,
+	type PendingSettings,
 	overlayPendingOnServer,
 	resolveLaunchJavaFields,
 	resolvePendingSectionIds,
@@ -98,6 +101,49 @@ describe('resolvePendingSectionIds', () => {
 			saved,
 		);
 		expect([...ids]).toEqual(['general']);
+	});
+});
+
+const NOTCH = '069a79f4-44e9-4726-a5be-fca90e38aaf5';
+
+const stagedFiles: PendingSettings = {
+	count: 4,
+	files: {
+		'ops.json': {
+			kind: 'rows',
+			rows: {
+				[NOTCH]: { change: 'update', uuid: NOTCH, name: 'Notch', values: { level: 2 } },
+				'name:alex': { change: 'add', name: 'Alex', values: { name: 'Alex' } },
+				'853c80ef-3c37-49fd-aa49-938b674adae6': { change: 'remove', uuid: '853c80ef-3c37-49fd-aa49-938b674adae6' },
+			},
+		},
+		'banned-ips.json': { kind: 'rows', rows: { '10.0.0.1': { change: 'add', ip: '10.0.0.1' } } },
+		'bukkit.yml': { kind: 'text', content: 'settings: {}\n', baseHash: 'abc' },
+		'config.yml': { kind: 'text', content: 'listeners: []\n', baseHash: 'def' },
+	},
+};
+
+describe('pending config files', () => {
+	it('finds a staged row by UUID, then by name, or by IP', () => {
+		expect(isPendingListRow(stagedFiles, 'ops.json', { uuid: NOTCH.toUpperCase(), name: 'Notch' })).toBe(true);
+		expect(isPendingListRow(stagedFiles, 'ops.json', { uuid: '', name: 'alex' })).toBe(true);
+		expect(isPendingListRow(stagedFiles, 'ops.json', { uuid: 'other', name: 'Steve' })).toBe(false);
+		// A staged removal has no row left to mark.
+		expect(isPendingListRow(stagedFiles, 'ops.json', { uuid: '853c80ef-3c37-49fd-aa49-938b674adae6' })).toBe(false);
+		expect(isPendingListRow(stagedFiles, 'banned-ips.json', { ip: '10.0.0.1' })).toBe(true);
+		expect(isPendingListRow(stagedFiles, 'banned-players.json', { uuid: NOTCH })).toBe(false);
+	});
+
+	it('knows which files are staged and marks their sections', () => {
+		expect(isPendingFile(stagedFiles, 'bukkit.yml')).toBe(true);
+		expect(isPendingFile(stagedFiles, 'Ops.json')).toBe(true);
+		expect(isPendingFile(stagedFiles, 'spigot.yml')).toBe(false);
+		expect([...resolvePendingSectionIds(stagedFiles, server())].sort()).toEqual([
+			'banned-ips-json',
+			'bukkit-yml',
+			'ops-json',
+			'server-list',
+		]);
 	});
 });
 

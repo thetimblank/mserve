@@ -58,7 +58,7 @@ pub(super) use pending_settings::*;
 pub(super) use player_profiles::{
     MojangProfileApi, ResolvedPlayerProfile, resolve_player_profiles,
 };
-pub(super) use players::{OnlinePlayers, query_online_players};
+pub(super) use players::{OnlinePlayers, is_valid_player_name, query_online_players};
 pub(super) use ports::{ALL_INTERFACES, can_bind_port, listen_ips_overlap, resolve_listen_ip};
 pub(super) use process::*;
 pub(super) use proxy_config::ProxyKind;

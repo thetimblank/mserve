@@ -57,8 +57,10 @@ src/app/
 │   │                     upload and world replacement, plus storage.rs (get_disk_space:
 │   │                     drive size/free space for the backup limit)
 │   ├── config_files.rs   scan/read/write managed config files (whitelist.json, ops.json…);
-│   │                     config_files/ has server.properties updates, the server icon and
-│   │                     resolve_player_profiles (add a player-list row by name)
+│   │                     config_files/ has server.properties updates, the server icon,
+│   │                     resolve_player_profiles (add a player-list row by name) and
+│   │                     player_lists.rs (an ops/ban list saved while running: live
+│   │                     commands, the rest staged)
 │   ├── modrinth.rs       Modrinth search/project/versions/tags, install_modrinth_file
 │   ├── modpack.rs        install_modrinth_modpack (.mrpack, + modpack-install-progress)
 │   ├── loader_install.rs install_loader_server: runs the Forge installer into a new
@@ -92,7 +94,9 @@ src/app/
     ├── content_meta.rs    .mserve-content.json provenance sidecar for installed content
     ├── pending_settings.rs  .mserve-pending.json: settings saved while a JVM runs (mserve.json
     │                      keys, server.properties keys, a staged jar in .mserve-pending-jar),
-    │                      applied before the next start reads its config
+    │                      applied before the next start reads its config; pending_settings/
+    │                      files.rs holds staged config files (player list rows merged by
+    │                      UUID/name/IP, whole files with a base hash and a .bak on conflict)
     ├── start_times.rs     learned start time (spawn → online, last 5 starts) in the
     │                      .mserve-start-times.json sidecar: the wake kick's "about N seconds"
     ├── download.rs        HTTP client, per-user scratch dir (not /tmp on Linux), verified
