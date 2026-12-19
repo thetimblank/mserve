@@ -29,9 +29,7 @@ import { isExperienceAtLeast, type ExperienceLevel } from '@/data/user';
 import { isStoppedStatus, Server } from '@/data/servers';
 import type { JavaRuntimeInfo } from '@/lib/java-runtime-service';
 import type { ProviderKind } from '@/lib/mserve-schema';
-import { getServerProviderCapabilities } from '@/lib/server-provider-capabilities';
 import {
-	CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING,
 	type ManagedServerConfigFileDefinition,
 	type ManagedServerConfigFileKind,
 	getManagedServerConfigFileKeywords,
@@ -129,11 +127,7 @@ export const SERVER_LIST_SECTION: SectionConfig = {
 	render: (props) => (
 		<ServerListSettingsSection
 			server={props.server}
-			disabled={
-				isSectionLockedWhileRunning('server-list', getServerProviderCapabilities(props.server.provider).kind)
-					? props.isLocked
-					: props.isBusy
-			}
+			disabled={props.isBusy}
 			onPropertiesSaved={props.onConfigFilesChanged}
 		/>
 	),
@@ -268,21 +262,15 @@ export const DANGER_ZONE_SECTION: SectionConfig = {
 	render: (props) => <DangerZoneSection {...props} />,
 };
 
-// Sections that must be locked while the server is not offline. The settings
-// form, the RCON toggle and server.properties stay editable while it runs: their
-// saves are staged and apply on the next start. whitelist.json saves live.
-export const LOCKED_SECTION_IDS: ReadonlySet<SectionId> = new Set<SectionId>([
-	'location',
-	...CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING,
-	'danger-zone',
-]);
+// Sections that must be locked while the server is not offline. Everything else
+// stays editable while it runs: the settings form, the RCON toggle and the
+// config files stage their saves for the next start, whitelist.json saves live,
+// and an ops or ban list change goes to the server as a console command (what
+// no command covers is staged).
+export const LOCKED_SECTION_IDS: ReadonlySet<SectionId> = new Set<SectionId>(['location', 'danger-zone']);
 
-/**
- * Whether a section is locked while the server isn't stopped. A proxy's Server
- * list message lives in velocity.toml or config.yml, which can't be staged yet.
- */
-export const isSectionLockedWhileRunning = (id: SectionId, providerKind: ProviderKind): boolean =>
-	LOCKED_SECTION_IDS.has(id) || (id === 'server-list' && providerKind === 'proxy');
+/** Whether a section is locked while the server isn't stopped. */
+export const isSectionLockedWhileRunning = (id: SectionId): boolean => LOCKED_SECTION_IDS.has(id);
 
 export const getConfigFileSection = (definition: ManagedServerConfigFileDefinition): SectionConfig => ({
 	id: definition.kind,

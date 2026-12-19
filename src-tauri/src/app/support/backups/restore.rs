@@ -2,7 +2,7 @@
 
 use super::file_ops::copy_dir_filtered;
 use super::sources::{CONFIG_SCOPE_DIR, CONFIG_SCOPE_FILES};
-use crate::app::support::{forget_pending_properties, world_folders_in};
+use crate::app::support::{forget_pending_file, world_folders_in};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -89,11 +89,9 @@ pub(in crate::app) fn restore_backup_contents(
         }
         fs::copy(&source, server_directory.join(file)).map_err(|err| err.to_string())?;
         restored_configs = true;
-        // Staged keys would undo part of the restore on the next start.
-        if file == "server.properties"
-            && let Err(err) = forget_pending_properties(server_directory)
-        {
-            eprintln!("Could not drop the pending server.properties keys after a restore: {err}");
+        // Staged changes would undo part of the restore on the next start.
+        if let Err(err) = forget_pending_file(server_directory, file) {
+            eprintln!("Could not drop the pending changes to {file} after a restore: {err}");
         }
     }
     let config_dir_source = backup_directory.join(CONFIG_SCOPE_DIR);
@@ -313,5 +311,31 @@ mod tests {
         let pending = read_pending_settings(dir.path()).unwrap();
         assert!(pending.properties.is_empty());
         assert_eq!(pending.mserve.len(), 1);
+    }
+
+    #[test]
+    fn restoring_a_config_file_drops_what_was_staged_for_it() {
+        use crate::app::support::{read_pending_settings, update_pending_settings};
+        let dir = tempfile::tempdir().unwrap();
+        let backup = tempfile::tempdir().unwrap();
+        write_file(&dir.path().join("bukkit.yml"), "now: 1\n");
+        write_file(&backup.path().join("bukkit.yml"), "then: 1\n");
+        update_pending_settings(dir.path(), |pending| {
+            pending.stage_text_file(
+                "bukkit.yml",
+                Some("now: 1\n"),
+                None,
+                "staged: 1\n".to_string(),
+            );
+            // Not in the backup: stays staged.
+            pending.stage_text_file("help.yml", Some("a"), None, "b".to_string());
+            Ok(())
+        })
+        .unwrap();
+
+        restore_backup_contents(dir.path(), backup.path()).unwrap();
+
+        let pending = read_pending_settings(dir.path()).unwrap();
+        assert_eq!(pending.files.keys().collect::<Vec<_>>(), ["help.yml"]);
     }
 }

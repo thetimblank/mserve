@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-	CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING,
 	getManagedServerConfigFileDefinitions,
 	isConfigFileVisibleAtLevel,
+	resolveConfigFileSectionId,
 } from './server-config-files';
 
 const visibleKinds = (level: 'beginner' | 'standard' | 'advanced', providerKind: 'plugin' | 'proxy') =>
@@ -29,29 +29,13 @@ describe('isConfigFileVisibleAtLevel', () => {
 	});
 });
 
-describe('CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING', () => {
-	it('locks the ops and ban lists, which a running server writes back over a saved edit (BUG-009)', () => {
-		expect(CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING).toEqual(
-			expect.arrayContaining(['ops-json', 'banned-ips-json', 'banned-players-json']),
-		);
-	});
-
-	it('keeps the whitelist editable, since saving it makes the running server reload it', () => {
-		expect(CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING).not.toContain('whitelist-json');
-	});
-
-	it('keeps server.properties editable, since a save while running is staged for the next start', () => {
-		expect(CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING).not.toContain('server-properties');
-	});
-
-	it('locks every other file, since the backend refuses to save it while the server runs (BUG-042)', () => {
-		const definitions = [
-			...getManagedServerConfigFileDefinitions('plugin', 'paper'),
-			...getManagedServerConfigFileDefinitions('proxy', 'velocity'),
-		];
-		const editable = definitions
-			.map((definition) => definition.kind)
-			.filter((kind) => !CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING.includes(kind));
-		expect(editable.sort()).toEqual(['server-properties', 'whitelist-json']);
+describe('resolveConfigFileSectionId', () => {
+	it('maps a staged file to the section that edits it', () => {
+		expect(resolveConfigFileSectionId('ops.json')).toBe('ops-json');
+		expect(resolveConfigFileSectionId('bukkit.yml')).toBe('bukkit-yml');
+		expect(resolveConfigFileSectionId('velocity.toml')).toBe('velocity-toml');
+		// BungeeCord's config.yml is only edited through the Server list.
+		expect(resolveConfigFileSectionId('config.yml')).toBe('server-list');
+		expect(resolveConfigFileSectionId('paper.yml')).toBeNull();
 	});
 });

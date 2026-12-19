@@ -1,6 +1,7 @@
 import { Check, ChevronRight, Copy, Trash } from 'lucide-react';
 
 import { BlurredIp } from '@/components/blurred-ip';
+import { PendingBadge } from '@/components/pending-settings/pending-badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -143,6 +144,8 @@ export type JsonTableRowProps = {
 	error?: string;
 	/** Added in this session: an IP the user is typing is not blurred. */
 	isNew: boolean;
+	/** Has a change saved while the server runs that applies on the next start. */
+	pending?: boolean;
 	/** banned-ips.json: rows are IPs, blurred unless revealed. */
 	isIpList: boolean;
 	ipRevealed: boolean;
@@ -166,6 +169,7 @@ export const JsonTableRow = ({
 	disabled,
 	error,
 	isNew,
+	pending = false,
 	isIpList,
 	ipRevealed,
 	autoFocus,
@@ -223,6 +227,7 @@ export const JsonTableRow = ({
 								ariaLabel={`${column.tooltip ?? column.label}, ${rowLabel}`}
 							/>
 						)}
+						{columnIndex === 0 && pending && <PendingBadge className='mt-1' />}
 						{columnIndex === 0 && error && (
 							<p id={errorId} role='alert' className='mt-1 text-xs text-destructive dark:text-red-400'>
 								{error}

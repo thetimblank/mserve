@@ -96,7 +96,7 @@ const VELOCITY_TOML_SOURCE: ServerListMotdSource = {
 		// Like the velocity.toml editor: patch in place, keeping comments, unless the layout can't be.
 		const content = patchTomlText(loaded.content, next) ?? `${TOML.stringify(next).trimEnd()}\n`;
 		const saved = await writeManagedConfigFile(directory, 'velocity.toml', content, loaded.content);
-		return { ...loaded, value, content: saved.content };
+		return { ...loaded, value, content: saved.content, staged: saved.staged ?? false };
 	},
 };
 
@@ -117,7 +117,7 @@ const BUNGEE_CONFIG_SOURCE: ServerListMotdSource = {
 		if (loaded.content === null) throw new Error('Start the proxy once so it creates config.yml.');
 		const content = patchBungeeListenersMotd(loaded.content, getStoredAmpersandMotdValue(value));
 		const saved = await writeManagedConfigFile(directory, 'config.yml', content, loaded.content);
-		return { ...loaded, value, content: saved.content };
+		return { ...loaded, value, content: saved.content, staged: saved.staged ?? false };
 	},
 };
 

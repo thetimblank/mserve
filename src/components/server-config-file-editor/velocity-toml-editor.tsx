@@ -28,7 +28,7 @@ const VelocityTomlEditor: React.FC<ServerConfigFileEditorProps> = (props) => {
 		[featuredKeySet, root],
 	);
 
-	const { isLocked, error, setError, reload } = useManagedConfigFile({
+	const { isLocked, isPending, error, setError, reload } = useManagedConfigFile({
 		...props,
 		isDirty,
 		applyContent: (loaded) => {
@@ -60,7 +60,7 @@ const VelocityTomlEditor: React.FC<ServerConfigFileEditorProps> = (props) => {
 
 	return (
 		<div className='space-y-8'>
-			<EditorHeader isDirty={isDirty} onReload={reload} disabled={isLocked} />
+			<EditorHeader isDirty={isDirty} onReload={reload} disabled={isLocked} pending={isPending} />
 			<NetworkingDisclaimer definition={definition} />
 			<AdvancedModeDisclaimer />
 			<FeaturedPropertyFields

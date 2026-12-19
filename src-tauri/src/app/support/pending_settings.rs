@@ -11,7 +11,7 @@
 //!   "mserve": { "ram": 6.0, "rcon_enabled": false },
 //!   "properties": { "motd": "A \\u00A7aGreen server", "max-players": "40" },
 //!   "jar": { "sourceName": "paper-1.21.4-120.jar" },
-//!   "files": {}
+//!   "files": { "bukkit.yml": { "kind": "text", "content": "…", "baseHash": "…" } }
 //! }
 //! ```
 //!
@@ -23,10 +23,15 @@
 //! - `jar`: a new server jar, waiting in the server directory as
 //!   [`PENDING_JAR_FILE`] (the wizard's download folder is swept after a day).
 //!   It replaces the jar mserve.json names, which keeps its file name.
-//! - `files`: staged config files. Kept as is here, see `apply_pending_settings`.
+//! - `files`: staged config files by file name: row changes to the player
+//!   lists, merged row by row, or a whole edited file (see [`files`]).
 //!
 //! A staged value equal to the saved one is dropped from the set, so the set is
 //! always "what would change".
+
+mod files;
+
+pub(in crate::app) use files::*;
 
 use super::core::{rename_over, replace_file};
 use super::{
@@ -72,17 +77,17 @@ pub(in crate::app) struct PendingSettings {
     pub(in crate::app) properties: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::app) jar: Option<PendingJar>,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
-    pub(in crate::app) files: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(in crate::app) files: BTreeMap<String, PendingFile>,
 }
 
 impl PendingSettings {
     /// How many changes wait for the next start: one per mserve.json key,
-    /// server.properties key, staged file, and the jar.
+    /// server.properties key, player list row, whole staged file, and the jar.
     pub(in crate::app) fn count(&self) -> usize {
         self.mserve.len()
             + self.properties.len()
-            + self.files.len()
+            + self.files.values().map(PendingFile::count).sum::<usize>()
             + usize::from(self.jar.is_some())
     }
 
@@ -158,6 +163,72 @@ impl PendingSettings {
             }
         }
         removed
+    }
+
+    /// Stages a whole edited file (`content`), keeping the hash of the text it
+    /// was first edited from: `loaded`, else the file as it is now. Staging the
+    /// file's own text drops it. Returns whether it is staged.
+    pub(in crate::app) fn stage_text_file(
+        &mut self,
+        name: &str,
+        current: Option<&str>,
+        loaded: Option<&str>,
+        content: String,
+    ) -> bool {
+        if current == Some(content.as_str()) {
+            self.files.remove(name);
+            return false;
+        }
+        let base_hash = match self.files.get(name) {
+            Some(PendingFile::Text { base_hash, .. }) => base_hash.clone(),
+            _ => content_hash(loaded.or(current).unwrap_or_default().as_bytes()),
+        };
+        self.files
+            .insert(name.to_string(), PendingFile::Text { content, base_hash });
+        true
+    }
+
+    /// Stages row changes to a player list. `disk` is the file's rows now
+    /// (`None` when it can't be read), `settled` the rows a command just
+    /// changed on the server (whatever was staged for them is dropped first).
+    pub(in crate::app) fn stage_list_rows(
+        &mut self,
+        list: PlayerList,
+        disk: Option<&[Map<String, Value>]>,
+        settled: &[String],
+        changes: Vec<(String, PendingRow)>,
+    ) {
+        let name = list.file_name();
+        let mut rows = match self.files.remove(name) {
+            Some(PendingFile::Rows { rows }) => rows,
+            _ => BTreeMap::new(),
+        };
+        for key in settled {
+            rows.remove(key);
+        }
+        for (key, change) in changes {
+            let on_disk = match disk {
+                Some(disk) => find_row(list, disk, &change)
+                    .map_or(OnDisk::Missing, |index| OnDisk::Row(&disk[index])),
+                None => OnDisk::Unknown,
+            };
+            stage_row(&mut rows, key, change, on_disk);
+        }
+        if !rows.is_empty() {
+            self.files
+                .insert(name.to_string(), PendingFile::Rows { rows });
+        }
+    }
+
+    /// A config file's text as the editor shows it: with its staged changes.
+    pub(in crate::app) fn file_view(&self, name: &str, text: String) -> String {
+        match (self.files.get(name), PlayerList::from_file_name(name)) {
+            (Some(PendingFile::Text { content, .. }), _) => content.clone(),
+            (Some(PendingFile::Rows { rows }), Some(list)) => {
+                merged_list_text(list, &text, rows).unwrap_or(text)
+            }
+            _ => text,
+        }
     }
 
     /// The staged properties as `apply_properties` takes them.
@@ -236,11 +307,16 @@ pub(in crate::app) fn discard_pending_settings_files(directory: &Path) -> Result
     write_unlocked(directory, &PendingSettings::default())
 }
 
-/// Drops the staged server.properties keys, after a restore put back the
-/// file: applying them on the next start would undo part of the restore.
-pub(in crate::app) fn forget_pending_properties(directory: &Path) -> Result<(), String> {
+/// Drops what is staged for a config file (the server.properties keys, or a
+/// staged file), after a restore put back the file: applying it on the next
+/// start would undo part of the restore.
+pub(in crate::app) fn forget_pending_file(directory: &Path, name: &str) -> Result<(), String> {
     update_pending_settings(directory, |pending| {
-        pending.properties.clear();
+        if name == "server.properties" {
+            pending.properties.clear();
+        } else {
+            pending.files.remove(name);
+        }
         Ok(())
     })
     .map(|_| ())
@@ -293,12 +369,15 @@ pub(in crate::app) fn copy_pending_jar(
 #[derive(Debug, Default, PartialEq)]
 pub(in crate::app) struct PendingApplyReport {
     pub(in crate::app) applied: usize,
+    /// Lines about something applied that the user should know about (a
+    /// server's own version of a file kept as `.bak`).
+    pub(in crate::app) notes: Vec<String>,
     /// One plain-language line per part that failed. Those changes stay staged.
     pub(in crate::app) failures: Vec<String>,
 }
 
 impl PendingApplyReport {
-    /// The console lines to show: the count applied, then each failure.
+    /// The console lines to show: the count applied, the notes, then each failure.
     pub(in crate::app) fn lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
         match self.applied {
@@ -306,6 +385,7 @@ impl PendingApplyReport {
             1 => lines.push("Applied 1 pending setting.".to_string()),
             count => lines.push(format!("Applied {count} pending settings.")),
         }
+        lines.extend(self.notes.iter().cloned());
         lines.extend(self.failures.iter().cloned());
         lines
     }
@@ -332,7 +412,7 @@ fn swap_in_pending_jar(directory: &Path) -> Result<(), String> {
 /// failed part, which is still a consistent config, so a failure never blocks
 /// the start. The jar and the provider metadata that came with it apply
 /// together, so a jar that can't be swapped in never runs under the new
-/// version's metadata. Staged `files` are left as they are.
+/// version's metadata. Staged files apply one by one, each like the rest.
 pub(in crate::app) fn apply_pending_settings(directory: &Path) -> PendingApplyReport {
     let _guard = lock_pending();
     let mut report = PendingApplyReport::default();
@@ -416,10 +496,40 @@ pub(in crate::app) fn apply_pending_settings(directory: &Path) -> PendingApplyRe
         }
     }
 
+    apply_files(directory, &mut pending, &mut report);
+
     if let Err(err) = write_unlocked(directory, &pending) {
         report.failures.push(err);
     }
     report
+}
+
+/// Applies the staged config files: a player list's rows merge into the file,
+/// a whole file replaces it (keeping the server's version when it changed it).
+fn apply_files(directory: &Path, pending: &mut PendingSettings, report: &mut PendingApplyReport) {
+    let names: Vec<String> = pending.files.keys().cloned().collect();
+    for name in names {
+        if !is_plain_file_name(&name) {
+            pending.files.remove(&name);
+            report.failures.push(format!(
+                "A pending change to \"{name}\" was dropped: it is not a file in the server folder."
+            ));
+            continue;
+        }
+        let Some(file) = pending.files.get(&name) else {
+            continue;
+        };
+        match apply_pending_file(directory, &name, file) {
+            Ok((applied, note)) => {
+                report.applied += applied;
+                report.notes.extend(note);
+                pending.files.remove(&name);
+            }
+            Err(err) => report.failures.push(format!(
+                "Pending changes to {name} were not applied. They stay pending. {err}"
+            )),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -653,21 +763,152 @@ mod tests {
     }
 
     #[test]
-    fn staged_files_are_kept_for_their_own_apply() {
+    fn staged_files_apply_with_the_rest_and_a_backup_note() {
         let dir = server(json!({ "id": "srv", "file": "server.jar" }));
+        fs::write(dir.path().join("bukkit.yml"), "loaded: 1\n").unwrap();
+        fs::write(
+            dir.path().join(OPS_FILE),
+            r#"[{"uuid":"069a79f4-44e9-4726-a5be-fca90e38aaf5","name":"Notch","level":4}]"#,
+        )
+        .unwrap();
         update_pending_settings(dir.path(), |pending| {
-            pending
-                .files
-                .insert("bukkit.yml".to_string(), json!({ "content": "x" }));
+            pending.stage_text_file(
+                "bukkit.yml",
+                Some("loaded: 1\n"),
+                Some("loaded: 1\n"),
+                "edited: 1\n".to_string(),
+            );
+            let notch = json!({ "uuid": "069a79f4-44e9-4726-a5be-fca90e38aaf5", "name": "Notch" });
+            let notch = notch.as_object().unwrap();
+            pending.stage_list_rows(
+                PlayerList::Ops,
+                Some(&[]),
+                &[],
+                vec![(
+                    "069a79f4-44e9-4726-a5be-fca90e38aaf5".to_string(),
+                    PendingRow::new(
+                        RowChange::Update,
+                        notch,
+                        json!({ "level": 2 }).as_object().unwrap().clone(),
+                    ),
+                )],
+            );
             pending.mserve.insert("ram".to_string(), json!(2.0));
             Ok(())
         })
         .unwrap();
+        assert_eq!(read_pending_settings(dir.path()).unwrap().count(), 3);
+        // The running server rewrote bukkit.yml after the edit was staged.
+        fs::write(dir.path().join("bukkit.yml"), "server: 1\n").unwrap();
 
-        assert_eq!(apply_pending_settings(dir.path()).applied, 1);
+        let report = apply_pending_settings(dir.path());
+
+        assert_eq!(report.applied, 3);
+        assert_eq!(report.failures, Vec::<String>::new());
+        let lines = report.lines();
+        assert_eq!(lines[0], "Applied 3 pending settings.");
+        assert!(lines[1].contains("bukkit.yml.bak"), "{lines:?}");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("bukkit.yml")).unwrap(),
+            "edited: 1\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("bukkit.yml.bak")).unwrap(),
+            "server: 1\n"
+        );
+        assert_eq!(read_json(&dir.path().join(OPS_FILE))[0]["level"], json!(2));
+        assert!(!dir.path().join(PENDING_SETTINGS_FILE).exists());
+    }
+
+    #[test]
+    fn a_staged_file_that_cannot_apply_stays_pending() {
+        let dir = server(json!({ "id": "srv", "file": "server.jar" }));
+        fs::write(dir.path().join(OPS_FILE), "{ not a list").unwrap();
+        update_pending_settings(dir.path(), |pending| {
+            let alex = json!({ "uuid": "ec561538-f3fd-461d-aff5-086b22154bce", "name": "Alex" });
+            let alex = alex.as_object().unwrap();
+            pending.stage_list_rows(
+                PlayerList::Ops,
+                Some(&[]),
+                &[],
+                vec![(
+                    "ec561538-f3fd-461d-aff5-086b22154bce".to_string(),
+                    PendingRow::new(RowChange::Add, alex, alex.clone()),
+                )],
+            );
+            Ok(())
+        })
+        .unwrap();
+
+        let report = apply_pending_settings(dir.path());
+
+        assert_eq!(report.applied, 0);
+        assert_eq!(report.failures.len(), 1);
+        assert!(
+            report.failures[0].contains(OPS_FILE),
+            "{:?}",
+            report.failures
+        );
+        assert_eq!(read_pending_settings(dir.path()).unwrap().count(), 1);
+        assert_eq!(
+            fs::read_to_string(dir.path().join(OPS_FILE)).unwrap(),
+            "{ not a list"
+        );
+    }
+
+    #[test]
+    fn a_restored_file_drops_what_was_staged_for_it() {
+        let dir = server(json!({ "id": "srv", "file": "server.jar" }));
+        update_pending_settings(dir.path(), |pending| {
+            pending.stage_text_file("bukkit.yml", Some("a"), Some("a"), "b".to_string());
+            pending.stage_text_file("spigot.yml", Some("a"), Some("a"), "b".to_string());
+            pending
+                .properties
+                .insert("motd".to_string(), "Hi".to_string());
+            Ok(())
+        })
+        .unwrap();
+
+        forget_pending_file(dir.path(), "bukkit.yml").unwrap();
+        forget_pending_file(dir.path(), "server.properties").unwrap();
+
         let left = read_pending_settings(dir.path()).unwrap();
-        assert_eq!(left.count(), 1);
-        assert!(left.files.contains_key("bukkit.yml"));
+        assert_eq!(left.files.keys().collect::<Vec<_>>(), ["spigot.yml"]);
+        assert!(left.properties.is_empty());
+    }
+
+    #[test]
+    fn a_whole_file_keeps_the_hash_it_was_first_edited_from() {
+        let mut pending = PendingSettings::default();
+        assert!(pending.stage_text_file(
+            "bukkit.yml",
+            Some("disk"),
+            Some("disk"),
+            "one".to_string()
+        ));
+        // Edited again from the staged text the editor now shows.
+        assert!(pending.stage_text_file(
+            "bukkit.yml",
+            Some("disk"),
+            Some("one"),
+            "two".to_string()
+        ));
+        assert_eq!(
+            pending.files["bukkit.yml"],
+            PendingFile::Text {
+                content: "two".to_string(),
+                base_hash: content_hash(b"disk")
+            }
+        );
+        assert_eq!(pending.file_view("bukkit.yml", "disk".to_string()), "two");
+        // Put back to the file's own text: nothing to stage.
+        assert!(!pending.stage_text_file(
+            "bukkit.yml",
+            Some("disk"),
+            Some("two"),
+            "disk".to_string()
+        ));
+        assert!(pending.is_empty());
     }
 
     #[test]
@@ -710,7 +951,7 @@ mod tests {
     fn one_pending_setting_reads_in_the_singular() {
         let report = PendingApplyReport {
             applied: 1,
-            failures: vec![],
+            ..PendingApplyReport::default()
         };
         assert_eq!(report.lines(), ["Applied 1 pending setting."]);
     }
