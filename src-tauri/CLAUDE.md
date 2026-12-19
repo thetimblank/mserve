@@ -55,7 +55,8 @@ src/app/
 │   │                     upload and world replacement, plus storage.rs (get_disk_space:
 │   │                     drive size/free space for the backup limit)
 │   ├── config_files.rs   scan/read/write managed config files (whitelist.json, ops.json…);
-│   │                     config_files/ has server.properties updates and the server icon
+│   │                     config_files/ has server.properties updates, the server icon and
+│   │                     resolve_player_profiles (add a player-list row by name)
 │   ├── modrinth.rs       Modrinth search/project/versions/tags, install_modrinth_file
 │   ├── modpack.rs        install_modrinth_modpack (.mrpack, + modpack-install-progress)
 │   ├── loader_install.rs install_loader_server: runs the Forge installer into a new
@@ -80,6 +81,8 @@ src/app/
     ├── rcon.rs            hand-rolled Source RCON client; rcon/session.rs is the one
     │                      shared connection per run (RconSession, on ServerRuntime::rcon)
     ├── players.rs         `list` + keepInventory over RCON, ops/whitelist lookup (players panel)
+    ├── player_profiles.rs  name → canonical name + UUID for the player-list editors: usercache,
+    │                      offline UUID (offline server not behind a forwarding proxy), Mojang
     ├── mc_protocol.rs     Minecraft VarInt/String codec, handshake + status packets
     ├── sleep_listener.rs  sleep-mode wake listener (holds the port, answers pings with the sleeping MOTD
     │                      and server-icon.png as favicon, wakes on join); SleepSettings re-reads the

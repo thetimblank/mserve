@@ -129,6 +129,7 @@ pub fn run() {
             repair_server_mserve_json,
             scan_managed_server_config_files,
             read_managed_server_config_file,
+            resolve_player_profiles,
             write_managed_server_config_file,
             apply_server_properties,
             set_server_icon,
