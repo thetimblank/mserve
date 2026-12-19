@@ -5,6 +5,7 @@ describe('server content tab order', () => {
 	it('puts Settings before Statistics', () => {
 		expect(SERVER_TABS).toEqual([
 			'overview',
+			'network',
 			'settings',
 			'statistics',
 			'plugins',
@@ -50,8 +51,20 @@ describe('server content tab order', () => {
 		]);
 	});
 
-	it('hides Worlds, Datapacks and Backups on a proxy', () => {
-		expect(getAvailableServerContentTabs('proxy')).toEqual(['overview', 'settings', 'statistics', 'plugins']);
+	it('gives a proxy the Network tab after Overview, and hides Worlds, Datapacks and Backups', () => {
+		expect(getAvailableServerContentTabs('proxy')).toEqual([
+			'overview',
+			'network',
+			'settings',
+			'statistics',
+			'plugins',
+		]);
+	});
+
+	it('keeps Network off every non-proxy server', () => {
+		for (const kind of ['plugin', 'modded', 'vanilla', undefined]) {
+			expect(getAvailableServerContentTabs(kind)).not.toContain('network');
+		}
 	});
 
 	it('only returns tabs the router accepts, in SERVER_TABS order', () => {

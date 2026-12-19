@@ -2,7 +2,9 @@ import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { AlertTriangle, Boxes, Clock, Cpu, Gauge, MemoryStick, Users, Network } from 'lucide-react';
 import clsx from 'clsx';
 
-import { SERVER_STATUS_META, type Server, type ServerStatus } from '@/data/servers';
+import type { Server } from '@/data/servers';
+import { Metric } from '@/components/metric';
+import { StatusDot } from '@/components/server-status-dot';
 import type { NetworkMember } from '@/lib/network-schema';
 import { getProviderDisplayName } from '@/lib/server-provider';
 import { formatUptime } from '@/lib/utils';
@@ -29,13 +31,6 @@ export interface BackendNodeData extends Record<string, unknown> {
 	onRemove: () => void;
 }
 
-const StatusDot = ({ status }: { status: ServerStatus }) => (
-	<span className='inline-flex items-center gap-1.5 text-xs text-muted-foreground'>
-		<span className={clsx('size-2 rounded-full', SERVER_STATUS_META[status].dot)} />
-		{SERVER_STATUS_META[status].label}
-	</span>
-);
-
 const handleClass = '!size-2.5 !border-2 !border-background !bg-primary';
 
 const tpsColorClass = (tps: number | null): string | undefined => {
@@ -47,21 +42,6 @@ const tpsColorClass = (tps: number | null): string | undefined => {
 	if (tps <= 19) return 'text-green-600';
 	return 'text-green-500';
 };
-
-const Metric = ({
-	icon: Icon,
-	value,
-	valueClassName,
-}: {
-	icon: typeof Users;
-	value: string;
-	valueClassName?: string;
-}) => (
-	<span className='inline-flex min-w-0 items-center gap-1'>
-		<Icon className='size-3 shrink-0' />
-		<span className={clsx('truncate font-mono', valueClassName)}>{value}</span>
-	</span>
-);
 
 const NodeMetrics = ({ server }: { server: Server }) => {
 	if (server.status !== 'online') {
