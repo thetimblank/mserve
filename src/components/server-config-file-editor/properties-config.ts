@@ -1,4 +1,3 @@
-import { getEditableMotdValue, getStoredMotdValue } from '@/lib/motd-format';
 import type {
 	ManagedConfigPropertyDefinition,
 	ManagedServerConfigFileDefinition,
@@ -94,16 +93,6 @@ export const parseServerPropertiesEditorState = (
 	properties: ManagedConfigPropertyDefinition[],
 ) => {
 	const sourceValues = parsePropertiesMap(content);
-
-	for (const property of properties) {
-		if (property.editor !== 'motd') continue;
-
-		sourceValues.set(
-			property.key,
-			getEditableMotdValue(sourceValues.get(property.key) ?? '', property.motdFormat ?? 'legacy'),
-		);
-	}
-
 	const values: PropertyValues = Object.fromEntries(sourceValues.entries());
 
 	// Pre-1.14 servers write enums as numeric ids (`gamemode=0`). Show the named
@@ -138,14 +127,6 @@ export const createServerPropertiesContent = (
 	}
 
 	for (const property of definition.featuredProperties) {
-		if (property.editor === 'motd') {
-			nextValues.set(
-				property.key,
-				getStoredMotdValue(values[property.key] ?? '', property.motdFormat ?? 'legacy'),
-			);
-			continue;
-		}
-
 		const currentValue = values[property.key]?.trim() ?? '';
 
 		// The editor shows a boolean the file lacks as its default, so that value

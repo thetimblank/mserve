@@ -109,6 +109,21 @@ export const getStoredLiteralMotdValue = (value: string) => {
 	return [stripMotdAlignmentEscape(firstLine), ...rest].join('\n');
 };
 
+// BungeeCord (and Waterfall) read config.yml's motd literally, like mserve.json,
+// but with `&` for the section sign: the proxy turns `&` plus a code character
+// into the section sign before it sends the message. The editor speaks the
+// section sign, so translate.
+const AMPERSAND_CODE = /&([0-9a-fk-orx])/gi;
+const SECTION_CODE = /\u00a7([0-9a-fk-orx])/gi;
+
+export const getEditableAmpersandMotdValue = (value: string) =>
+	getEditableLiteralMotdValue(
+		normalizeLineBreaks(value).replace(AMPERSAND_CODE, '\u00a7$1').replace(LINE_BREAK_RESET, '\n'),
+	);
+
+export const getStoredAmpersandMotdValue = (value: string) =>
+	addLineBreakReset(getStoredLiteralMotdValue(value)).replace(SECTION_CODE, '&$1');
+
 /**
  * Aligns one line of the MOTD (the first by default) by padding it with spaces.
  * The other line is returned as written.
