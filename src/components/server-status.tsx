@@ -133,7 +133,6 @@ const ServerStatus: React.FC<Props> = ({ server, size = 'md', className }) => {
 				<span data-slot='server-status-glyph' className={cn('relative block shrink-0', classes.visual)}>
 					<ServerStatusGlyph
 						status={server.status}
-						tpsShown={showTps}
 						reduceMotion={reduceMotion}
 						className={cn('absolute inset-0 size-full transition-colors duration-300', glyphColor)}
 					/>

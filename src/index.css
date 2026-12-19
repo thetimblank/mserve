@@ -282,24 +282,3 @@ body {
 		animation: none;
 	}
 }
-
-/* Slow breathing halo behind the server status glyph (online / sleeping). */
-@keyframes status-breathe {
-	0%,
-	100% {
-		opacity: 0.12;
-	}
-	50% {
-		opacity: 0.5;
-	}
-}
-
-.status-breathe {
-	animation: status-breathe 4.2s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.status-breathe {
-		animation: none;
-	}
-}
