@@ -1,6 +1,5 @@
 import * as TOML from '@iarna/toml';
 
-import { getEditableMotdValue, getStoredMotdValue } from '@/lib/motd-format';
 import { patchTomlText } from '@/lib/toml-patch';
 import type {
 	ManagedConfigPropertyDefinition,
@@ -97,15 +96,6 @@ export const parseVelocityEditorState = (
 
 	for (const property of definition.featuredProperties) {
 		const value = (property.table ? getPropertyTable(parsedRoot, property) : wholeTables)[property.key];
-
-		if (property.editor === 'motd') {
-			nextValues[property.key] = getEditableMotdValue(
-				String(value ?? defaultValueToString(property.defaultValue)),
-				property.motdFormat ?? 'minimessage',
-			);
-			continue;
-		}
-
 		nextValues[property.key] = createPropertyValues([property], { [property.key]: value })[property.key];
 	}
 
@@ -118,12 +108,8 @@ export const parseVelocityEditorState = (
 };
 
 /** What parseVelocityEditorState shows for a featured key the file lacks. */
-const missingKeyPlaceholder = (property: ManagedConfigPropertyDefinition) => {
-	const fallback = defaultValueToString(property.defaultValue);
-	return property.editor === 'motd'
-		? getEditableMotdValue(fallback, property.motdFormat ?? 'minimessage')
-		: fallback;
-};
+const missingKeyPlaceholder = (property: ManagedConfigPropertyDefinition) =>
+	defaultValueToString(property.defaultValue);
 
 /**
  * A featured key the file lacks whose field is blank or still shows the
@@ -182,14 +168,6 @@ export const createVelocityTomlContent = ({
 		if (property.type === 'map') continue;
 		const table = getPropertyTable(root, property);
 		if (isUnsetMissingKey(property, table, values[property.key])) continue;
-
-		if (property.editor === 'motd') {
-			setFeaturedValue(
-				property,
-				getStoredMotdValue(values[property.key] ?? '', property.motdFormat ?? 'minimessage'),
-			);
-			continue;
-		}
 
 		// Already blank in the file and not touched: keep it as written.
 		if (values[property.key] === '' && table[property.key] === '') {

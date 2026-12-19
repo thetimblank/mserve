@@ -132,6 +132,27 @@ describe('ServerPropertiesFileEditor booleans missing from the file (BUG-034)', 
 	});
 });
 
+describe('ServerPropertiesFileEditor MOTD field', () => {
+	it('is a plain text input holding the stored, escaped string, saved back as typed', async () => {
+		await renderEditor({ content: CONTENT.replace('motd=A Minecraft Server', 'motd=\\u00A7aHi\\nThere') });
+
+		const field = screen.getByLabelText('MOTD');
+		expect(field.tagName).toBe('INPUT');
+		expect(field).toHaveValue('\\u00A7aHi\\nThere');
+		// No rich editor here: that lives in the Server List settings.
+		expect(screen.queryByRole('textbox', { name: /MOTD line 1/ })).not.toBeInTheDocument();
+
+		let written = '';
+		mockInvoke('write_managed_server_config_file', (args) => {
+			written = (args as { payload: { content: string } }).payload.content;
+			return { fileName: 'server.properties', content: written, warning: null };
+		});
+		fireEvent.change(field, { target: { value: '\\u00A7cBye' } });
+		fireEvent.click(await screen.findByRole('button', { name: 'Save file' }));
+		await vi.waitFor(() => expect(written).toMatch(/^motd=\\u00A7cBye$/m));
+	});
+});
+
 describe('ServerPropertiesFileEditor cleared fields (BUG-033)', () => {
 	it('names the cleared field and writes nothing', async () => {
 		await renderEditor({ content: `${CONTENT}\nserver-port=25570` });

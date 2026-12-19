@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
 	applyMotdAlignment,
 	baseMotdStyle,
+	getEditableAmpersandMotdValue,
 	getEditableMotdValue,
+	getStoredAmpersandMotdValue,
 	getStoredMotdValue,
 	parseMotdPreviewLines,
 	stripMotdAlignmentEscape,
@@ -275,5 +277,31 @@ describe('aligning only the active line', () => {
 
 	it('returns the value unchanged for a missing line', () => {
 		expect(applyMotdAlignment('Hello', 'minimessage', 'center', 1)).toBe('Hello');
+	});
+});
+
+describe('ampersand MOTD store/load (BungeeCord config.yml)', () => {
+	const S = '\u00a7';
+
+	it('reads & codes as section signs and writes them back as &', () => {
+		const editable = getEditableAmpersandMotdValue('&1Another &lBungee& server');
+		expect(editable).toBe(`${S}1Another ${S}lBungee& server`);
+		expect(getStoredAmpersandMotdValue(editable)).toBe('&1Another &lBungee& server');
+	});
+
+	it('keeps real line breaks and resets the style before the second line', () => {
+		const stored = getStoredAmpersandMotdValue(`${S}cRed\nPlain`);
+		expect(stored).toBe('&cRed&r\nPlain');
+		expect(getEditableAmpersandMotdValue(stored)).toBe(`${S}cRed\nPlain`);
+	});
+
+	it('stores leading spaces literally, with no alignment backslash', () => {
+		const editable = getEditableAmpersandMotdValue('    &aCentered');
+		expect(editable).toBe(`\\    ${S}aCentered`);
+		expect(getStoredAmpersandMotdValue(editable)).toBe('    &aCentered');
+	});
+
+	it('leaves an & that is not a code alone', () => {
+		expect(getStoredAmpersandMotdValue(getEditableAmpersandMotdValue('Rock & Roll &z'))).toBe('Rock & Roll &z');
 	});
 });
