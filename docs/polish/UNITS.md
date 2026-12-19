@@ -56,15 +56,15 @@ Wave 5 (Toybox):                   U19 → (U20 · U21) → U22 → U23
 
 | ID | Branch | Size | Items | Depends on | Status |
 | --- | --- | --- | --- | --- | --- |
-| U1 | `fix/rcon-persistent-session` | M | B2 | none | [~] #139 |
-| U2 | `fix/memory-percent` | S/M | D1, D2 | none | [~] #144 |
+| U1 | `fix/rcon-persistent-session` | M | B2 | none | [x] #139 |
+| U2 | `fix/memory-percent` | S/M | D1, D2 | none | [x] #144 |
 | U3 | `fix/modrinth-filter-dismiss` | S | D4 | none | [x] #136 |
 | U4 | `chore/ui-polish-batch` | S | A4, B1, D3, D6 | none | [x] #138 |
-| U5 | `feat/wizard-jar-reuse` | S/M | A1 | none | [~] #141 |
-| U6 | `feat/java-runtime-labels` | M | A2 | none | [ ] |
-| U7 | `feat/ram-soft-cap` | S/M | A3 | none | [ ] |
-| U8 | `feat/wizard-connect-slide` | M | A5 | none | [ ] |
-| U9 | `feat/server-status-transitions` | M | C1 | none | [ ] |
+| U5 | `feat/wizard-jar-reuse` | S/M | A1 | none | [x] #141 |
+| U6 | `feat/java-runtime-labels` | M | A2 | none | [~] #153 |
+| U7 | `feat/ram-soft-cap` | S/M | A3 | none | [~] #151 |
+| U8 | `feat/wizard-connect-slide` | M | A5 | none | [~] #154 |
+| U9 | `feat/server-status-transitions` | M | C1 | none | [~] #152 |
 | U10 | `feat/settings-regroup` | M | C8, C9 | none | [ ] |
 | U11 | `feat/motd-editor-fixes` | S/M | C5 | none | [ ] |
 | U12 | `feat/server-list-motd-everywhere` | M/L | C3, C4, C10 | U10, U11 | [ ] |
@@ -80,7 +80,7 @@ Wave 5 (Toybox):                   U19 → (U20 · U21) → U22 → U23
 | U21 | `feat/toybox-players` | M | F1 | U19 | [ ] |
 | U22 | `feat/toybox-messages-timers` | L | F1 | U1, U19 | [ ] |
 | U23 | `feat/toybox-fun-custom` | M/L | F1 | U22 | [ ] |
-| U24 | `fix/sleep-wake-polish` | S/M | G1 | none | [~] #145 |
+| U24 | `fix/sleep-wake-polish` | S/M | G1 | none | [x] #145 |
 | U25 | `feat/seamless-wake` | L | G1 | U13, U15a, U24 | [ ] |
 
 ---
