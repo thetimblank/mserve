@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod editor_tests;
+mod player_profiles;
 mod property_updates;
 mod server_icon;
 #[cfg(test)]
@@ -19,6 +20,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::State;
 
+pub(in crate::app) use player_profiles::*;
 pub(in crate::app) use property_updates::*;
 pub(in crate::app) use server_icon::*;
 

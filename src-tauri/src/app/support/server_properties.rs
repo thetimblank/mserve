@@ -44,9 +44,15 @@ pub(in crate::app) fn read_property(directory: &Path, key: &str) -> Option<Strin
 /// Like [`read_property`], but exactly the value the server sees. For the keys
 /// mserve itself sets, where it has to notice a value the server would reject.
 fn read_untrimmed_property(directory: &Path, key: &str) -> Option<String> {
+    read_raw_property(directory, key).filter(|value| !value.is_empty())
+}
+
+/// The value the server reads for `key`, even an empty one, or `None` when the
+/// file or the key is missing (the server then uses its default).
+pub(in crate::app) fn read_raw_property(directory: &Path, key: &str) -> Option<String> {
     let bytes = fs::read(properties_path(directory)).ok()?;
     let (text, _) = decode_properties(&bytes).ok()?;
-    property_value(&text, key).filter(|value| !value.is_empty())
+    property_value(&text, key)
 }
 
 /// Sets each `(key, value)` in `server.properties`, in every entry of a repeated
