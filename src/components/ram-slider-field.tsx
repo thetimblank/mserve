@@ -10,9 +10,11 @@ import {
 	RAM_MIN_GB,
 	ramToSliderFraction,
 	resolveRamSliderMaxGb,
+	resolveRamSoftMaxGb,
 	sliderFractionToRam,
 } from '@/lib/ram-utils';
 import { isWindows } from '@/lib/platform';
+import { useExperience } from '@/data/user';
 import { useSystemMemoryGb } from '@/hooks/use-system-memory';
 
 type RamSliderFieldProps = {
@@ -55,9 +57,17 @@ const RamSliderField: React.FC<RamSliderFieldProps> = ({
 	className,
 }) => {
 	const systemMemoryGb = useSystemMemoryGb();
+	const { atLeast } = useExperience();
 
-	const maxRam = resolveRamSliderMaxGb(systemMemoryGb, isWindows);
-	const warningStartRam = Math.max(1, maxRam - warningBufferGb);
+	const hardMaxRam = resolveRamSliderMaxGb(systemMemoryGb, isWindows);
+	// Advanced gets the full range. Everyone else stops at the soft cap until they
+	// click "Allow more", or when the stored value is already above it.
+	const softMaxRam = atLeast('advanced') ? hardMaxRam : resolveRamSoftMaxGb(systemMemoryGb, hardMaxRam);
+	const [allowMore, setAllowMore] = React.useState(false);
+	const unlocked = allowMore || value > softMaxRam;
+	const maxRam = unlocked ? hardMaxRam : softMaxRam;
+	const canAllowMore = !unlocked && softMaxRam < hardMaxRam;
+	const warningStartRam = Math.max(1, hardMaxRam - warningBufferGb);
 	const clampedRam = Math.max(RAM_MIN_GB, Math.min(value, maxRam));
 	const sliderPosition = Math.round(
 		ramToSliderFraction(clampedRam, RAM_MIN_GB, maxRam) * SLIDER_RESOLUTION,
@@ -121,6 +131,14 @@ const RamSliderField: React.FC<RamSliderFieldProps> = ({
 					</div>
 				))}
 			</div>
+			{canAllowMore && (
+				<button
+					type='button'
+					onClick={() => setAllowMore(true)}
+					className='self-start text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground cursor-pointer'>
+					Allow more
+				</button>
+			)}
 			{clampedRam >= warningStartRam && (
 				<p className='text-sm text-muted-foreground flex gap-2 items-center'>
 					<CircleAlert className='size-4 shrink-0' />

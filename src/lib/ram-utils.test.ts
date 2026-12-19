@@ -10,6 +10,7 @@ import {
 	resolveHeapGb,
 	resolveManualRamGb,
 	resolveRamSliderMaxGb,
+	resolveRamSoftMaxGb,
 } from './ram-utils';
 
 describe('clampRamGb', () => {
@@ -115,5 +116,37 @@ describe('resolveRamSliderMaxGb', () => {
 
 	it('uses a placeholder until the system memory is known', () => {
 		expect(resolveRamSliderMaxGb(null, true)).toBe(16);
+	});
+});
+
+describe('resolveRamSoftMaxGb', () => {
+	it('caps at 16 GB on big systems', () => {
+		expect(resolveRamSoftMaxGb(64, 62)).toBe(16);
+		expect(resolveRamSoftMaxGb(32, 30)).toBe(16);
+	});
+
+	it('leaves 4 GB for the system on mid-size PCs', () => {
+		expect(resolveRamSoftMaxGb(16, 14)).toBe(12);
+		expect(resolveRamSoftMaxGb(8, 10)).toBe(4);
+	});
+
+	it('never goes above the hard max', () => {
+		expect(resolveRamSoftMaxGb(32, 10)).toBe(10);
+		expect(resolveRamSoftMaxGb(32, 8)).toBe(8);
+	});
+
+	it('keeps a usable 1 GB floor on tiny systems', () => {
+		expect(resolveRamSoftMaxGb(4, 2)).toBe(1);
+		expect(resolveRamSoftMaxGb(3, 1)).toBe(1);
+		expect(resolveRamSoftMaxGb(2, 10)).toBe(1);
+	});
+
+	it('is bounded by the hard max when it is below the floor', () => {
+		expect(resolveRamSoftMaxGb(2, 0.5)).toBe(0.5);
+	});
+
+	it('follows the placeholder max until the system memory is known', () => {
+		expect(resolveRamSoftMaxGb(null, 16)).toBe(16);
+		expect(resolveRamSoftMaxGb(null, 30)).toBe(16);
 	});
 });
