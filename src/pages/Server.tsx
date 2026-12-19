@@ -22,6 +22,7 @@ import ServerPlayersPanel from './server/server-players-panel';
 import { useServerActivity } from './server/hooks/use-server-activity';
 import CrashDetailsPanel from './server/crash-details-panel';
 import ServerStatisticsTab from './server/server-statistics-tab';
+import ServerNetworkTab from './server/server-network-tab';
 import { getServerProviderCapabilities } from '@/lib/server-provider-capabilities';
 import type { ServerContentTab } from './server/server-types';
 import ServerContentTabs, {
@@ -313,6 +314,10 @@ const Server: React.FC = () => {
 							)}
 						</div>
 					</div>
+				)}
+
+				{activeTab === 'network' && providerCapabilities.kind === 'proxy' && (
+					<ServerNetworkTab server={server} />
 				)}
 
 				{activeTab === 'statistics' && <ServerStatisticsTab server={server} />}
