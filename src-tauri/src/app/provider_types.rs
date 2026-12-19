@@ -86,6 +86,9 @@ pub(super) struct JavaRuntimeInfo {
     /// CPU architecture from the runtime's `release` file (`OS_ARCH`), normalized
     /// to `x64`, `x86`, `aarch64`, `arm` or the raw value. `None` = unknown.
     pub(super) arch: Option<String>,
+    /// Who built the runtime, from `IMPLEMENTOR` in the `release` file (raw, for
+    /// example `Eclipse Adoptium`). `None` = unknown.
+    pub(super) vendor: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
