@@ -17,6 +17,15 @@ import {
 	normalizeStyle,
 } from './runs';
 
+/** CSS pixels per game pixel. The editor draws the server list at GUI scale 2. */
+const MOTD_PIXEL = 2;
+// At 16px this font advances 9.6px per glyph and 6.4px per space, while vanilla advances
+// 12px and 8px (6 and 4 game pixels). Letters get 2.4px extra; a space then lands at 8.8px,
+// so it pulls back 0.8px. Bold glyphs advance one game pixel (2px) more.
+export const MOTD_LETTER_SPACING = '2.4px';
+export const MOTD_WORD_SPACING = '-0.8px';
+const MOTD_BOLD_LETTER_SPACING = '4.4px';
+
 const getDecorationLine = (style: MotdPreviewStyle) =>
 	[style.underlined ? 'underline' : null, style.strikethrough ? 'line-through' : null]
 		.filter(Boolean)
@@ -25,11 +34,12 @@ const getDecorationLine = (style: MotdPreviewStyle) =>
 const buildTextShadow = (style: MotdPreviewStyle, textColor: string) => {
 	const parts: string[] = [];
 
-	// Minecraft renders bold by drawing each glyph a second time 1px to the right
-	// (not with a heavier font weight). Emulating that with a text-shadow keeps the
-	// thickening on the correct side instead of the faux-bold down-and-left smear.
+	// Minecraft renders bold by drawing each glyph a second time one game pixel to the
+	// right (not with a heavier font weight). Emulating that with a text-shadow keeps the
+	// thickening on the correct side instead of the faux-bold down-and-left smear. The
+	// editor draws at GUI scale 2, so a game pixel is 2px.
 	if (style.bold) {
-		parts.push(`1px 0 0 ${textColor}`);
+		parts.push(`${MOTD_PIXEL}px 0 0 ${textColor}`);
 	}
 
 	if (style.shadowColor) {
@@ -50,6 +60,7 @@ const toEditorCss = (run: MotdPreviewRun, colorOverride?: string): React.CSSProp
 		fontStyle: style.italic ? 'italic' : 'normal',
 		textDecorationLine: decorationLine || undefined,
 		textShadow: buildTextShadow(style, color ?? 'currentColor'),
+		letterSpacing: style.bold ? MOTD_BOLD_LETTER_SPACING : undefined,
 		whiteSpace: 'pre-wrap',
 	};
 };
@@ -221,7 +232,10 @@ export const readEditorSelection = (): MotdEditorSelection | null => {
 	});
 };
 
-export const findTextPosition = (lineElement: HTMLElement, offset: number): { node: Node; offset: number } => {
+export const findTextPosition = (
+	lineElement: HTMLElement,
+	offset: number,
+): { node: Node; offset: number } => {
 	const walker = document.createTreeWalker(lineElement, NodeFilter.SHOW_TEXT);
 	let remaining = Math.max(0, offset);
 	let lastTextNode: Text | null = null;
@@ -253,7 +267,7 @@ const applyEditorCss = (element: HTMLElement, run: MotdPreviewRun, colorOverride
 	element.style.textDecorationLine =
 		typeof style.textDecorationLine === 'string' ? style.textDecorationLine : '';
 	element.style.textShadow = typeof style.textShadow === 'string' ? style.textShadow : '';
-	element.style.letterSpacing = '';
+	element.style.letterSpacing = typeof style.letterSpacing === 'string' ? style.letterSpacing : '';
 	element.style.whiteSpace = 'pre-wrap';
 	element.classList.toggle('motd-obfuscated', Boolean(normalizeStyle(run.style).obfuscated));
 };
