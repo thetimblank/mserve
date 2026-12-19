@@ -125,14 +125,135 @@ describe('ServerListSettingsSection', () => {
 		);
 	});
 
-	it('gives a proxy only the icon and points to its own config for the MOTD', async () => {
+	it('has one place for the icon: the tile in the preview, no separate row', async () => {
+		mockPropertiesFile(true);
+		mockInvoke('read_managed_server_config_file', () => ({ fileName: 'server.properties', content: 'motd=Hi\n' }));
 		mockInvoke('get_server_icon', () => null);
 
+		renderSection(makeServer());
+
+		expect(await screen.findByRole('button', { name: 'Add a server icon' })).toBeEnabled();
+		expect(screen.queryByRole('button', { name: /Choose image/ })).not.toBeInTheDocument();
+		expect(screen.queryByText('Server icon')).not.toBeInTheDocument();
+	});
+});
+
+/** Clicks Save in the unsaved-changes toast and returns the config file written. */
+const saveAndCaptureWrite = async () => {
+	let written: { fileName: string; content: string; loadedContent: string | null } | null = null;
+	mockInvoke('write_managed_server_config_file', (args) => {
+		written = (args as { payload: NonNullable<typeof written> }).payload;
+		return { fileName: written.fileName, content: written.content, warning: null };
+	});
+	fireEvent.click(await screen.findByRole('button', { name: /Save message/ }));
+	await waitFor(() => expect(written).not.toBeNull());
+	return written as unknown as NonNullable<typeof written>;
+};
+
+/** Switches to source mode and replaces the first line. */
+const editFirstSourceLine = async (expected: string, next: string) => {
+	fireEvent.click(screen.getByRole('radio', { name: /Source/ }));
+	const sourceLine = await screen.findByRole('textbox', { name: 'Message (MOTD) source line 1' });
+	await waitFor(() => expect(sourceLine).toHaveValue(expected));
+	fireEvent.change(sourceLine, { target: { value: next } });
+};
+
+describe('ServerListSettingsSection on a Velocity proxy', () => {
+	const VELOCITY_TOML = [
+		'# Velocity config',
+		'bind = "0.0.0.0:25565"',
+		'# What players see',
+		'motd = "<#09add3>A Velocity Server"',
+		'',
+		'[servers]',
+		'lobby = "127.0.0.1:30066"',
+		'',
+	].join('\n');
+
+	const mockVelocity = (exists = true) => {
+		mockInvoke('scan_managed_server_config_files', () => [{ fileName: 'velocity.toml', exists }]);
+		mockInvoke('read_managed_server_config_file', () => ({ fileName: 'velocity.toml', content: VELOCITY_TOML }));
+		mockInvoke('get_server_icon', () => null);
+	};
+
+	it('edits the MOTD in MiniMessage and saves only that line of velocity.toml', async () => {
+		mockVelocity();
 		renderSection(makeServer({ provider: createProvider('velocity') }));
 
-		expect(await screen.findByText(/velocity\.toml/)).toBeInTheDocument();
-		expect(screen.queryByRole('textbox', { name: 'Message (MOTD) line 1' })).not.toBeInTheDocument();
-		expect(screen.getByRole('button', { name: /Choose image/ })).toBeEnabled();
+		const firstLine = await screen.findByRole('textbox', { name: 'Message (MOTD) line 1' });
+		await waitFor(() => expect(firstLine).toHaveTextContent('A Velocity Server'));
+		expect(screen.getByText(/saved to velocity\.toml in MiniMessage format/)).toBeInTheDocument();
+
+		await editFirstSourceLine('<#09add3>A Velocity Server', '<red>Hello');
+		const written = await saveAndCaptureWrite();
+
+		expect(written.fileName).toBe('velocity.toml');
+		expect(written.loadedContent).toBe(VELOCITY_TOML);
+		expect(written.content).toBe(VELOCITY_TOML.replace('"<#09add3>A Velocity Server"', '"<red>Hello"'));
+		expect(invokeMock).not.toHaveBeenCalledWith('apply_server_properties', expect.anything());
+	});
+
+	it('locks the MOTD until the proxy wrote velocity.toml, but the icon already works', async () => {
+		mockVelocity(false);
+		renderSection(makeServer({ provider: createProvider('velocity') }));
+
+		expect(await screen.findByText(/Start the proxy once so it creates velocity\.toml/)).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Message (MOTD) line 1' })).toHaveAttribute(
+			'contenteditable',
+			'false',
+		);
+		expect(screen.getByRole('button', { name: 'Add a server icon' })).toBeEnabled();
 		expect(invokeMock).not.toHaveBeenCalledWith('read_managed_server_config_file', expect.anything());
+	});
+});
+
+describe('ServerListSettingsSection on a BungeeCord proxy', () => {
+	const CONFIG_YML = [
+		'listeners:',
+		'- query_port: 25577',
+		"  motd: '&1Another Bungee server'",
+		'  host: 0.0.0.0:25577',
+		'- query_port: 25578',
+		"  motd: '&1Second'",
+		'  host: 0.0.0.0:25578',
+		'timeout: 30000',
+		'',
+	].join('\r\n');
+
+	it('edits the MOTD with & codes and writes it to every listener in config.yml', async () => {
+		mockInvoke('scan_managed_server_config_files', () => [{ fileName: 'config.yml', exists: true }]);
+		mockInvoke('read_managed_server_config_file', () => ({ fileName: 'config.yml', content: CONFIG_YML }));
+		mockInvoke('get_server_icon', () => null);
+
+		renderSection(makeServer({ provider: createProvider('bungeecord') }));
+
+		const firstLine = await screen.findByRole('textbox', { name: 'Message (MOTD) line 1' });
+		await waitFor(() => expect(firstLine).toHaveTextContent('Another Bungee server'));
+		expect(screen.getByText(/This proxy has 2 listeners in config\.yml/)).toBeInTheDocument();
+
+		await editFirstSourceLine(`${SECTION}1Another Bungee server`, `${SECTION}aHi & bye`);
+		const written = await saveAndCaptureWrite();
+
+		expect(written.fileName).toBe('config.yml');
+		expect(written.content).toBe(
+			CONFIG_YML.replace("'&1Another Bungee server'", "'&aHi & bye'").replace("'&1Second'", "'&aHi & bye'"),
+		);
+	});
+
+	it('shows why it cannot edit a config.yml layout it would not patch safely', async () => {
+		mockInvoke('scan_managed_server_config_files', () => [{ fileName: 'config.yml', exists: true }]);
+		mockInvoke('read_managed_server_config_file', () => ({
+			fileName: 'config.yml',
+			content: 'listeners: [{motd: hi, host: x}]\n',
+		}));
+		mockInvoke('get_server_icon', () => null);
+
+		renderSection(makeServer({ provider: createProvider('bungeecord') }));
+
+		expect(await screen.findByText(/cannot edit the message in this config\.yml safely/)).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Message (MOTD) line 1' })).toHaveAttribute(
+			'contenteditable',
+			'false',
+		);
 	});
 });

@@ -80,8 +80,6 @@ const ServerPropertiesFileEditor: React.FC<ServerConfigFileEditorProps> = (props
 			<FeaturedPropertyFields
 				properties={definition.featuredProperties}
 				values={values}
-				defaultMotdFormat='legacy'
-				advancedMode={isAdvanced}
 				disabled={isLocked}
 				onChange={updateValue}
 			/>

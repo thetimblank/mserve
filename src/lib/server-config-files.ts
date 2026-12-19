@@ -3,10 +3,6 @@ import { type ExperienceLevel, isExperienceAtLeast } from '@/data/user';
 
 type ManagedConfigFileFormat = 'json' | 'properties' | 'yaml' | 'toml';
 
-type ManagedMotdFormat = 'legacy' | 'minimessage';
-
-type ManagedConfigPropertyEditor = 'motd';
-
 type ManagedConfigPropertyType = 'boolean' | 'number' | 'string' | 'enum' | 'list' | 'map';
 
 type ManagedConfigPropertyOption = {
@@ -24,8 +20,6 @@ export type ManagedConfigPropertyDefinition = {
 	description: string;
 	network?: boolean;
 	type: ManagedConfigPropertyType;
-	editor?: ManagedConfigPropertyEditor;
-	motdFormat?: ManagedMotdFormat;
 	options?: ManagedConfigPropertyOption[];
 	unitLabel?: string;
 	multiline?: boolean;
@@ -86,11 +80,11 @@ const SERVER_PROPERTIES_FEATURED_PROPERTIES: ManagedConfigPropertyDefinition[] =
 	{
 		key: 'motd',
 		label: 'MOTD',
-		description: 'Message shown in the multiplayer server list.',
+		// A plain field with the stored, escaped text. The editor with a preview
+		// lives in the Server List settings.
+		description:
+			'Message shown in the multiplayer server list, as stored in the file (codes and escapes included). Edit it with a preview under Server List.',
 		type: 'string',
-		editor: 'motd',
-		motdFormat: 'legacy',
-		multiline: true,
 		defaultValue: 'A Minecraft Server',
 	},
 	{
@@ -181,10 +175,11 @@ const VELOCITY_FEATURED_PROPERTIES: ManagedConfigPropertyDefinition[] = [
 	{
 		key: 'motd',
 		label: 'MOTD',
-		description: 'Message shown in the proxy server list.',
+		// Multiline because the TOML string can hold a real line break, which a
+		// one-line field would flatten.
+		description:
+			'Message shown in the proxy server list, in MiniMessage format as stored in the file. Edit it with a preview under Server List.',
 		type: 'string',
-		editor: 'motd',
-		motdFormat: 'minimessage',
 		multiline: true,
 		defaultValue: '<#09add3>A Velocity Server',
 	},

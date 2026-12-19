@@ -66,8 +66,6 @@ const VelocityTomlEditor: React.FC<ServerConfigFileEditorProps> = (props) => {
 			<FeaturedPropertyFields
 				properties={definition.featuredProperties}
 				values={values}
-				defaultMotdFormat='minimessage'
-				advancedMode={isAdvanced}
 				disabled={isLocked}
 				onChange={updateValue}
 			/>

@@ -27,7 +27,7 @@ type Processes = Arc<Mutex<HashMap<String, ServerRuntime>>>;
 const SERVER_PROPERTIES_FILE_NAME: &str = "server.properties";
 const WHITELIST_FILE_NAME: &str = "whitelist.json";
 
-const MANAGED_CONFIG_FILE_NAMES: [&str; 10] = [
+const MANAGED_CONFIG_FILE_NAMES: [&str; 11] = [
     SERVER_PROPERTIES_FILE_NAME,
     "ops.json",
     WHITELIST_FILE_NAME,
@@ -38,6 +38,9 @@ const MANAGED_CONFIG_FILE_NAMES: [&str; 10] = [
     "commands.yml",
     "spigot.yml",
     "velocity.toml",
+    // BungeeCord's (and Waterfall's) main config: the Server list section edits
+    // the listeners' MOTD in it.
+    "config.yml",
 ];
 
 #[derive(Debug, Deserialize)]
