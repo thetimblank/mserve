@@ -2,6 +2,7 @@ mod hosting_choice;
 mod json_file;
 mod provider;
 mod sanitize;
+mod whitelist_join_prompt;
 
 use super::super::SyncedMserveConfig;
 use super::RAM_MODE_AUTO;
@@ -14,6 +15,7 @@ pub(in crate::app) use hosting_choice::*;
 pub(in crate::app) use json_file::*;
 pub(in crate::app) use provider::*;
 pub(in crate::app) use sanitize::*;
+pub(in crate::app) use whitelist_join_prompt::*;
 
 const ALL_SUPPORTED_TELEMETRY: [&str; 7] =
     ["list", "tps", "version", "online", "ram", "cpu", "provider"];
@@ -165,6 +167,7 @@ pub(in crate::app) fn default_synced_config(directory: &Path) -> SyncedMserveCon
         upnp_enabled: false,
         rcon_enabled: true,
         hosting_choice: None,
+        whitelist_join_prompt: WHITELIST_JOIN_PROMPT_UNTIL_HANDLED.to_string(),
     }
 }
 

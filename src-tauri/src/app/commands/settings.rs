@@ -4,8 +4,9 @@ use super::super::support::{
     DEFAULT_SLEEP_MOTD, copy_pending_jar, disable_rcon, home_dir, is_rcon_managed,
     move_directory_with_fallback, normalize_auto_backup_modes, normalize_backup_policy,
     normalize_backup_scope, normalize_custom_flags, normalize_provider, normalize_ram_mode,
-    parse_mserve_top_level_object, patch_mserve_json, sanitize_mserve_value_config, server_key,
-    swap_files, synced_mserve_json_value, update_pending_settings, write_synced_mserve_json,
+    parse_mserve_top_level_object, parse_whitelist_join_prompt, patch_mserve_json,
+    sanitize_mserve_value_config, server_key, swap_files, synced_mserve_json_value,
+    update_pending_settings, write_synced_mserve_json,
 };
 use super::super::{
     LifecycleState, RuntimeState, SyncedMserveConfig, UpdateServerSettingsPayload,
@@ -155,6 +156,19 @@ pub(in crate::app) fn set_server_sleep_settings(
         &directory_path,
         &sleep_settings_updates(sleep_enabled, sleep_idle_minutes, &sleep_motd),
     )
+}
+
+/// Saves just mserve.json `whitelist_join_prompt` ("until-handled", "auto-hide"
+/// or "off"), also while the server runs. Only the frontend's players panel
+/// reads it, so it applies at once and is never staged in .mserve-pending.json.
+#[tauri::command]
+pub(in crate::app) fn set_server_whitelist_join_prompt(
+    directory: String,
+    mode: String,
+) -> Result<(), String> {
+    let directory_path = managed_server_directory(&directory)?;
+    let mode = parse_whitelist_join_prompt(&mode)?;
+    patch_mserve_json(&directory_path, &[("whitelist_join_prompt", json!(mode))])
 }
 
 fn sleep_settings_updates(
@@ -555,6 +569,34 @@ mod tests {
         assert!(config.sleep_enabled);
         assert_eq!(config.sleep_idle_minutes, Some(1));
         assert_eq!(config.sleep_motd.as_deref(), Some(DEFAULT_SLEEP_MOTD));
+    }
+
+    #[test]
+    fn the_whitelist_prompt_saves_only_its_field_and_never_stages() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("mserve.json"),
+            r#"{"id":"srv","file":"server.jar","ram":4.0,"sleep_enabled":true}"#,
+        )
+        .unwrap();
+        let directory = dir.path().to_string_lossy().to_string();
+
+        set_server_whitelist_join_prompt(directory.clone(), "auto-hide".to_string()).unwrap();
+
+        let config = get_runtime_config(dir.path()).unwrap();
+        assert!(config.sleep_enabled);
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join("mserve.json")).unwrap())
+                .unwrap();
+        assert_eq!(written["whitelist_join_prompt"], json!("auto-hide"));
+        assert!(!dir.path().join(".mserve-pending.json").exists());
+
+        // An unknown mode is refused and leaves the file alone.
+        assert!(set_server_whitelist_join_prompt(directory, "sometimes".to_string()).is_err());
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join("mserve.json")).unwrap())
+                .unwrap();
+        assert_eq!(written["whitelist_join_prompt"], json!("auto-hide"));
     }
 
     #[test]

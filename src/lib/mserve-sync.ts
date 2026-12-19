@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { HostingChoice } from '@/lib/hosting-choice';
+import type { WhitelistJoinPrompt } from '@/lib/join-prompts';
 import { requestMserveRepair } from '@/lib/mserve-repair-controller';
 import {
 	createDefaultMserveForm,
@@ -25,6 +26,8 @@ export type SyncedMserveConfig = Omit<MserveJsonProps, 'java_installation'> & {
 	rcon_enabled: boolean;
 	/** How the user said others will connect; `null` for a server mserve didn't create. */
 	hosting_choice: HostingChoice | null;
+	/** What the players panel does when someone not on the whitelist tries to join. */
+	whitelist_join_prompt: WhitelistJoinPrompt;
 };
 
 /** Payload for the `initialize_server` command (create flow). */

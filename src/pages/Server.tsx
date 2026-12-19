@@ -303,6 +303,8 @@ const Server: React.FC = () => {
 							{showPlayersPanel && (
 								<ServerPlayersPanel
 									directory={server.directory}
+									serverId={server.id}
+									whitelistJoinPrompt={server.whitelist_join_prompt}
 									minecraftVersion={
 										server.stats.server_version ?? server.provider.minecraft_version ?? null
 									}
