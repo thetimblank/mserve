@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, render, waitFor } from '@testing-library/react';
 import { LazyMotion, domAnimation } from 'motion/react';
 import type { Server, ServerStatus as ServerStatusValue } from '@/data/servers';
 import ServerStatusView from './server-status';
+
+const motionSetting = vi.hoisted(() => ({ reduced: false }));
+vi.mock('@/data/user', () => ({
+	useReducedMotionSetting: () => motionSetting.reduced,
+}));
 
 const ALL_STATUSES: ServerStatusValue[] = ['offline', 'starting', 'online', 'closing', 'crashed', 'sleeping'];
 const LABELS: Record<ServerStatusValue, string> = {
@@ -99,5 +104,69 @@ describe('ServerStatus structure', () => {
 			expect(slots(container).sizers).toHaveLength(ALL_STATUSES.length);
 			expect(slots(container).glyph).not.toBeNull();
 		}
+	});
+});
+
+describe('ServerStatus glyph', () => {
+	afterEach(() => {
+		motionSetting.reduced = false;
+	});
+
+	const ring = (root: ParentNode) =>
+		root.querySelector<SVGCircleElement>('[data-slot="server-status-svg"] circle[stroke]');
+
+	it('morphs one SVG through every state instead of swapping elements', async () => {
+		const { container, rerender } = render(view(makeServer('offline')));
+		const svg = container.querySelector('[data-slot="server-status-svg"]');
+		const ringEl = ring(container);
+		expect(svg).not.toBeNull();
+		expect(svg).toHaveAttribute('aria-hidden', 'true');
+		for (const status of ALL_STATUSES) {
+			rerender(view(makeServer(status, 19.9)));
+			await waitFor(() => expect(exposedLabels(container)).toEqual([LABELS[status]]));
+			expect(container.querySelectorAll('[data-slot="server-status-svg"]')).toHaveLength(1);
+			expect(container.querySelector('[data-slot="server-status-svg"]')).toBe(svg);
+			expect(ring(container)).toBe(ringEl);
+		}
+	});
+
+	const moon = (root: ParentNode) =>
+		root.querySelector<SVGCircleElement>('[data-slot="server-status-moon"]');
+
+	it('draws no glow or halo in any state', async () => {
+		const { container, rerender } = render(view(makeServer('offline')));
+		for (const status of ALL_STATUSES) {
+			rerender(view(makeServer(status, 19.9)));
+			await waitFor(() => expect(exposedLabels(container)).toEqual([LABELS[status]]));
+			expect(container.querySelector('radialGradient')).toBeNull();
+			expect(container.querySelector('.status-breathe')).toBeNull();
+		}
+	});
+
+	it('draws only the ring while online, with no inner circle', () => {
+		const { container } = render(view(makeServer('online', 19.9)));
+		expect(moon(container)).toHaveAttribute('r', '0');
+	});
+
+	it('shows the crescent only while sleeping', async () => {
+		motionSetting.reduced = true;
+		const { container, rerender } = render(view(makeServer('online')));
+		rerender(view(makeServer('sleeping')));
+		await waitFor(() => expect(moon(container)).toHaveAttribute('r', '30'));
+		rerender(view(makeServer('offline')));
+		await waitFor(() => expect(moon(container)).toHaveAttribute('r', '0'));
+	});
+
+	it('jumps to a readable resting shape without spinning when motion is reduced', async () => {
+		motionSetting.reduced = true;
+		const { container, rerender } = render(view(makeServer('offline')));
+		rerender(view(makeServer('starting')));
+		// A short, open arc: starting reads by shape even with no spin.
+		await waitFor(() => expect(ring(container)!.getAttribute('stroke-dasharray')).toBe('0.3 1'));
+		const before = ring(container)!.style.transform;
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 150));
+		});
+		expect(ring(container)!.style.transform).toBe(before);
 	});
 });
