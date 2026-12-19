@@ -2,42 +2,48 @@ import type { Server, ServerStatus as ServerStatusValue } from '@/data/servers';
 import { useReducedMotionSetting } from '@/data/user';
 import { cn } from '@/lib/utils';
 import { AnimatePresence, m, useReducedMotion } from 'motion/react';
-import { Circle, CircleAlert, LoaderCircle, Moon } from 'lucide-react';
 import React from 'react';
+import ServerStatusGlyph from './server-status-glyph';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 
 interface Props {
 	server: Server;
 	size?: 'md' | 'lg' | 'xl';
+	/** Extra classes for the root, e.g. to pin its alignment in a flex row. */
+	className?: string;
 }
 
-/** Cross-fade length for the glyph and label, in seconds. */
+/** Cross-fade length for the label and TPS number, in seconds. */
 const FADE_SECONDS = 0.18;
 
-type GlyphKind = 'offline' | 'spinner' | 'online' | 'crashed' | 'sleeping';
-
 /** Every state renders the same structure; only these per-state values differ. */
-const STATUS_META: Record<
-	ServerStatusValue,
-	{ glyph: GlyphKind; label: string; color: string; tooltip: string }
-> = {
-	offline: { glyph: 'offline', label: 'Offline', color: 'text-red-400', tooltip: 'The server is not running' },
-	starting: { glyph: 'spinner', label: 'Starting', color: 'text-yellow-500', tooltip: 'The server is starting up' },
-	online: { glyph: 'online', label: 'Online', color: 'text-green-500', tooltip: 'The server is running' },
+const STATUS_META: Record<ServerStatusValue, { label: string; color: string; tooltip: string }> = {
+	offline: {
+		label: 'Offline',
+		color: 'text-red-400',
+		tooltip: 'The server is not running',
+	},
+	starting: {
+		label: 'Starting',
+		color: 'text-yellow-500',
+		tooltip: 'The server is starting up',
+	},
+	online: {
+		label: 'Online',
+		color: 'text-green-500',
+		tooltip: 'The server is running',
+	},
 	closing: {
-		glyph: 'spinner',
 		label: 'Stopping',
 		color: 'text-yellow-500',
 		tooltip: 'The server is shutting down',
 	},
 	crashed: {
-		glyph: 'crashed',
 		label: 'Crashed',
 		color: 'text-red-500',
 		tooltip: 'The server stopped unexpectedly. Check the console for details.',
 	},
 	sleeping: {
-		glyph: 'sleeping',
 		label: 'Sleeping',
 		color: 'text-indigo-400',
 		tooltip: 'The server is asleep and wakes when a player connects',
@@ -50,21 +56,18 @@ const SIZE_CLASSES = {
 	md: {
 		container: 'gap-1',
 		visual: 'size-16',
-		icon: 'size-10',
 		tps: 'max-w-16 max-h-16 text-base',
 		status: 'text-base',
 	},
 	lg: {
 		container: 'gap-2',
 		visual: 'size-20',
-		icon: 'size-12',
 		tps: 'max-w-20 max-h-20 text-lg',
 		status: 'text-lg',
 	},
 	xl: {
 		container: 'gap-2',
 		visual: 'size-30',
-		icon: 'size-16',
 		tps: 'max-w-30 max-h-30 text-2xl',
 		status: 'text-xl',
 	},
@@ -81,7 +84,7 @@ const tpsColor = (tps: number | null): string => {
 	return 'text-green-500';
 };
 
-const ServerStatus: React.FC<Props> = ({ server, size = 'md' }) => {
+const ServerStatus: React.FC<Props> = ({ server, size = 'md', className }) => {
 	const prefersReducedMotion = useReducedMotion();
 	const reducedMotionSetting = useReducedMotionSetting();
 	const reduceMotion = Boolean(prefersReducedMotion || reducedMotionSetting);
@@ -94,25 +97,26 @@ const ServerStatus: React.FC<Props> = ({ server, size = 'md' }) => {
 	const showTps = isOnline && tps !== null;
 	const glyphColor = isOnline ? tpsColor(tps) : meta.color;
 
-	const fade = {
+	const tpsFade = {
 		initial: { opacity: 0 },
 		animate: { opacity: 1 },
 		exit: { opacity: 0 },
-		transition: { duration: reduceMotion ? 0 : FADE_SECONDS, ease: 'easeInOut' as const },
+		transition: {
+			duration: reduceMotion ? 0.1 : FADE_SECONDS,
+			ease: 'easeInOut' as const,
+		},
 	};
-
-	const glyph = (() => {
-		switch (meta.glyph) {
-			case 'spinner':
-				return <LoaderCircle className={cn('animate-spin', classes.visual)} />;
-			case 'crashed':
-				return <CircleAlert className={classes.visual} />;
-			case 'sleeping':
-				return <Moon className={classes.icon} />;
-			default:
-				return <Circle className={classes.visual} />;
-		}
-	})();
+	// The label rolls up a few pixels as it fades (transform only, so nothing reflows).
+	const roll = reduceMotion ? 0 : 6;
+	const labelMotion = {
+		initial: { opacity: 0, y: roll },
+		animate: { opacity: 1, y: 0 },
+		exit: { opacity: 0, y: -roll },
+		transition: {
+			duration: reduceMotion ? 0.1 : FADE_SECONDS,
+			ease: 'easeInOut' as const,
+		},
+	};
 
 	return (
 		<Tooltip>
@@ -120,24 +124,19 @@ const ServerStatus: React.FC<Props> = ({ server, size = 'md' }) => {
 				data-slot='server-status'
 				data-status={server.status}
 				className={cn(
-					'flex cursor-default flex-col items-center rounded-md transition-colors duration-200',
+					'flex cursor-default flex-col items-center rounded-md transition-colors duration-300',
 					meta.color,
 					classes.container,
+					className,
 				)}>
-				{/* Fixed-size glyph slot: every state paints inside the same box. The two
-				    spinning states share a key, so Starting to Stopping keeps one spinner. */}
+				{/* Fixed-size glyph slot: every state is drawn by the same morphing SVG. */}
 				<span data-slot='server-status-glyph' className={cn('relative block shrink-0', classes.visual)}>
-					<AnimatePresence initial={false}>
-						<m.span
-							key={meta.glyph}
-							{...fade}
-							className={cn(
-								'absolute inset-0 flex items-center justify-center transition-colors duration-200',
-								glyphColor,
-							)}>
-							{glyph}
-						</m.span>
-					</AnimatePresence>
+					<ServerStatusGlyph
+						status={server.status}
+						tpsShown={showTps}
+						reduceMotion={reduceMotion}
+						className={cn('absolute inset-0 size-full transition-colors duration-300', glyphColor)}
+					/>
 					{/* Reserved TPS slot: always present, filled only while online with a reading. */}
 					<span
 						data-slot='server-status-tps'
@@ -146,12 +145,8 @@ const ServerStatus: React.FC<Props> = ({ server, size = 'md' }) => {
 							{showTps && (
 								<m.span
 									key='tps'
-									{...fade}
-									className={cn(
-										'overflow-hidden font-bold transition-colors duration-200',
-										classes.tps,
-										glyphColor,
-									)}>
+									{...tpsFade}
+									className={cn('overflow-hidden font-bold transition-colors duration-300', classes.tps, glyphColor)}>
 									{tps.toPrecision(3)}
 								</m.span>
 							)}
@@ -160,7 +155,9 @@ const ServerStatus: React.FC<Props> = ({ server, size = 'md' }) => {
 				</span>
 				{/* Label slot: every label is stacked in one grid cell, so the slot is as wide
 				    as the widest label. The sizers are hidden from assistive tech. */}
-				<span data-slot='server-status-label-slot' className={cn('grid justify-items-center', classes.status)}>
+				<span
+					data-slot='server-status-label-slot'
+					className={cn('grid justify-items-center overflow-hidden', classes.status)}>
 					{STATUS_ORDER.map((status) => (
 						<span
 							key={status}
@@ -174,11 +171,8 @@ const ServerStatus: React.FC<Props> = ({ server, size = 'md' }) => {
 						<m.span
 							key={meta.label}
 							data-slot='server-status-label'
-							{...fade}
-							className={cn(
-								'col-start-1 row-start-1 font-bold uppercase',
-								meta.glyph === 'spinner' && !reduceMotion && 'animate-pulse',
-							)}>
+							{...labelMotion}
+							className='col-start-1 row-start-1 font-bold uppercase'>
 							{meta.label}
 						</m.span>
 					</AnimatePresence>
