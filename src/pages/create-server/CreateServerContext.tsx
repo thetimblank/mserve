@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useServers } from '@/data/servers';
 import { useUser } from '@/data/user';
 import { useStorageRecommendation } from '@/hooks/use-storage-recommendation';
+import type { HostingChoice } from '@/lib/hosting-choice';
 import { discardDownloadedJarFile, type DownloadedJar } from '@/lib/jar-download-service';
 import type { Provider } from '@/lib/mserve-schema';
 import { type ModpackInstallProgressEvent } from '@/lib/modrinth-service';
@@ -67,6 +68,12 @@ type CreateServerContextValue = {
 	 * and modpack picked for the previous choice; re-picking the same one keeps them.
 	 */
 	chooseProvider: (choice: ProviderChoice) => void;
+	/** The connect slide's pick: how others will reach the server (`null` until picked). */
+	hostingChoice: HostingChoice | null;
+	setHostingChoice: (choice: HostingChoice) => void;
+	/** Port forwarding: let mserve forward the port on the router (UPnP). On by default. */
+	upnpAutoForward: boolean;
+	setUpnpAutoForward: (enabled: boolean) => void;
 	updateField: <K extends keyof ServerSetupFormData>(key: K, value: ServerSetupFormData[K]) => void;
 	setServerName: (value: string) => void;
 	setSlide: (slide: number) => void;
@@ -111,6 +118,8 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 	const downloadedJarRef = React.useRef<DownloadedJar | null>(null);
 	// The storage limit is prefilled from the drive until the user picks one.
 	const [storageLimitTouched, setStorageLimitTouched] = React.useState(false);
+	const [hostingChoice, setHostingChoiceState] = React.useState<HostingChoice | null>(null);
+	const [upnpAutoForward, setUpnpAutoForwardState] = React.useState(true);
 
 	React.useEffect(() => {
 		const configuredRootPath = user.servers_root_path.trim();
@@ -185,6 +194,16 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 		},
 		[],
 	);
+
+	const setHostingChoice = React.useCallback((choice: HostingChoice) => {
+		setHostingChoiceState(choice);
+		setHasStarted(true);
+	}, []);
+
+	const setUpnpAutoForward = React.useCallback((enabled: boolean) => {
+		setUpnpAutoForwardState(enabled);
+		setHasStarted(true);
+	}, []);
 
 	const setServerName = React.useCallback((value: string) => {
 		setServerNameState(value);
@@ -292,6 +311,8 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 		setProviderChoice(null);
 		providerChoiceRef.current = null;
 		setStorageLimitTouched(false);
+		setHostingChoiceState(null);
+		setUpnpAutoForwardState(true);
 	}, [releaseDownloadedJar]);
 
 	const goToCreatedServer = React.useCallback(() => {
@@ -308,6 +329,8 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 		serversRootPath,
 		isResolvingServersRootPath,
 		modpack,
+		hostingChoice,
+		upnpAutoForward,
 		addServer,
 		setError,
 		setSlide,
@@ -372,7 +395,11 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 			showStepIndicator,
 			hasStarted,
 			isDirty:
-				isFormDirty(form, serverName) || storageLimitTouched || modpack !== null || providerChoice !== null,
+				isFormDirty(form, serverName) ||
+				storageLimitTouched ||
+				modpack !== null ||
+				providerChoice !== null ||
+				hostingChoice !== null,
 			createdServerId,
 			error,
 			isSubmitting,
@@ -384,6 +411,10 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 			discardDownloadedJar,
 			providerChoice,
 			chooseProvider,
+			hostingChoice,
+			setHostingChoice,
+			upnpAutoForward,
+			setUpnpAutoForward,
 			updateField,
 			setServerName,
 			setSlide,
@@ -419,6 +450,10 @@ export const CreateServerProvider: React.FC<{ children: React.ReactNode }> = ({ 
 			discardDownloadedJar,
 			providerChoice,
 			chooseProvider,
+			hostingChoice,
+			setHostingChoice,
+			upnpAutoForward,
+			setUpnpAutoForward,
 			nextSlide,
 			prevSlide,
 			resetDraft,

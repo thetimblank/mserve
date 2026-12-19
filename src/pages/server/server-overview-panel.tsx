@@ -52,6 +52,7 @@ import { getServerProviderCapabilities } from '@/lib/server-provider-capabilitie
 import { formatBytes, getPrimaryMinecraftVersion } from '@/lib/utils';
 import { formatDetailedUptime } from './server-utils';
 import { useServerTunnel } from './hooks/use-server-tunnel';
+import { TunnelSetupPrompt } from './tunnel-setup-prompt';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { usePublicIp } from '@/hooks/use-ip-address';
 import { usePersistedBoolean } from '@/hooks/use-persisted-boolean';
@@ -196,6 +197,7 @@ const ServerOverviewPanel: React.FC<Props> = ({
 	return (
 		<Card className='rounded-b-none'>
 			<CardContent className='flex flex-col gap-6'>
+				<TunnelSetupPrompt tunnel={tunnel} />
 				<div className='flex items-center gap-x-8 gap-y-4'>
 					<ServerStatus server={server} size='xl' />
 					<div className='flex flex-col gap-2 flex-1 w-full'>

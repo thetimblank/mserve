@@ -18,6 +18,8 @@ import {
 	createServerRunsInstaller,
 } from './create-server-flow';
 import { getErrorMessage } from '@/lib/utils';
+import type { HostingChoice } from '@/lib/hosting-choice';
+import { applyHostingChoice } from './apply-hosting-choice';
 import { DEFAULT_AUTO_BACKUP_INTERVAL_MINUTES, DEFAULT_STORAGE_LIMIT_GB } from '@/lib/mserve-consts';
 import {
 	joinPath,
@@ -35,6 +37,8 @@ type Args = {
 	serversRootPath: string;
 	isResolvingServersRootPath: boolean;
 	modpack: ModpackSelection | null;
+	hostingChoice: HostingChoice | null;
+	upnpAutoForward: boolean;
 	addServer: (server: Server) => string;
 	setError: (message: string | null) => void;
 	setSlide: (slide: number) => void;
@@ -54,6 +58,8 @@ export const useRunCreateServer = ({
 	serversRootPath,
 	isResolvingServersRootPath,
 	modpack,
+	hostingChoice,
+	upnpAutoForward,
 	addServer,
 	setError,
 	setSlide,
@@ -179,6 +185,7 @@ export const useRunCreateServer = ({
 					java_installation: form.java_installation,
 					custom_flags: ['--nogui'],
 					provider,
+					...(hostingChoice ? { hosting_choice: hostingChoice } : {}),
 				};
 
 				const res = await invoke<InitServerResult>('initialize_server', { payload });
@@ -198,6 +205,8 @@ export const useRunCreateServer = ({
 						res,
 					),
 				);
+				// The server exists now: a failure here is a toast, never a failed create.
+				await applyHostingChoice({ directory, choice: hostingChoice, upnpAutoForward });
 				setCreatedServerId(serverId);
 				setSlide(DONE_SLIDE_INDEX);
 			} catch (err) {
@@ -255,6 +264,7 @@ export const useRunCreateServer = ({
 						java_installation: form.java_installation,
 						custom_flags: ['--nogui'],
 						provider,
+						...(hostingChoice ? { hosting_choice: hostingChoice } : {}),
 					};
 
 					const res = await invoke<InitServerResult>('initialize_server', { payload });
@@ -283,6 +293,8 @@ export const useRunCreateServer = ({
 						created.res,
 					),
 				);
+				// The server exists now: a failure here is a toast, never a failed create.
+				await applyHostingChoice({ directory, choice: hostingChoice, upnpAutoForward });
 				setCreatedServerId(serverId);
 				setSlide(DONE_SLIDE_INDEX);
 			} catch (err) {
@@ -350,6 +362,7 @@ export const useRunCreateServer = ({
 				// proxies have no GUI. Written into mserve.json as an editable default.
 				custom_flags: isProxyProvider(provider) ? [] : ['--nogui'],
 				provider,
+				...(hostingChoice ? { hosting_choice: hostingChoice } : {}),
 			};
 
 			const initializePromise = (async () => {
@@ -377,6 +390,8 @@ export const useRunCreateServer = ({
 					result,
 				),
 			);
+			// The server exists now: a failure here is a toast, never a failed create.
+			await applyHostingChoice({ directory, choice: hostingChoice, upnpAutoForward });
 			setCreatedServerId(serverId);
 			setSlide(DONE_SLIDE_INDEX);
 		} catch (err) {
@@ -388,6 +403,7 @@ export const useRunCreateServer = ({
 	}, [
 		addServer,
 		form,
+		hostingChoice,
 		isResolvingServersRootPath,
 		modpack,
 		serverName,
@@ -398,6 +414,7 @@ export const useRunCreateServer = ({
 		setIsSubmitting,
 		setModpackInstallProgress,
 		setSlide,
+		upnpAutoForward,
 		user.java_installation_default,
 		waitForRuntimes,
 	]);

@@ -198,6 +198,9 @@ pub(in crate::app) fn repair_server_mserve_json(
             .and_then(|config| config.tunnel_address.clone()),
         upnp_enabled: existing.as_ref().is_some_and(|config| config.upnp_enabled),
         rcon_enabled: existing.as_ref().is_none_or(|config| config.rcon_enabled),
+        hosting_choice: existing
+            .as_ref()
+            .and_then(|config| config.hosting_choice.clone()),
     };
 
     write_synced_mserve_json(&directory_path, &config)?;
