@@ -15,6 +15,7 @@ mod mc_protocol;
 mod mserve_config;
 // Namespaced (not glob re-exported) so its generically-named helpers
 // (`read_secret`, `start_tunnel`, …) stay under `support::playit::`.
+mod player_profiles;
 mod players;
 pub(in crate::app) mod playit;
 mod ports;
@@ -52,6 +53,9 @@ pub(super) use jvm_options::effective_jvm_options;
 #[cfg(target_os = "linux")]
 pub(super) use linux_firewall::*;
 pub(super) use mserve_config::*;
+pub(super) use player_profiles::{
+    MojangProfileApi, ResolvedPlayerProfile, resolve_player_profiles,
+};
 pub(super) use players::{OnlinePlayers, query_online_players};
 pub(super) use ports::{ALL_INTERFACES, can_bind_port, listen_ips_overlap, resolve_listen_ip};
 pub(super) use process::*;
