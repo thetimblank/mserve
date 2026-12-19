@@ -1,13 +1,13 @@
 mod sync;
 
 use super::super::support::{
-    DEFAULT_SLEEP_IDLE_MINUTES, DEFAULT_SLEEP_MOTD, RAM_MODE_AUTO, copy_jar_to_server_directory,
-    default_backup_policy, default_backup_scope, default_provider_for_file, default_synced_config,
-    default_telemetry_host, default_telemetry_port, ensure_default_motd, find_first_jar_file_name,
-    generate_server_id, normalize_auto_backup_modes, normalize_custom_flags,
-    normalize_hosting_choice, normalize_provider, normalize_ram_mode,
-    parse_mserve_top_level_object, sanitize_mserve_value_config, write_eula,
-    write_synced_mserve_json,
+    DEFAULT_SLEEP_IDLE_MINUTES, DEFAULT_SLEEP_MOTD, RAM_MODE_AUTO,
+    WHITELIST_JOIN_PROMPT_UNTIL_HANDLED, copy_jar_to_server_directory, default_backup_policy,
+    default_backup_scope, default_provider_for_file, default_synced_config, default_telemetry_host,
+    default_telemetry_port, ensure_default_motd, find_first_jar_file_name, generate_server_id,
+    normalize_auto_backup_modes, normalize_custom_flags, normalize_hosting_choice,
+    normalize_provider, normalize_ram_mode, parse_mserve_top_level_object,
+    sanitize_mserve_value_config, write_eula, write_synced_mserve_json,
 };
 use super::super::{InitServerPayload, InitServerResult, SyncedMserveConfig};
 use std::fs;
@@ -144,6 +144,7 @@ pub(in crate::app) fn initialize_server(
         upnp_enabled: false,
         rcon_enabled: true,
         hosting_choice: normalize_hosting_choice(payload.hosting_choice.as_deref()),
+        whitelist_join_prompt: WHITELIST_JOIN_PROMPT_UNTIL_HANDLED.to_string(),
     };
 
     write_synced_mserve_json(&directory, &config)?;

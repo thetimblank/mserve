@@ -9,6 +9,7 @@ import {
 	DEFAULT_TELEMETRY_PORT,
 } from '@/lib/mserve-consts';
 import { normalizeRamMode } from '@/lib/mserve-schema';
+import { normalizeWhitelistJoinPrompt } from '@/lib/join-prompts';
 import { createProvider, isProxyProvider } from '@/lib/server-provider';
 
 export const getServerNameFromDirectory = (directory: string) => {
@@ -128,6 +129,7 @@ export const mapSyncedConfigToServer = (config: SyncedMserveConfig) => ({
 	telemetry_host: config.telemetry_host,
 	telemetry_port: config.telemetry_port,
 	created_at: config.created_at,
+	whitelist_join_prompt: normalizeWhitelistJoinPrompt(config.whitelist_join_prompt),
 });
 
 export const buildImportedServer = (result: InitServerIdentity, config: SyncedMserveConfig): Server => ({

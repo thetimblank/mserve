@@ -1,6 +1,7 @@
 mod console;
 mod force_kill;
 mod heap;
+mod ip_bans;
 mod launch_args;
 mod reservation;
 mod snapshot;
@@ -22,6 +23,7 @@ use tauri::State;
 pub(in crate::app) use console::*;
 pub(in crate::app) use force_kill::*;
 pub(in crate::app) use heap::*;
+pub(in crate::app) use ip_bans::*;
 pub(in crate::app) use reservation::*;
 pub(in crate::app) use snapshot::*;
 pub(in crate::app) use start::*;

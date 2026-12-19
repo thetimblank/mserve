@@ -16,6 +16,7 @@ import {
 	DEFAULT_TELEMETRY_HOST,
 	DEFAULT_TELEMETRY_PORT,
 } from '@/lib/mserve-consts';
+import { normalizeWhitelistJoinPrompt, type WhitelistJoinPrompt } from '@/lib/join-prompts';
 import { type ServerStatus } from './server-status';
 
 /** A plugin, mod, datapack or world found in the server folder by the content scan. */
@@ -60,6 +61,11 @@ export interface Server extends MserveJsonProps {
 	plugins: ServerContentItem[];
 	mods: ServerContentItem[];
 	stats: MserveStats;
+	/**
+	 * mserve.json `whitelist_join_prompt`: what the players panel does when a
+	 * player who isn't whitelisted tries to join. Unset reads as `until-handled`.
+	 */
+	whitelist_join_prompt?: WhitelistJoinPrompt;
 }
 
 export type ServerUpdate = Partial<Omit<Server, 'stats'>> & { stats?: Partial<Server['stats']> };
@@ -287,5 +293,6 @@ export const normalizeServer = (server: Server): Server => {
 		java_installation: server.java_installation?.trim() || undefined,
 		custom_flags: server.custom_flags,
 		created_at: toIsoDateString(server.created_at),
+		whitelist_join_prompt: normalizeWhitelistJoinPrompt(server.whitelist_join_prompt),
 	};
 };

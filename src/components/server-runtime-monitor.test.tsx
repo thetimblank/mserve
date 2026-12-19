@@ -10,6 +10,7 @@ import { JavaRuntimesProvider } from '@/data/java-runtimes';
 import { JavaDownloadProvider } from '@/data/java-download';
 import { MemoryRouter } from 'react-router-dom';
 import { toast } from 'sonner';
+import { getJoinPrompts, resetJoinPrompts } from '@/lib/join-prompt-store';
 import { ServerRuntimeMonitor } from './server-runtime-monitor';
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
@@ -248,5 +249,52 @@ describe('ServerRuntimeMonitor boot crash during the startup Java scan', () => {
 		expect(startCalls()).toEqual([]);
 		expect(screen.queryByRole('dialog')).toBeNull();
 		expect(result.current.servers[0].status).toBe('offline');
+	});
+});
+
+describe('ServerRuntimeMonitor whitelist join prompts', () => {
+	const NOT_WHITELISTED =
+		'[12:00:01 INFO]: Disconnecting Steve (/10.0.0.2:51234): You are not whitelisted on this server!';
+	const state = { pid: 1, startedAt: null, exitCode: null, stderrTail: [], serverPort: null };
+
+	const mountWith = async (servers: Partial<Server>[]) => {
+		window.localStorage.setItem(STORAGE_KEY, JSON.stringify(servers));
+		mockInvoke('detect_java_runtimes', () => ({ runtimes: [], errors: [], scannedCandidates: 0 }));
+		mockInvoke('get_server_runtime', () => ({ state: 'online', stderrTail: [], sample: null }));
+		const { result } = renderHook(() => useServers(), { wrapper });
+		await waitFor(() => expect(result.current.isReady).toBe(true));
+		await waitFor(() => expect(listenMock).toHaveBeenCalledWith('server-output', expect.any(Function)));
+	};
+
+	afterEach(() => {
+		resetJoinPrompts();
+	});
+
+	it('turns a live not-whitelisted line into a prompt, and clears it when the server stops', async () => {
+		await mountWith([storedServer('a')]);
+
+		act(() => {
+			emitTauriEvent('server-output', { directory: 'C:/servers/a', stream: 'stdout', line: NOT_WHITELISTED });
+		});
+		expect(getJoinPrompts('C:/servers/a').map((prompt) => prompt.player)).toEqual(['Steve']);
+
+		act(() => {
+			emitTauriEvent('server-runtime-state', { ...state, directory: 'C:/servers/a', state: 'online' });
+		});
+		expect(getJoinPrompts('C:/servers/a')).toHaveLength(1);
+
+		act(() => {
+			emitTauriEvent('server-runtime-state', { ...state, directory: 'C:/servers/a', state: 'stopping' });
+		});
+		expect(getJoinPrompts('C:/servers/a')).toEqual([]);
+	});
+
+	it('records nothing for a server whose prompt is off', async () => {
+		await mountWith([{ ...storedServer('a'), whitelist_join_prompt: 'off' }]);
+
+		act(() => {
+			emitTauriEvent('server-output', { directory: 'C:/servers/a', stream: 'stdout', line: NOT_WHITELISTED });
+		});
+		expect(getJoinPrompts('C:/servers/a')).toEqual([]);
 	});
 });

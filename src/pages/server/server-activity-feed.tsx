@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { buildWhitelistAddCommand, type ActivityEvent, type ActivityEventKind, type ActivityTone } from '@/lib/console-events';
+import { dismissJoinPrompt } from '@/lib/join-prompt-store';
 import { cn, getErrorMessage } from '@/lib/utils';
 
 const KIND_ICONS: Record<ActivityEventKind, LucideIcon> = {
@@ -133,6 +134,8 @@ const ServerActivityFeed: React.FC<Props> = ({
 			try {
 				await invoke('send_server_command', { directory, command });
 				setWhitelisted((previous) => new Set(previous).add(player));
+				// The players panel's prompt for this player is handled too.
+				dismissJoinPrompt(directory, player);
 				toast.success(`Added ${player} to the whitelist. Ask them to join again.`);
 			} catch (error) {
 				toast.error(getErrorMessage(error, `Failed to add ${player} to the whitelist.`));
