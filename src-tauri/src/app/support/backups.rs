@@ -211,6 +211,11 @@ fn create_snapshot_from_sources(
         let _ = fs::remove_dir_all(&backup_dir);
         return Err(err);
     }
+    // Copied during a seamless-wake run, the configs hold the relay's internal
+    // port: the backup keeps the user's values instead.
+    if let Err(err) = super::user_values_in_copy(directory, &backup_dir) {
+        eprintln!("[Backup] Could not put the user's port settings into the backup: {err}");
+    }
 
     let contents = sources
         .iter()

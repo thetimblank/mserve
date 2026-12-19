@@ -149,7 +149,15 @@ pub(super) struct ServerRuntime {
     pub(super) host: String,
     /// Where the server accepts players; unspecified means every interface.
     pub(super) listen_ip: std::net::IpAddr,
+    /// The public port players join on. Behind the wake relay that is the
+    /// relay's port, and the server itself listens on `internal_port`.
     pub(super) server_port: u16,
+    /// The loopback port a relayed run's server listens on (seamless wake), or
+    /// `None` when the server holds `server_port` itself.
+    pub(super) internal_port: Option<u16>,
+    /// The seamless-wake relay holding `server_port` for this run, also while
+    /// the server sleeps. Dropping it lets go of the port.
+    pub(super) wake_relay: Option<support::WakeRelay>,
     pub(super) is_proxy: bool,
     /// Console commands that shut this server down; the first is the one mserve
     /// sends for a graceful stop (`stop` for game servers, `end`/`shutdown` for
@@ -200,6 +208,22 @@ pub(super) struct ServerRuntime {
 }
 
 impl ServerRuntime {
+    /// The port mserve probes, pings and reaches the server's game port on:
+    /// its internal port behind the relay, else the public one.
+    pub(super) fn backend_port(&self) -> u16 {
+        self.internal_port.unwrap_or(self.server_port)
+    }
+
+    /// Lets go of what holds a sleeping or relayed server's public port: the
+    /// sleep listener or the wake relay.
+    pub(super) fn release_port_holders(&mut self) {
+        if let Some(flag) = self.sleep_stop.take() {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        // Dropping the relay closes its socket.
+        self.wake_relay = None;
+    }
+
     /// Takes down what makes the server publicly reachable: the playit agent and
     /// the UPnP router mapping. Both tasks clean up after themselves on cancel.
     pub(super) fn stop_public_access(&mut self) {

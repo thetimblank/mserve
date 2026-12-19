@@ -4,7 +4,9 @@ use super::{Processes, PropertiesSave, lock_properties_save, read_current_proper
 use crate::app::commands::{
     SettingsSaveOutcome, apply_pending_before_save, rcon_managed_after_pending, run_blocking,
 };
-use crate::app::support::{apply_properties, check_managed_property, update_pending_settings};
+use crate::app::support::{
+    apply_properties, check_managed_property, update_pending_settings, user_view_of_properties,
+};
 use crate::app::{Deserialize, RuntimeState};
 use std::path::PathBuf;
 use tauri::State;
@@ -93,8 +95,11 @@ pub(super) fn apply_server_properties_blocking(
 
     match lock_properties_save(&payload.directory, processes)? {
         PropertiesSave::Stage => {
-            let current =
-                read_current_properties(&directory_path.join(super::SERVER_PROPERTIES_FILE_NAME))?;
+            // Compared with the user's values, not a relayed run's rewrite.
+            let current = user_view_of_properties(
+                &directory_path,
+                &read_current_properties(&directory_path.join(super::SERVER_PROPERTIES_FILE_NAME))?,
+            );
             let updates: Vec<(String, String)> = normalized
                 .into_iter()
                 .map(|(key, value)| (key.to_string(), value))

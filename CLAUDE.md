@@ -122,6 +122,11 @@ the **run-debug** skill.
   like the game port (`server-ip`, or all interfaces), so it is LAN-reachable and
   protected only by that password; mserve connects to the telemetry host (loopback
   by default, `server-ip` when pinned). Telemetry/commands ride RCON + Server-List-Ping.
+  Behind the seamless-wake relay (mserve.json `seamless_wake`) the server, RCON
+  included, listens on `127.0.0.1` and an internal port for the run, so mserve
+  connects there; the relay holds the public port (`ServerRuntime::backend_port`
+  vs. `port`). The rewrite is recorded in `.mserve-wake-relay.json` and put back at
+  run end, at the next start or app launch, and when the setting is turned off.
   Users can turn this off per server (Settings > Telemetry & RCON, mserve.json `rcon_enabled`):
   mserve then writes `enable-rcon=false` once and never provisions or connects again.
   The README's RCON table lists every feature that depends on it. Keep it current.

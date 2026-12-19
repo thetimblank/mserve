@@ -186,6 +186,8 @@ pub fn run() {
             get_server_upnp,
             set_server_rcon,
             get_server_rcon,
+            set_server_seamless_wake,
+            get_server_seamless_wake,
             get_pending_settings,
             discard_pending_settings,
             set_server_sleep_settings,
