@@ -6,6 +6,7 @@ import {
 	ChartColumnIncreasing,
 	Globe,
 	Home,
+	Network,
 	Package,
 	Plug,
 	Settings,
@@ -22,6 +23,7 @@ type ServerContentTabsProps = {
 
 const tabMeta: Record<ServerContentTab, { icon: React.ReactNode; label: string }> = {
 	overview: { icon: <Home />, label: 'Overview' },
+	network: { icon: <Network />, label: 'Network' },
 	statistics: { icon: <ChartColumnIncreasing />, label: 'Statistics' },
 	plugins: { icon: <Plug />, label: 'Plugins' },
 	mods: { icon: <Blocks />, label: 'Mods' },
@@ -37,6 +39,7 @@ const tabMeta: Record<ServerContentTab, { icon: React.ReactNode; label: string }
  */
 export const SERVER_TABS: ServerContentTab[] = [
 	'overview',
+	'network',
 	'settings',
 	'statistics',
 	'plugins',
@@ -56,6 +59,9 @@ export const getServerContentTabUrl = (serverId: string, tab: ServerContentTab) 
 export const getAvailableServerContentTabs = (providerKind?: string | null): ServerContentTab[] => {
 	const isAvailable = (tab: ServerContentTab): boolean => {
 		switch (tab) {
+			// Only a proxy fronts a network of backends.
+			case 'network':
+				return providerKind === 'proxy';
 			// Modded servers load mods, not plugins; everything else (except vanilla)
 			// gets the plugins tab.
 			case 'mods':
