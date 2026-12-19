@@ -13,7 +13,7 @@ import {
 	type MotdAlignment,
 	type MotdFormat,
 } from '@/lib/motd-format';
-import { MOTD_BACKGROUND_STYLE } from '@/lib/motd-background';
+import { MOTD_LETTER_SPACING, MOTD_WORD_SPACING } from './motd-editor/dom';
 import { lineHasBold } from './motd-editor/runs';
 import { getEditorLinesFromValue, SECTION_SIGN } from './motd-editor/serialize';
 import { clampRawSourceValue } from './motd-editor/source-clamp';
@@ -103,9 +103,10 @@ const MotdEditor: React.FC<MotdEditorProps> = ({
 	const applyAlignment = React.useCallback(
 		(alignment: MotdAlignment) => {
 			if (isLocked) return;
-			onChange(applyMotdAlignment(value, format, alignment));
+			// Only the row being edited moves. No caret yet means the first row.
+			onChange(applyMotdAlignment(value, format, alignment, sourceMode ? activeSourceLine : activeLine));
 		},
-		[format, isLocked, onChange, value],
+		[activeLine, activeSourceLine, format, isLocked, onChange, sourceMode, value],
 	);
 
 	const updateSourceLine = React.useCallback(
@@ -231,21 +232,26 @@ const MotdEditor: React.FC<MotdEditorProps> = ({
 				/>
 
 				<div
-					style={MOTD_BACKGROUND_STYLE}
 					className={cn(
-						'flex items-start gap-3 overflow-hidden rounded-lg border-2 p-2 text-[#aaaaaa] shadow-xs transition-colors focus-within:border-ring focus-within:ring-ring/50 focus-within:ring-[3px]',
+						'flex items-start gap-[6px] overflow-hidden rounded-lg border-2 bg-black p-2 text-[#aaaaaa] shadow-xs transition-colors focus-within:border-ring focus-within:ring-ring/50 focus-within:ring-[3px]',
 						isLocked && 'opacity-60',
 					)}>
 					{icon}
-					<div className='min-w-0 flex-1'>
+					{/* Vanilla's server-list entry at GUI scale 2: a 64px icon with the text 6px to its
+					    right. The name sits at +2px and the MOTD rows at +24px and +42px, each row 18px
+					    tall in a 16px font. The 528px width is the 264px line budget doubled. The
+					    remaining-characters hint sits just outside it so it never covers the text. */}
+					<div className='w-[528px] min-w-0 shrink'>
 						{title && (
-							<p className='truncate px-1.5 font-minecraft text-sm leading-6 text-white'>{title}</p>
+							<p className='mt-0.5 mb-1 h-[18px] truncate font-minecraft text-[16px] leading-[18px] text-white'>
+								{title}
+							</p>
 						)}
 						{(sourceMode ? sourceLines : richLines).map((_, lineIndex) => {
 							const stat = lineStats[lineIndex];
 							const remaining = Math.max(0, stat.max - stat.used);
 							const lineClassName = cn(
-								'min-h-6 rounded-sm py-0 pr-8 pl-1.5 text-sm leading-6 outline-none',
+								'h-[18px] rounded-none p-0 text-[16px] leading-[18px] outline-none',
 								isLocked ? 'cursor-not-allowed' : 'cursor-text',
 							);
 
@@ -271,6 +277,10 @@ const MotdEditor: React.FC<MotdEditorProps> = ({
 												'font-minecraft whitespace-pre-wrap empty:before:text-white/35 empty:before:content-[attr(data-placeholder)]',
 												activeLine === lineIndex && 'bg-white/[0.07]',
 											)}
+											style={{
+												letterSpacing: MOTD_LETTER_SPACING,
+												wordSpacing: MOTD_WORD_SPACING,
+											}}
 											onBeforeInput={handleBeforeInput}
 											onInput={handleRichInput}
 											onFocus={() => {
@@ -308,7 +318,7 @@ const MotdEditor: React.FC<MotdEditorProps> = ({
 									)}
 									{remaining <= REMAINING_HINT_THRESHOLD && (
 										<span
-											className='pointer-events-none absolute top-0 right-1.5 font-minecraft text-xs leading-6 text-[#ffaa00]'
+											className='pointer-events-none absolute top-0 left-full ml-1.5 font-minecraft text-xs leading-[18px] text-[#ffaa00]'
 											title={`${remaining} characters left on this line`}>
 											{remaining}
 										</span>
