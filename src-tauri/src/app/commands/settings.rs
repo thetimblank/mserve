@@ -1,5 +1,5 @@
 use super::super::support::{
-    disable_rcon, home_dir, is_rcon_managed, move_directory_with_fallback,
+    DEFAULT_SLEEP_MOTD, disable_rcon, home_dir, is_rcon_managed, move_directory_with_fallback,
     normalize_auto_backup_modes, normalize_backup_policy, normalize_backup_scope,
     normalize_custom_flags, normalize_provider, normalize_ram_mode, parse_mserve_top_level_object,
     patch_mserve_json, sanitize_mserve_value_config, server_key, swap_files,
@@ -117,6 +117,43 @@ pub(in crate::app) fn set_server_custom_flags(
         &directory_path,
         &[("custom_flags", json!(normalize_custom_flags(custom_flags)))],
     )
+}
+
+/// Saves just the sleep settings (`sleep_enabled`, `sleep_idle_minutes`,
+/// `sleep_motd`) to mserve.json, also while the server runs. The supervisor
+/// re-reads them on every poll and the wake listener when sleep starts, so a
+/// running server picks them up without a restart. A blank MOTD goes back to
+/// the default one.
+#[tauri::command]
+pub(in crate::app) fn set_server_sleep_settings(
+    directory: String,
+    sleep_enabled: bool,
+    sleep_idle_minutes: u32,
+    sleep_motd: String,
+) -> Result<(), String> {
+    let directory_path = managed_server_directory(&directory)?;
+    patch_mserve_json(
+        &directory_path,
+        &sleep_settings_updates(sleep_enabled, sleep_idle_minutes, &sleep_motd),
+    )
+}
+
+fn sleep_settings_updates(
+    sleep_enabled: bool,
+    sleep_idle_minutes: u32,
+    sleep_motd: &str,
+) -> [(&'static str, Value); 3] {
+    // Kept verbatim otherwise: leading spaces are the MOTD editor's alignment padding.
+    let motd = if sleep_motd.trim().is_empty() {
+        DEFAULT_SLEEP_MOTD
+    } else {
+        sleep_motd
+    };
+    [
+        ("sleep_enabled", json!(sleep_enabled)),
+        ("sleep_idle_minutes", json!(sleep_idle_minutes.max(1))),
+        ("sleep_motd", json!(motd)),
+    ]
 }
 
 /// Turns mserve's use of RCON on or off for a server (mserve.json
@@ -391,6 +428,39 @@ mod tests {
         set_server_rcon_blocking(dir.path(), false).unwrap();
         assert!(!dir.path().join("server.properties").exists());
         assert!(!is_rcon_managed(dir.path()));
+    }
+
+    #[test]
+    fn sleep_settings_save_only_their_fields_and_do_not_need_the_toggle() {
+        let dir = tempfile::tempdir().unwrap();
+        let directory = dir.path().to_string_lossy().to_string();
+        fs::write(
+            dir.path().join("mserve.json"),
+            r#"{"id":"srv","ram":4.0,"sleep_enabled":false}"#,
+        )
+        .unwrap();
+
+        // Idle time and MOTD save with auto-sleep off.
+        set_server_sleep_settings(directory.clone(), false, 30, "  Napping".to_string()).unwrap();
+        let config = get_runtime_config(dir.path()).unwrap();
+        assert!(!config.sleep_enabled);
+        assert_eq!(config.sleep_idle_minutes, Some(30));
+        assert_eq!(config.sleep_motd.as_deref(), Some("  Napping"));
+        assert_eq!(config.ram, Some(4.0));
+
+        // Idle time never drops below a minute; a blank MOTD is the default one.
+        set_server_sleep_settings(directory, true, 0, "   ".to_string()).unwrap();
+        let config = get_runtime_config(dir.path()).unwrap();
+        assert!(config.sleep_enabled);
+        assert_eq!(config.sleep_idle_minutes, Some(1));
+        assert_eq!(config.sleep_motd.as_deref(), Some(DEFAULT_SLEEP_MOTD));
+    }
+
+    #[test]
+    fn sleep_settings_need_a_managed_server() {
+        let dir = tempfile::tempdir().unwrap();
+        let directory = dir.path().to_string_lossy().to_string();
+        assert!(set_server_sleep_settings(directory, true, 5, "x".to_string()).is_err());
     }
 
     #[test]
