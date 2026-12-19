@@ -130,6 +130,33 @@ describe('ServerStatus glyph', () => {
 		}
 	});
 
+	const moon = (root: ParentNode) =>
+		root.querySelector<SVGCircleElement>('[data-slot="server-status-moon"]');
+
+	it('draws no glow or halo in any state', async () => {
+		const { container, rerender } = render(view(makeServer('offline')));
+		for (const status of ALL_STATUSES) {
+			rerender(view(makeServer(status, 19.9)));
+			await waitFor(() => expect(exposedLabels(container)).toEqual([LABELS[status]]));
+			expect(container.querySelector('radialGradient')).toBeNull();
+			expect(container.querySelector('.status-breathe')).toBeNull();
+		}
+	});
+
+	it('draws only the ring while online, with no inner circle', () => {
+		const { container } = render(view(makeServer('online', 19.9)));
+		expect(moon(container)).toHaveAttribute('r', '0');
+	});
+
+	it('shows the crescent only while sleeping', async () => {
+		motionSetting.reduced = true;
+		const { container, rerender } = render(view(makeServer('online')));
+		rerender(view(makeServer('sleeping')));
+		await waitFor(() => expect(moon(container)).toHaveAttribute('r', '30'));
+		rerender(view(makeServer('offline')));
+		await waitFor(() => expect(moon(container)).toHaveAttribute('r', '0'));
+	});
+
 	it('jumps to a readable resting shape without spinning when motion is reduced', async () => {
 		motionSetting.reduced = true;
 		const { container, rerender } = render(view(makeServer('offline')));
@@ -141,7 +168,5 @@ describe('ServerStatus glyph', () => {
 			await new Promise((resolve) => setTimeout(resolve, 150));
 		});
 		expect(ring(container)!.style.transform).toBe(before);
-		expect(container.querySelector('.status-breathe')).not.toBeNull();
-		expect(container.querySelector('.status-breathe')!.parentElement).toHaveAttribute('opacity', '0');
 	});
 });
