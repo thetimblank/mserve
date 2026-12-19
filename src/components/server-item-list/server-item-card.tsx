@@ -47,6 +47,8 @@ type ServerItemCardProps = {
 	isBusy: boolean;
 	onToggleActive: (item: Item) => void;
 	onExport: (item: Item) => void;
+	/** Name of the folder an export lands in, shown on the Export button. */
+	exportFolderName: string;
 	onUninstall: (item: Item) => void;
 	onDelete: (item: Item) => void;
 };
@@ -60,6 +62,7 @@ export const ServerItemCard: React.FC<ServerItemCardProps> = ({
 	isBusy,
 	onToggleActive,
 	onExport,
+	exportFolderName,
 	onUninstall,
 	onDelete,
 }) => (
@@ -111,7 +114,7 @@ export const ServerItemCard: React.FC<ServerItemCardProps> = ({
 					disabled={disabled || isBusy}
 					onClick={() => onExport(item)}>
 					<Upload />
-					Export
+					Export to {exportFolderName}
 				</Button>
 			)}
 			{item.activated ? (

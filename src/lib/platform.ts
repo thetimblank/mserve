@@ -11,10 +11,12 @@ export const examplePaths = isWindows
 			serverJar: 'C:\\servers\\server-1.21.11.jar',
 			javaExecutable: 'C:\\Program Files\\Java\\jdk-25\\bin\\java.exe',
 			serversRoot: 'C:\\Users\\you\\mserve\\servers',
+			exportFolder: 'C:\\Users\\you\\Downloads',
 		}
 	: {
 			serverDirectory: '/home/you/servers/MyServer',
 			serverJar: '/home/you/servers/server-1.21.11.jar',
 			javaExecutable: '/usr/lib/jvm/jdk-25/bin/java',
 			serversRoot: '/home/you/mserve/servers',
+			exportFolder: '/home/you/Downloads',
 		};
