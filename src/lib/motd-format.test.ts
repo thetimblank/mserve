@@ -162,7 +162,11 @@ describe('MiniMessage preview closing tags', () => {
 			{ text: 'b', bold: true, italic: true },
 			{ text: 'c', bold: false, italic: true },
 		]);
-		expect(runStyles('<bold>a<italic>b</bold>c')[2]).toEqual({ text: 'c', bold: false, italic: false });
+		expect(runStyles('<bold>a<italic>b</bold>c')[2]).toEqual({
+			text: 'c',
+			bold: false,
+			italic: false,
+		});
 	});
 
 	it('maps named and British-spelled colors', () => {
@@ -180,7 +184,15 @@ describe('MiniMessage tags left open on line 1', () => {
 
 	it('carry into line 2 of the preview', () => {
 		expect(lineTwo('<red><bold>Hello\nWorld')).toEqual([
-			{ text: 'World', style: { ...baseMotdStyle(), color: '#ff5555', colorToken: 'red', bold: true } },
+			{
+				text: 'World',
+				style: {
+					...baseMotdStyle(),
+					color: '#ff5555',
+					colorToken: 'red',
+					bold: true,
+				},
+			},
 		]);
 		expect(lineTwo('<red>Hello<newline>World')[0].style.color).toBe('#ff5555');
 		expect(lineTwo('<rainbow>Hello\nWorld')[0].effect?.type).toBe('rainbow');
@@ -198,18 +210,70 @@ describe('MiniMessage tags left open on line 1', () => {
 
 	it('count toward the width and padding of line 2 when aligning', () => {
 		// Line 2 is 5 bold glyphs (35px), padded with bold spaces (5px): 114.5 / 5.
-		expect(applyMotdAlignment('<bold>Hello\nWorld', 'minimessage', 'center').split('\n')[1]).toBe(
+		expect(applyMotdAlignment('<bold>Hello\nWorld', 'minimessage', 'center', 1).split('\n')[1]).toBe(
 			`${' '.repeat(22)}World`,
 		);
 		// Closed on line 1: 5 normal glyphs (30px), normal spaces (4px): 117 / 4.
-		expect(applyMotdAlignment('<bold>Hello</bold>\nWorld', 'minimessage', 'center').split('\n')[1]).toBe(
-			`${' '.repeat(29)}World`,
-		);
+		expect(
+			applyMotdAlignment('<bold>Hello</bold>\nWorld', 'minimessage', 'center', 1).split('\n')[1],
+		).toBe(`${' '.repeat(29)}World`);
 	});
 
 	it('leave legacy line 2 starting from the base style', () => {
 		const value = `${SECTION}c${SECTION}lHello\nWorld`;
 		expect(parseMotdPreviewLines(value, 'legacy')[1][0].style).toEqual(baseMotdStyle());
-		expect(applyMotdAlignment(value, 'legacy', 'center').split('\n')[1]).toBe(`${' '.repeat(29)}World`);
+		expect(applyMotdAlignment(value, 'legacy', 'center', 1).split('\n')[1]).toBe(
+			`${' '.repeat(29)}World`,
+		);
+	});
+});
+
+describe('aligning only the active line', () => {
+	it('pads line 1 and leaves line 2 as written when the caret is on line 1', () => {
+		const [first, second] = applyMotdAlignment('Hello\nWorld', 'minimessage', 'center', 0).split('\n');
+		expect(first).toBe(`${' '.repeat(29)}Hello`);
+		expect(second).toBe('World');
+	});
+
+	it('pads line 2 and leaves line 1 as written when the caret is on line 2', () => {
+		const [first, second] = applyMotdAlignment('Hello\nWorld', 'minimessage', 'right', 1).split('\n');
+		expect(first).toBe('Hello');
+		expect(second).toBe(`${' '.repeat(58)}World`);
+	});
+
+	it('aligns the first line when no line is given', () => {
+		const [first, second] = applyMotdAlignment('Hello\nWorld', 'minimessage', 'center').split('\n');
+		expect(first.startsWith(' ')).toBe(true);
+		expect(second).toBe('World');
+	});
+
+	it('keeps an already aligned other line untouched', () => {
+		const indented = `${' '.repeat(10)}World`;
+		const aligned = applyMotdAlignment(`Hello\n${indented}`, 'minimessage', 'center', 0);
+		expect(aligned.split('\n')[1]).toBe(indented);
+	});
+
+	it('re-aligns a line from its trimmed text', () => {
+		const once = applyMotdAlignment('Hello\nWorld', 'minimessage', 'right', 0);
+		expect(applyMotdAlignment(once, 'minimessage', 'left', 0)).toBe('Hello\nWorld');
+	});
+
+	it('still measures line 2 with the bold it inherits from line 1', () => {
+		const [, second] = applyMotdAlignment('<bold>Hello\nWorld', 'minimessage', 'center', 1).split('\n');
+		expect(second).toBe(`${' '.repeat(22)}World`);
+	});
+
+	it('keeps the properties escape on an aligned first line only', () => {
+		const first = applyMotdAlignment('hi\nthere', 'legacy', 'center', 0).split('\n');
+		expect(first[0].startsWith('\\ ')).toBe(true);
+		expect(first[1]).toBe('there');
+		const second = applyMotdAlignment('hi\nthere', 'legacy', 'center', 1).split('\n');
+		expect(second[0]).toBe('hi');
+		expect(second[1].startsWith(' ')).toBe(true);
+		expect(second[1].startsWith('\\')).toBe(false);
+	});
+
+	it('returns the value unchanged for a missing line', () => {
+		expect(applyMotdAlignment('Hello', 'minimessage', 'center', 1)).toBe('Hello');
 	});
 });

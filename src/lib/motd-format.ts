@@ -79,9 +79,7 @@ export const getEditableMotdValue = (value: string, format: MotdFormat) => {
 	// a literal `\n` escape; turn that back into a real newline for editing. The
 	// leading alignment backslash is preserved so the source editor can show it.
 	// The `§r` that getStoredMotdValue puts before the break is dropped again.
-	const withNewlines = decodeLegacyMotdText(value)
-		.replace(/\\n/g, '\n')
-		.replace(LINE_BREAK_RESET, '\n');
+	const withNewlines = decodeLegacyMotdText(value).replace(/\\n/g, '\n').replace(LINE_BREAK_RESET, '\n');
 	return clampMotdLines(withNewlines);
 };
 
@@ -111,18 +109,30 @@ export const getStoredLiteralMotdValue = (value: string) => {
 	return [stripMotdAlignmentEscape(firstLine), ...rest].join('\n');
 };
 
-export const applyMotdAlignment = (value: string, format: MotdFormat, alignment: MotdAlignment) => {
-	const trimmedLines = clampMotdLines(value)
-		.split('\n')
-		.map((line, index) =>
-			(format === 'legacy' && index === 0 ? stripMotdAlignmentEscape(line) : line).replace(/^[ \t]+/, ''),
-		);
-	// Parsed together because line 2 can inherit bold from line 1. The space in
-	// front of each line shows how wide its padding spaces will be.
+/**
+ * Aligns one line of the MOTD (the first by default) by padding it with spaces.
+ * The other line is returned as written.
+ */
+export const applyMotdAlignment = (
+	value: string,
+	format: MotdFormat,
+	alignment: MotdAlignment,
+	activeLine = 0,
+) => {
+	const lines = clampMotdLines(value).split('\n');
+	if (activeLine < 0 || activeLine >= lines.length) return lines.join('\n');
+
+	const trimmedLines = lines.map((line, index) =>
+		(format === 'legacy' && index === 0 ? stripMotdAlignmentEscape(line) : line).replace(/^[ \t]+/, ''),
+	);
+	// Both lines are parsed together because line 2 can inherit bold from line 1.
+	// The space in front of each line shows how wide its padding spaces will be.
 	const previewLines = parseMotdPreviewLines(trimmedLines.map((line) => ` ${line}`).join('\n'), format);
 
-	return trimmedLines
-		.map((trimmedLine, index) => {
+	return lines
+		.map((line, index) => {
+			if (index !== activeLine) return line;
+			const trimmedLine = trimmedLines[index];
 			if (!trimmedLine) return '';
 
 			// Pad with spaces by pixel width, not character count, so short text can be
