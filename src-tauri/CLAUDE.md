@@ -48,7 +48,8 @@ src/app/
 │   │                     verify/discard_downloaded_jar (+ server-jar-download-progress event)
 │   ├── networks.rs       networks.json + per-server network file (Velocity forwarding)
 │   ├── settings.rs       update_server_settings / backup settings, Java + custom flags,
-│   │                     default servers root, set/get_server_rcon (RCON opt-out)
+│   │                     default servers root, set/get_server_rcon (RCON opt-out),
+│   │                     set_server_sleep_settings (saves while the server runs)
 │   ├── backups.rs        create/restore/delete/lock backups, apply retention
 │   ├── items.rs          plugin/world/datapack scan, toggle, delete; items/ holds export,
 │   │                     upload and world replacement, plus storage.rs (get_disk_space:
@@ -80,7 +81,9 @@ src/app/
     │                      shared connection per run (RconSession, on ServerRuntime::rcon)
     ├── players.rs         `list` + keepInventory over RCON, ops/whitelist lookup (players panel)
     ├── mc_protocol.rs     Minecraft VarInt/String codec, handshake + status packets
-    ├── sleep_listener.rs  sleep-mode wake listener (holds the port, answers pings, wakes on join)
+    ├── sleep_listener.rs  sleep-mode wake listener (holds the port, answers pings with the sleeping MOTD
+    │                      and server-icon.png as favicon, wakes on join); SleepSettings re-reads the
+    │                      sleep fields of mserve.json (supervisor every poll, listener as sleep starts)
     ├── content_meta.rs    .mserve-content.json provenance sidecar for installed content
     ├── start_times.rs     learned start time (spawn → online, last 5 starts) in the
     │                      .mserve-start-times.json sidecar: the wake kick's "about N seconds"

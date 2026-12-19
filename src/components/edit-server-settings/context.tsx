@@ -24,11 +24,17 @@ import { useAutoRamPlan } from '@/hooks/use-auto-ram-plan';
 import { type DownloadedJarSelection } from '@/components/jar-browser/jar-download-modal';
 import { getErrorMessage } from '@/lib/utils';
 
-/** What saving `form` would write, so two forms that save the same compare equal. */
+/**
+ * What saving `form` would write, so two forms that save the same compare equal.
+ * The sleep fields are left out: the Sleep section saves them on its own (also
+ * while the server runs), so changing them never marks this form unsaved or
+ * resets edits made elsewhere on it.
+ */
 const settingsFormKey = (directory: string, form: ServerSettingsForm) => {
 	const payload = buildUpdateServerSettingsPayload(directory, form);
 	payload.new_directory = resolveNewDirectory(payload, directory);
-	return JSON.stringify(payload);
+	const { sleep_enabled, sleep_idle_minutes, sleep_motd, ...saved } = payload;
+	return JSON.stringify(saved);
 };
 
 type EditServerSettingsContextValue = {
@@ -54,6 +60,8 @@ type EditServerSettingsContextValue = {
 	effectiveJavaRuntimeLabel: string | null;
 	settingsError: string | null;
 	isFormLocked: boolean;
+	/** The page is busy with something else (an action on the server): nothing may be edited. */
+	isBusy: boolean;
 	isSaving: boolean;
 	isOffline: boolean;
 	onManualSync?: () => void;
@@ -367,6 +375,7 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 		effectiveJavaRuntimeLabel,
 		settingsError,
 		isFormLocked,
+		isBusy: Boolean(disabled),
 		isSaving,
 		isOffline,
 		onManualSync,

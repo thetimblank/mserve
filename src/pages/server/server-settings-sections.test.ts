@@ -85,4 +85,8 @@ describe('LOCKED_SECTION_IDS', () => {
 		expect(LOCKED_SECTION_IDS.has('telemetry-rcon')).toBe(true);
 		expect(LOCKED_SECTION_IDS.has('network')).toBe(false);
 	});
+
+	it('leaves Sleep Mode editable while the server runs, since it saves on its own', () => {
+		expect(LOCKED_SECTION_IDS.has('sleep')).toBe(false);
+	});
 });
