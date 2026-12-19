@@ -61,17 +61,17 @@ Wave 5 (Toybox):                   U19 → (U20 · U21) → U22 → U23
 | U3 | `fix/modrinth-filter-dismiss` | S | D4 | none | [x] #136 |
 | U4 | `chore/ui-polish-batch` | S | A4, B1, D3, D6 | none | [x] #138 |
 | U5 | `feat/wizard-jar-reuse` | S/M | A1 | none | [x] #141 |
-| U6 | `feat/java-runtime-labels` | M | A2 | none | [~] #153 |
-| U7 | `feat/ram-soft-cap` | S/M | A3 | none | [~] #151 |
-| U8 | `feat/wizard-connect-slide` | M | A5 | none | [~] #154 |
-| U9 | `feat/server-status-transitions` | M | C1 | none | [~] #152 |
-| U10 | `feat/settings-regroup` | M | C8, C9 | none | [ ] |
-| U11 | `feat/motd-editor-fixes` | S/M | C5 | none | [ ] |
-| U12 | `feat/server-list-motd-everywhere` | M/L | C3, C4, C10 | U10, U11 | [ ] |
-| U13 | `feat/sleep-mode-editable` | M | C6, C7 | U11 | [ ] |
-| U14 | `feat/player-list-tables` | L | C11 | U10 | [ ] |
-| U15a | `feat/pending-settings` | L | C2 | U10, U12, U13 | [ ] |
-| U15b | `feat/pending-config-files` | L | C2 | U14, U15a | [ ] |
+| U6 | `feat/java-runtime-labels` | M | A2 | none | [x] #153 |
+| U7 | `feat/ram-soft-cap` | S/M | A3 | none | [x] #151 |
+| U8 | `feat/wizard-connect-slide` | M | A5 | none | [x] #154 |
+| U9 | `feat/server-status-transitions` | M | C1 | none | [x] #152, #157 |
+| U10 | `feat/settings-regroup` | M | C8, C9 | none | [x] #161 |
+| U11 | `feat/motd-editor-fixes` | S/M | C5 | none | [x] #160 |
+| U12 | `feat/server-list-motd-everywhere` | M/L | C3, C4, C10 | U10, U11 | [x] #167 |
+| U13 | `feat/sleep-mode-editable` | M | C6, C7 | U11 | [x] #165 |
+| U14 | `feat/player-list-tables` | L | C11 | U10 | [x] #166 |
+| U15a | `feat/pending-settings` | L | C2 | U10, U12, U13 | [x] #169 |
+| U15b | `feat/pending-config-files` | L | C2 | U14, U15a | [~] #171 |
 | U16 | `feat/export-folder` | S/M | D5 | none | [ ] |
 | U17 | `feat/ban-ip-and-join-prompt` | M/L | B4, B5 (Ban-IP) | U1 | [ ] |
 | U18 | `feat/proxy-network-tab` | M | E1 | U4 | [ ] |
