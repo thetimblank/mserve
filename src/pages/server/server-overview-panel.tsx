@@ -199,7 +199,7 @@ const ServerOverviewPanel: React.FC<Props> = ({
 			<CardContent className='flex flex-col gap-6'>
 				<TunnelSetupPrompt tunnel={tunnel} />
 				<div className='flex items-center gap-x-8 gap-y-4'>
-					<ServerStatus server={server} size='xl' />
+					<ServerStatus server={server} size='xl' className='self-start' />
 					<div className='flex flex-col gap-2 flex-1 w-full'>
 						<div className='flex flex-wrap gap-2 w-full'>
 							{canStopStatus(server.status) && (
