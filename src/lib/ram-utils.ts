@@ -82,3 +82,22 @@ export const resolveRamSliderMaxGb = (systemMemoryGb: number | null, windows: bo
 	if (windows) return Math.max(1, systemMemoryGb - WINDOWS_RESERVED_GB);
 	return Math.max(10, systemMemoryGb);
 };
+
+/** Largest slider top a Standard user gets before choosing "Allow more". */
+export const RAM_SOFT_CAP_GB = 16;
+/** Memory a Standard user's slider leaves free for the rest of the PC. */
+const RAM_SOFT_CAP_RESERVED_GB = 4;
+/** The soft cap never drops below this, so tiny PCs still get a usable range. */
+const RAM_SOFT_CAP_FLOOR_GB = 1;
+
+/**
+ * Top of the slider for Standard users until they unlock the full range:
+ * `min(16, hardMax, system − 4)` GB. Never below 1 GB (or `hardMax` when that is
+ * lower), so a small PC keeps a usable slider. Equals `hardMax` while the system
+ * memory is still unknown.
+ */
+export const resolveRamSoftMaxGb = (systemMemoryGb: number | null, hardMaxGb: number): number => {
+	if (systemMemoryGb === null) return Math.min(RAM_SOFT_CAP_GB, hardMaxGb);
+	const soft = Math.min(RAM_SOFT_CAP_GB, hardMaxGb, systemMemoryGb - RAM_SOFT_CAP_RESERVED_GB);
+	return Math.min(hardMaxGb, Math.max(RAM_SOFT_CAP_FLOOR_GB, soft));
+};
