@@ -857,3 +857,11 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: the server side follows from the code. What the client shows (ping "?" or an error, possibly a flaky entry) was not run. Found by reading while implementing U24 (#145).
 - Suggested test: a fake client sends handshake(1) + Status Request + Ping (8-byte payload) and gets exactly one Status Response, then a Pong (id 0x01) with the same payload, then a clean close.
 - Status: open
+
+## BUG-106 [low] [likely] Turning Auto-restart off in the Backups tab doesn't apply to the run in progress
+- Where: src-tauri/src/app/commands/settings.rs (update_server_backup_settings), src-tauri/src/app/commands/runtime/start.rs:124 (reservation.auto_restart), src-tauri/src/app/support/supervisor/run_end.rs:142 (outcome.auto_restart)
+- What happens: the Backups tab saves `auto_restart` straight to mserve.json while the server runs, and reports success. The run copied the value into its runtime at start, and the run-end check reads only that copy, so a crash later in the same run still auto-restarts (or, turned on mid-run, doesn't). The main settings form stages the same field as Pending since U15a (#169), so the two places now disagree on when the change takes effect.
+- Trigger: start a server with Auto-restart on, turn it off in the Backups tab, then crash the server (or kill the JVM).
+- How to confirm: follows from the code; not run. Reported by the U15a agent while implementing #169.
+- Suggested test: start a fake-server run with `auto_restart: true`, call `update_server_backup_settings` with `auto_restart: false`, end the run unrequested after it was online, and assert no restart is scheduled. The fix is either updating the live runtime's `auto_restart` on save, or routing the field through pending settings like the main form.
+- Status: open
