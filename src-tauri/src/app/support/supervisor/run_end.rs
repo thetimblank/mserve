@@ -124,6 +124,8 @@ pub(super) fn read_runtime(
                         server_id: runtime.server_id.clone(),
                         server_port: runtime.server_port,
                         motd: runtime.sleep_motd.clone(),
+                        // Read from server-icon.png as the listener starts.
+                        favicon: None,
                         java_executable: runtime.java_executable.clone(),
                         generation,
                     };
