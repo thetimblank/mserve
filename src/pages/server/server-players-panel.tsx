@@ -9,10 +9,10 @@ import {
 	LogOut,
 	Megaphone,
 	Moon,
+	Globe,
 	Save,
 	Shield,
 	ShieldCheck,
-	ShieldMinus,
 	ShieldOff,
 	Sun,
 	User,
@@ -52,18 +52,26 @@ import {
 	GAME_MODE_LABELS,
 	buildBroadcastCommand,
 	buildKeepInventoryCommand,
+	buildBannedEntries,
 	buildPlayerActionCommand,
 	buildWorldActionCommand,
 	describePlayerAction,
 	describeWorldAction,
 	isPlayerActionAvailable,
 	supportsModernCommands,
+	type BannedEntry,
 	type OnlinePlayer,
 	type PlayerAction,
 	type WorldAction,
 } from '@/lib/player-actions';
+import { buildWhitelistAddCommand } from '@/lib/console-events';
+import { dismissJoinPrompt, useJoinPrompts } from '@/lib/join-prompt-store';
+import { normalizeWhitelistJoinPrompt, type WhitelistJoinPrompt } from '@/lib/join-prompts';
 import { cn, getErrorMessage } from '@/lib/utils';
 import { useOnlinePlayers } from './hooks/use-online-players';
+import { BannedList } from './banned-list';
+import { JoinPromptList } from './join-prompt-list';
+import { getServerContentTabUrl } from './server-content-tabs';
 
 // ops.json / whitelist.json are written a moment after the command runs.
 const REFRESH_AFTER_ACTION_MS = 1000;
@@ -73,9 +81,10 @@ type PlayerRowProps = {
 	modernCommands: boolean;
 	disabled: boolean;
 	onAction: (action: PlayerAction, player: string) => void;
+	onBanIp: (player: string) => void;
 };
 
-const PlayerRow: React.FC<PlayerRowProps> = ({ player, modernCommands, disabled, onAction }) => {
+const PlayerRow: React.FC<PlayerRowProps> = ({ player, modernCommands, disabled, onAction, onBanIp }) => {
 	const run = (action: PlayerAction) => () => onAction(action, player.name);
 	const available = (kind: PlayerAction['kind']) => isPlayerActionAvailable(kind, modernCommands);
 
@@ -148,6 +157,9 @@ const PlayerRow: React.FC<PlayerRowProps> = ({ player, modernCommands, disabled,
 					<DropdownMenuItem variant='destructive' onSelect={run({ kind: 'ban' })}>
 						<Ban /> Ban
 					</DropdownMenuItem>
+					<DropdownMenuItem variant='destructive' onSelect={() => onBanIp(player.name)}>
+						<Globe /> Ban IP
+					</DropdownMenuItem>
 				</DropdownMenuContent>
 			</DropdownMenu>
 		</li>
@@ -163,6 +175,10 @@ const WORLD_BUTTONS: { action: WorldAction; label: string; icon: React.ReactNode
 
 type Props = {
 	directory: string;
+	/** For the link to the whitelist.json settings page. */
+	serverId: string;
+	/** mserve.json `whitelist_join_prompt`; unset reads as `until-handled`. */
+	whitelistJoinPrompt?: WhitelistJoinPrompt;
 	/** The server's Minecraft version, to hide commands it doesn't know. */
 	minecraftVersion: string | null;
 	/** The live player count from telemetry; a change refreshes the list. */
@@ -174,15 +190,26 @@ type Props = {
 
 /**
  * The overview's players panel (every experience tier): who is online, a
- * menu of quick actions per player, who is banned (with Unban), and a row of
- * world actions. Shown for an online game server (proxies have no player list
+ * menu of quick actions per player, who tried to join without being on the
+ * whitelist, who is banned by name or IP (with Unban), and a row of world
+ * actions. Shown for an online game server (proxies have no player list
  * here). Every command is built by `lib/player-actions.ts`, which refuses
  * unsafe names and text.
  */
-const ServerPlayersPanel: React.FC<Props> = ({ directory, minecraftVersion, playersOnline, isBusy, className }) => {
+const ServerPlayersPanel: React.FC<Props> = ({
+	directory,
+	serverId,
+	whitelistJoinPrompt,
+	minecraftVersion,
+	playersOnline,
+	isBusy,
+	className,
+}) => {
 	const { data, error, refresh } = useOnlinePlayers({ directory, enabled: true, playersOnline });
+	const joinPrompts = useJoinPrompts(directory, normalizeWhitelistJoinPrompt(whitelistJoinPrompt));
 	const [isSending, setIsSending] = React.useState(false);
 	const [banTarget, setBanTarget] = React.useState<string | null>(null);
+	const [banIpTarget, setBanIpTarget] = React.useState<string | null>(null);
 	const [broadcast, setBroadcast] = React.useState('');
 	const [keepInventory, setKeepInventory] = React.useState<boolean | null>(null);
 	const modernCommands = supportsModernCommands(minecraftVersion);
@@ -234,6 +261,55 @@ const ServerPlayersPanel: React.FC<Props> = ({ directory, minecraftVersion, play
 		setBanTarget(null);
 	};
 
+	// Ban IP and unban IP go through their own commands: the backend notes who an
+	// IP ban was for (`.mserve-ip-bans.json`), so the Banned list can name them.
+	const runIpBanCommand = React.useCallback(
+		async (run: () => Promise<void>, failure: string) => {
+			setIsSending(true);
+			try {
+				await run();
+				window.setTimeout(refresh, REFRESH_AFTER_ACTION_MS);
+			} catch (err) {
+				toast.error(getErrorMessage(err, failure));
+			} finally {
+				setIsSending(false);
+			}
+		},
+		[refresh],
+	);
+
+	const handleConfirmBanIp = () => {
+		const player = banIpTarget;
+		setBanIpTarget(null);
+		if (!player) return;
+		void runIpBanCommand(async () => {
+			const added = await invoke<string[] | null>('ban_player_ip', { directory, player });
+			if (added && added.length > 0) {
+				toast.success(`Banned ${player}'s IP address.`);
+			} else {
+				// Already banned, or the server took the command without a reply.
+				toast.info(`Sent the IP ban for ${player}, but no new IP ban showed up. Their address may already be banned.`);
+			}
+		}, `Could not ban ${player}'s IP address.`);
+	};
+
+	const handleUnban = (entry: BannedEntry) => {
+		if (entry.kind === 'player') {
+			handlePlayerAction({ kind: 'pardon' }, entry.name);
+			return;
+		}
+		void runIpBanCommand(async () => {
+			await invoke('pardon_player_ip', { directory, ip: entry.ip });
+			toast.success(entry.name ? `Unbanned ${entry.name}'s IP address.` : 'Unbanned the IP address.');
+		}, 'Could not unban the IP address.');
+	};
+
+	const handleAddJoinPromptToWhitelist = async (player: string) => {
+		if (await send(buildWhitelistAddCommand(player), `Added ${player} to the whitelist. Ask them to join again.`)) {
+			dismissJoinPrompt(directory, player);
+		}
+	};
+
 	const handleBroadcast = async (event: React.FormEvent) => {
 		event.preventDefault();
 		const command = buildBroadcastCommand(broadcast);
@@ -254,7 +330,7 @@ const ServerPlayersPanel: React.FC<Props> = ({ directory, minecraftVersion, play
 	};
 
 	const players = data?.players ?? [];
-	const banned = data?.banned ?? [];
+	const banned = React.useMemo(() => buildBannedEntries(data?.banned, data?.ipBans), [data]);
 
 	return (
 		<section
@@ -270,6 +346,15 @@ const ServerPlayersPanel: React.FC<Props> = ({ directory, minecraftVersion, play
 					</span>
 				)}
 			</div>
+
+			<JoinPromptList
+				prompts={joinPrompts.prompts}
+				now={joinPrompts.now}
+				whitelistUrl={`${getServerContentTabUrl(serverId, 'settings')}#whitelist-json`}
+				disabled={disabled}
+				onAdd={(player) => void handleAddJoinPromptToWhitelist(player)}
+				onDismiss={(player) => dismissJoinPrompt(directory, player)}
+			/>
 
 			<div className='px-6'>
 				{!data ? (
@@ -291,35 +376,14 @@ const ServerPlayersPanel: React.FC<Props> = ({ directory, minecraftVersion, play
 								modernCommands={modernCommands}
 								disabled={disabled}
 								onAction={handlePlayerAction}
+								onBanIp={setBanIpTarget}
 							/>
 						))}
 					</ul>
 				)}
 			</div>
 
-			{banned.length > 0 && (
-				<div className='border-t-2 px-6 py-3 dark:border-background/60'>
-					<h3 className='text-xs font-semibold uppercase tracking-wide text-muted-foreground'>Banned</h3>
-					<ul className='max-h-48 divide-y overflow-y-auto app-scroll-area'>
-						{banned.map((name) => (
-							<li key={name} className='flex items-center gap-3 py-2'>
-								<span className='flex size-7 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground [&_svg]:size-4'>
-									<Ban />
-								</span>
-								<p className='min-w-0 flex-1 truncate text-sm font-medium'>{name}</p>
-								<Button
-									variant='secondary'
-									size='sm'
-									disabled={disabled}
-									onClick={() => handlePlayerAction({ kind: 'pardon' }, name)}>
-									<ShieldMinus />
-									Unban
-								</Button>
-							</li>
-						))}
-					</ul>
-				</div>
-			)}
+			<BannedList entries={banned} disabled={disabled} onUnban={handleUnban} />
 
 			<div className='mt-auto flex flex-col gap-3 border-t-2 px-6 py-4 dark:border-background/60'>
 				<h3 className='text-xs font-semibold uppercase tracking-wide text-muted-foreground'>World</h3>
@@ -378,6 +442,25 @@ const ServerPlayersPanel: React.FC<Props> = ({ directory, minecraftVersion, play
 						<AlertDialogCancel>Cancel</AlertDialogCancel>
 						<AlertDialogAction variant='destructive' onClick={handleConfirmBan}>
 							Ban
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+
+			<AlertDialog open={banIpTarget !== null} onOpenChange={(open) => !open && setBanIpTarget(null)}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Ban {banIpTarget}'s IP address?</AlertDialogTitle>
+						<AlertDialogDescription>
+							They are kicked, and no one can join from their IP address until you unban it. That
+							includes other players who share it, such as people on the same home network. IP bans
+							are listed in this panel with an Unban button.
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogAction variant='destructive' onClick={handleConfirmBanIp}>
+							Ban IP
 						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>

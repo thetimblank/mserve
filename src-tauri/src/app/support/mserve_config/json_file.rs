@@ -103,11 +103,12 @@ pub(in crate::app) fn synced_mserve_json_value(config: &SyncedMserveConfig) -> s
         "upnp_enabled": config.upnp_enabled,
         "rcon_enabled": config.rcon_enabled,
         "hosting_choice": config.hosting_choice,
+        "whitelist_join_prompt": config.whitelist_join_prompt,
     })
 }
 
 /// Every top-level key this version of mserve reads and writes.
-const MSERVE_JSON_KEYS: [&str; 27] = [
+const MSERVE_JSON_KEYS: [&str; 28] = [
     "id",
     "file",
     "ram",
@@ -135,6 +136,7 @@ const MSERVE_JSON_KEYS: [&str; 27] = [
     "upnp_enabled",
     "rcon_enabled",
     "hosting_choice",
+    "whitelist_join_prompt",
 ];
 
 /// Top-level entries this version doesn't know, such as a key a newer mserve

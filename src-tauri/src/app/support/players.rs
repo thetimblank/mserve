@@ -2,8 +2,9 @@
 //! for who is online, plus the `keepInventory` game rule so the panel's toggle
 //! shows the real value. `ops.json` / `whitelist.json` mark who is already an
 //! operator or whitelisted, so the panel only offers the actions that apply,
-//! and `banned-players.json` lists who can be unbanned.
+//! and `banned-players.json` + `banned-ips.json` list who can be unbanned.
 
+use super::ip_bans::{IpBan, read_ip_bans};
 use super::rcon::{RconClient, RconSession};
 use serde::Serialize;
 use std::collections::HashSet;
@@ -39,6 +40,8 @@ pub(in crate::app) struct OnlinePlayers {
     pub keep_inventory_rule: Option<String>,
     /// Banned player names, as `banned-players.json` spells them.
     pub banned: Vec<String>,
+    /// The addresses in `banned-ips.json`, named where mserve made the ban.
+    pub ip_bans: Vec<IpBan>,
 }
 
 /// The parsed reply of a `list` command.
@@ -214,6 +217,7 @@ pub(in crate::app) fn query_online_players(
         keep_inventory: keep_inventory.as_ref().map(|(value, _)| *value),
         keep_inventory_rule: keep_inventory.map(|(_, rule)| rule),
         banned: read_listed_names_in_order(&directory.join("banned-players.json")),
+        ip_bans: read_ip_bans(directory),
     })
 }
 
@@ -352,6 +356,16 @@ mod tests {
             r#"[{"uuid":"uuid-3","name":"Griefer_1","reason":"Banned by an operator."}]"#,
         )
         .unwrap();
+        std::fs::write(
+            directory.path().join("banned-ips.json"),
+            r#"[{"ip":"10.0.0.1","source":"Server"},{"ip":"10.0.0.2","source":"Server"}]"#,
+        )
+        .unwrap();
+        std::fs::write(
+            directory.path().join(".mserve-ip-bans.json"),
+            r#"{"bans":{"10.0.0.2":{"name":"Alex"}}}"#,
+        )
+        .unwrap();
 
         let result = query_online_players(&session_for(&server), directory.path()).unwrap();
 
@@ -377,6 +391,24 @@ mod tests {
             Some("keep_inventory")
         );
         assert_eq!(result.banned, vec!["Griefer_1".to_string()]);
+        assert_eq!(
+            result.ip_bans,
+            vec![
+                IpBan {
+                    ip: "10.0.0.1".to_string(),
+                    name: None,
+                },
+                IpBan {
+                    ip: "10.0.0.2".to_string(),
+                    name: Some("Alex".to_string()),
+                },
+            ]
+        );
+        let json = serde_json::to_value(&result).unwrap();
+        assert_eq!(
+            json["ipBans"],
+            serde_json::json!([{ "ip": "10.0.0.1" }, { "ip": "10.0.0.2", "name": "Alex" }])
+        );
     }
 
     #[test]

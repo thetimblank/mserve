@@ -6,6 +6,7 @@ import { createProvider } from '@/lib/server-provider';
 import { hasLocalStorage, readStoredJson, writeStoredString } from '@/lib/local-storage';
 import { getErrorMessage } from '@/lib/utils';
 import { normalizeBackupPolicy, normalizeBackupScope, normalizeRamMode } from '@/lib/mserve-schema';
+import { normalizeWhitelistJoinPrompt } from '@/lib/join-prompts';
 import {
 	mergeStatsPatch,
 	normalizeServer,
@@ -74,6 +75,8 @@ const hasSyncedConfigChanged = (server: Server, config: SyncedMserveConfig): boo
 		server.sleep_enabled !== config.sleep_enabled ||
 		server.sleep_idle_minutes !== config.sleep_idle_minutes ||
 		server.sleep_motd !== config.sleep_motd ||
+		normalizeWhitelistJoinPrompt(server.whitelist_join_prompt) !==
+			normalizeWhitelistJoinPrompt(config.whitelist_join_prompt) ||
 		(server.java_installation ?? '') !== (config.java_installation ?? '') ||
 		!sameStringList(server.auto_backup, config.auto_backup) ||
 		!sameStringList(server.custom_flags, config.custom_flags) ||

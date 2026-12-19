@@ -2,12 +2,12 @@
 
 use super::{read_existing_config, resolve_sleep_idle_minutes, resolve_sleep_motd};
 use crate::app::support::{
-    RAM_MODE_AUTO, default_backup_policy, default_backup_scope, default_provider_for_file,
-    default_synced_config, default_telemetry_host, default_telemetry_port, forget_pending_mserve,
-    generate_server_id, has_required_mserve_json_fields, normalize_auto_backup_modes,
-    normalize_custom_flags, normalize_provider, normalize_ram_mode, parse_mserve_top_level_object,
-    resolve_repair_file, sanitize_mserve_value_config, synced_mserve_json_string,
-    write_synced_mserve_json,
+    RAM_MODE_AUTO, WHITELIST_JOIN_PROMPT_UNTIL_HANDLED, default_backup_policy,
+    default_backup_scope, default_provider_for_file, default_synced_config, default_telemetry_host,
+    default_telemetry_port, forget_pending_mserve, generate_server_id,
+    has_required_mserve_json_fields, normalize_auto_backup_modes, normalize_custom_flags,
+    normalize_provider, normalize_ram_mode, parse_mserve_top_level_object, resolve_repair_file,
+    sanitize_mserve_value_config, synced_mserve_json_string, write_synced_mserve_json,
 };
 use crate::app::{RepairMserveJsonPayload, SyncMserveJsonResult, SyncedMserveConfig};
 use std::fs;
@@ -202,6 +202,10 @@ pub(in crate::app) fn repair_server_mserve_json(
         hosting_choice: existing
             .as_ref()
             .and_then(|config| config.hosting_choice.clone()),
+        whitelist_join_prompt: existing.as_ref().map_or_else(
+            || WHITELIST_JOIN_PROMPT_UNTIL_HANDLED.to_string(),
+            |config| config.whitelist_join_prompt.clone(),
+        ),
     };
 
     write_synced_mserve_json(&directory_path, &config)?;

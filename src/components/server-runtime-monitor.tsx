@@ -8,7 +8,9 @@
  *  - `server-telemetry`: keeps dashboard/network stats fresh, and feeds the
  *    low-TPS / high-memory alerts (`lib/telemetry-alert-store`) for every
  *    server, open or not.
- *  - `server-output`: only used to flag why a boot failed.
+ *  - `server-output`: flags why a boot failed, and feeds the players panel's
+ *    "tried to join (not whitelisted)" prompts (`lib/join-prompt-store`) for
+ *    every server, open or not.
  *  - `server-backups-changed`: rescans a server's backups after an automatic
  *    backup (for every server, open or not).
  *  - on mount / when servers change: a one-shot `get_server_runtime` snapshot per
@@ -37,6 +39,8 @@ import { getErrorMessage, stripAnsi } from '@/lib/utils';
 import { setServerJavaInstallation } from '@/lib/java-runtime-service';
 import { scanServerContents } from '@/lib/server-contents';
 import { noteServerTelemetry, resetTelemetryTracker } from '@/lib/telemetry-alert-store';
+import { clearJoinPrompts, noteJoinPromptLine } from '@/lib/join-prompt-store';
+import { normalizeWhitelistJoinPrompt } from '@/lib/join-prompts';
 import {
 	cancelBootRecovery,
 	createStartRecovery,
@@ -263,8 +267,8 @@ export const ServerRuntimeMonitor: React.FC = () => {
 		};
 	}, [updateServerStats]);
 
-	// Activity feed alerts, tracked for every server (claimed or not) so they
-	// don't depend on what the server's page currently shows.
+	// Activity feed alerts and whitelist join prompts, tracked for every server
+	// (claimed or not) so they don't depend on what the server's page shows.
 	React.useEffect(() => {
 		let active = true;
 		const unlisteners: UnlistenFn[] = [];
@@ -288,7 +292,25 @@ export const ServerRuntimeMonitor: React.FC = () => {
 		);
 		keep(
 			listen<ServerRuntimeStateEvent>('server-runtime-state', (event) => {
-				if (active && event.payload.state !== 'online') resetTelemetryTracker(event.payload.directory);
+				if (!active) return;
+				const { directory, state } = event.payload;
+				if (state !== 'online') resetTelemetryTracker(directory);
+				// A stop, crash or sleep ends the attempts; a running server keeps them.
+				if (state !== 'online' && state !== 'running-external') clearJoinPrompts(directory);
+			}),
+		);
+		keep(
+			listen<ServerOutputEvent>('server-output', (event) => {
+				if (!active) return;
+				const { directory, stream, line } = event.payload;
+				if (stream !== 'stdout' && stream !== 'stderr') return;
+				const server = serversRef.current.find((item) => item.directory === directory);
+				if (!server) return;
+				noteJoinPromptLine(
+					directory,
+					`[${stream}] ${stripAnsi(line).trim()}`,
+					normalizeWhitelistJoinPrompt(server.whitelist_join_prompt),
+				);
 			}),
 		);
 

@@ -170,6 +170,8 @@ pub fn run() {
             run_in_background,
             send_server_command,
             get_online_players,
+            ban_player_ip,
+            pardon_player_ip,
             get_server_runtime,
             get_server_telemetry_history,
             scan_server_contents,
@@ -187,6 +189,7 @@ pub fn run() {
             get_pending_settings,
             discard_pending_settings,
             set_server_sleep_settings,
+            set_server_whitelist_join_prompt,
             check_upnp,
             complete_startup,
             confirm_close

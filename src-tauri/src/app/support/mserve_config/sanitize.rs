@@ -5,7 +5,8 @@ use super::{
     DEFAULT_SLEEP_IDLE_MINUTES, DEFAULT_SLEEP_MOTD, DEFAULT_STORAGE_LIMIT_GB, default_auto_backup,
     default_synced_config, find_first_jar_file_name, generate_server_id, normalize_auto_backup,
     normalize_backup_policy, normalize_backup_scope, normalize_hosting_choice,
-    sanitize_custom_flags, sanitize_telemetry_host, sanitize_telemetry_port,
+    normalize_whitelist_join_prompt, sanitize_custom_flags, sanitize_telemetry_host,
+    sanitize_telemetry_port,
 };
 use crate::app::SyncedMserveConfig;
 use crate::app::support::{RAM_MODE_MANUAL, normalize_ram_mode};
@@ -210,6 +211,11 @@ pub(in crate::app) fn sanitize_mserve_value_config(
             .get("hosting_choice")
             .and_then(|value| value.as_str()),
     );
+    config.whitelist_join_prompt = normalize_whitelist_join_prompt(
+        object
+            .get("whitelist_join_prompt")
+            .and_then(|value| value.as_str()),
+    );
 
     config
 }
@@ -266,6 +272,25 @@ mod tests {
         assert!(!config.tunnel_enabled);
         assert!(config.tunnel_id.is_none());
         assert!(config.tunnel_address.is_none());
+    }
+
+    #[test]
+    fn whitelist_join_prompt_round_trips_and_older_files_get_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = sanitize_mserve_value_config(dir.path(), &serde_json::Map::new());
+        assert_eq!(config.whitelist_join_prompt, "until-handled");
+        assert_eq!(
+            default_synced_config(dir.path()).whitelist_join_prompt,
+            "until-handled"
+        );
+
+        let object = json!({ "whitelist_join_prompt": "auto-hide" });
+        let config = sanitize_mserve_value_config(dir.path(), object.as_object().unwrap());
+        assert_eq!(config.whitelist_join_prompt, "auto-hide");
+        assert_eq!(
+            synced_mserve_json_value(&config)["whitelist_join_prompt"],
+            json!("auto-hide")
+        );
     }
 
     #[test]
