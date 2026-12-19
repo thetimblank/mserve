@@ -65,6 +65,8 @@ export interface UserData {
 	dashboard_background: boolean;
 	java_installation_default: string;
 	servers_root_path: string;
+	/** Where exported worlds go. `null` = the OS Downloads folder. */
+	export_folder: string | null;
 	/** How much of the app to show. Gate UI through `useExperience()`, not this field. */
 	experience_level: ExperienceLevel;
 	suppress_close_warning: boolean;
@@ -157,6 +159,7 @@ const createDefaultUserData = (): UserData => {
 		dashboard_background: false,
 		java_installation_default: '',
 		servers_root_path: '',
+		export_folder: null,
 		experience_level: DEFAULT_EXPERIENCE_LEVEL,
 		suppress_close_warning: false,
 		auto_check_server_updates: true,
@@ -184,6 +187,7 @@ const normalizeUserData = (user: Partial<UserData> | null | undefined): UserData
 		// to Automatic so resolution picks a real, compatible runtime.
 		java_installation_default: normalizeJavaDefault(user?.java_installation_default),
 		servers_root_path: toTrimmedString(user?.servers_root_path),
+		export_folder: toTrimmedString(user?.export_folder) || null,
 		experience_level: normalizeExperienceLevel(user?.experience_level),
 		suppress_close_warning: user?.suppress_close_warning ?? false,
 		auto_check_server_updates: user?.auto_check_server_updates ?? true,
@@ -299,6 +303,9 @@ export const useUser = () => {
  */
 export const useReducedMotionSetting = () =>
 	React.useContext(UserContext)?.user.accessibility.reduced_motion ?? false;
+
+/** The user's export folder (`null` = Downloads), or `null` outside a `UserProvider`. */
+export const useExportFolderSetting = () => React.useContext(UserContext)?.user.export_folder ?? null;
 
 export type Experience = {
 	level: ExperienceLevel;

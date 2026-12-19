@@ -1,8 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { Plug } from 'lucide-react';
+import { Toaster } from 'sonner';
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
+import { UserProvider } from '@/data/user';
 import { openMenu } from '@/test/radix-menu';
 import type { ServerContentItem } from '@/data/servers';
 import ServerItemList from './server-item-list';
@@ -152,6 +155,84 @@ describe('ServerItemList', () => {
 		await waitFor(() =>
 			expect(invoke).toHaveBeenCalledWith('open_server_path', { path: 'C:/servers/test/worlds/survival' }),
 		);
+	});
+
+	describe('world export', () => {
+		const worldProps = {
+			type: 'world' as const,
+			title: 'Worlds',
+			items: [{ name: 'survival', file: 'survival', activated: true, size: 10 }],
+		};
+
+		const renderWorlds = (stored: object, props: Partial<React.ComponentProps<typeof ServerItemList>> = {}) => {
+			localStorage.setItem('mserve.user.v1', JSON.stringify(stored));
+			return render(
+				<UserProvider>
+					<Toaster />
+					<ServerItemList
+						icon={<Plug />}
+						serverDirectory='C:/servers/test'
+						searchPlaceholder='Search worlds'
+						emptyLabel='No worlds yet'
+						{...worldProps}
+						{...props}
+					/>
+				</UserProvider>,
+			);
+		};
+
+		beforeEach(() => {
+			vi.mocked(invoke).mockReset();
+		});
+
+		afterEach(() => {
+			localStorage.clear();
+		});
+
+		it('names the chosen folder on the button and exports there', async () => {
+			vi.mocked(invoke).mockResolvedValue({ path: 'D:\\Backups\\survival.zip' });
+			renderWorlds({ export_folder: 'D:\\Backups\\' });
+
+			fireEvent.click(await screen.findByRole('button', { name: 'Export to Backups' }));
+
+			await waitFor(() =>
+				expect(invoke).toHaveBeenCalledWith('export_server_world', {
+					payload: { directory: 'C:/servers/test', itemType: 'world', file: 'survival' },
+					exportDir: 'D:\\Backups\\',
+				}),
+			);
+			expect(await screen.findByText('survival has been exported to D:\\Backups\\survival.zip')).toBeInTheDocument();
+			fireEvent.click(screen.getByRole('button', { name: 'Show in folder' }));
+			expect(revealItemInDir).toHaveBeenCalledWith('D:\\Backups\\survival.zip');
+		});
+
+		it('says Downloads and sends no folder before one is chosen', async () => {
+			vi.mocked(invoke).mockResolvedValue({ path: 'C:/Users/you/Downloads/survival.zip' });
+			renderWorlds({});
+
+			fireEvent.click(await screen.findByRole('button', { name: 'Export to Downloads' }));
+
+			await waitFor(() =>
+				expect(invoke).toHaveBeenCalledWith('export_server_world', {
+					payload: { directory: 'C:/servers/test', itemType: 'world', file: 'survival' },
+					exportDir: null,
+				}),
+			);
+		});
+
+		it('links a missing custom folder to the setting', async () => {
+			const onOpenExportSettings = vi.fn();
+			vi.mocked(invoke).mockRejectedValue(
+				'The export folder does not exist: D:\\gone. Choose another one in Settings.',
+			);
+			renderWorlds({ export_folder: 'D:\\gone' }, { onOpenExportSettings });
+
+			fireEvent.click(await screen.findByRole('button', { name: 'Export to gone' }));
+
+			expect(await screen.findByText(/The export folder does not exist/)).toBeInTheDocument();
+			fireEvent.click(screen.getByRole('button', { name: 'Open settings' }));
+			expect(onOpenExportSettings).toHaveBeenCalledTimes(1);
+		});
 	});
 
 	describe('world upload', () => {

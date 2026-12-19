@@ -1,4 +1,5 @@
-import { RotateCcw, Trash } from 'lucide-react';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { FolderOpen, RotateCcw, Trash } from 'lucide-react';
 import * as React from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -7,6 +8,8 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '
 import { useUser } from '@/data/user';
 import { getDefaultServersRootPath } from '@/lib/server-root-path';
 import { examplePaths } from '@/lib/platform';
+import { getDefaultExportDir } from '@/lib/export-folder';
+import { getErrorMessage } from '@/lib/utils';
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -51,6 +54,54 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 			active = false;
 		};
 	}, []);
+
+	const [defaultExportDir, setDefaultExportDir] = React.useState('');
+	const [exportFolderDraft, setExportFolderDraft] = React.useState(user.export_folder ?? '');
+
+	React.useEffect(() => {
+		setExportFolderDraft(user.export_folder ?? '');
+	}, [user.export_folder]);
+
+	React.useEffect(() => {
+		let active = true;
+		getDefaultExportDir()
+			.then((path) => active && setDefaultExportDir(path))
+			.catch(() => active && setDefaultExportDir(''));
+		return () => {
+			active = false;
+		};
+	}, []);
+
+	// Autosaves on blur. Empty means the Downloads folder.
+	const commitExportFolder = () => {
+		const normalized = exportFolderDraft.trim();
+		if (normalized !== (user.export_folder ?? '')) {
+			updateUserField('export_folder', normalized || null);
+		}
+		setExportFolderDraft(normalized);
+	};
+
+	const handleBrowseExportFolder = async () => {
+		try {
+			const selected = await openDialog({
+				directory: true,
+				multiple: false,
+				title: 'Choose export folder',
+				defaultPath: user.export_folder ?? (defaultExportDir || undefined),
+			});
+			if (typeof selected === 'string') {
+				updateUserField('export_folder', selected.trim() || null);
+				setExportFolderDraft(selected.trim());
+			}
+		} catch (err) {
+			toast.error(getErrorMessage(err, 'Could not open directory picker.'));
+		}
+	};
+
+	const handleResetExportFolder = () => {
+		updateUserField('export_folder', null);
+		setExportFolderDraft('');
+	};
 
 	// Autosaves on blur. Empty input reverts to the last saved value.
 	const commitServersRootPath = () => {
@@ -103,6 +154,41 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 							aria-label='Reset to default'
 							onClick={handleResetServersRootPath}
 							disabled={isRootPathDefault}>
+							<RotateCcw />
+						</InputGroupButton>
+					</InputGroupAddon>
+				</InputGroup>
+			</SettingsRow>
+
+			<SettingsRow
+				title='Export folder'
+				htmlFor='settings-export-folder'
+				description='Saved automatically. Exported worlds are saved here. Leave empty to use your Downloads folder.'>
+				<InputGroup>
+					<InputGroupInput
+						id='settings-export-folder'
+						className='font-mono'
+						placeholder={defaultExportDir || examplePaths.exportFolder}
+						value={exportFolderDraft}
+						onChange={(event) => setExportFolderDraft(event.target.value)}
+						onBlur={commitExportFolder}
+					/>
+					<InputGroupAddon align='inline-end'>
+						<InputGroupButton
+							type='button'
+							variant='ghost'
+							size='icon-xs'
+							aria-label='Browse for export folder'
+							onClick={() => void handleBrowseExportFolder()}>
+							<FolderOpen />
+						</InputGroupButton>
+						<InputGroupButton
+							type='button'
+							variant='ghost'
+							size='icon-xs'
+							aria-label='Reset to Downloads'
+							onClick={handleResetExportFolder}
+							disabled={!user.export_folder && !exportFolderDraft}>
 							<RotateCcw />
 						</InputGroupButton>
 					</InputGroupAddon>
