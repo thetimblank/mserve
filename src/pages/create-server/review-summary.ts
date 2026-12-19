@@ -1,4 +1,5 @@
 import { formatDurationLong } from '@/lib/duration-utils';
+import type { HostingChoice } from '@/lib/hosting-choice';
 import type { AutoBackupMode } from '@/lib/mserve-schema';
 
 /**
@@ -13,4 +14,18 @@ export const describeAutoBackup = (modes: readonly AutoBackupMode[], intervalMin
 	if (parts.length === 0) return 'Off';
 	const line = parts.join(', ');
 	return line.charAt(0).toUpperCase() + line.slice(1);
+};
+
+/** The connect slide's pick as one line for the Review slide. */
+export const describeHostingChoice = (choice: HostingChoice | null, upnpAutoForward: boolean) => {
+	switch (choice) {
+		case 'tunnel':
+			return 'Tunnel (playit.gg)';
+		case 'port-forward':
+			return upnpAutoForward ? 'Port forwarding (mserve tries UPnP)' : 'Port forwarding (set up by hand)';
+		case 'local':
+			return 'Only my network';
+		default:
+			return '(not set)';
+	}
 };

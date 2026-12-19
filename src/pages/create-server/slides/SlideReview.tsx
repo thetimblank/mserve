@@ -8,7 +8,7 @@ import {
 	getCreateServerStepSlides,
 } from '../create-server-flow';
 import { useCreateServer } from '../CreateServerContext';
-import { describeAutoBackup } from '../review-summary';
+import { describeAutoBackup, describeHostingChoice } from '../review-summary';
 import SlideShell from './SlideShell';
 import { Container } from '@/components/ui/container';
 import { formatRamLabel } from '@/lib/ram-utils';
@@ -26,6 +26,8 @@ const SlideReview: React.FC = () => {
 		createServer,
 		modpack,
 		modpackInstallProgress,
+		hostingChoice,
+		upnpAutoForward,
 	} = useCreateServer();
 	const visibleStepSlides = getCreateServerStepSlides(form.provider);
 	const showBackups = visibleStepSlides.some((step) => step === CREATE_SERVER_SLIDE_INDEX.backups);
@@ -113,6 +115,10 @@ const SlideReview: React.FC = () => {
 							<p>{form.storage_limit} GB</p>
 						</div>
 					)}
+				</div>
+				<div>
+					<p className='text-sm text-muted-foreground'>How others connect</p>
+					<p>{describeHostingChoice(hostingChoice, upnpAutoForward)}</p>
 				</div>
 				{isSubmitting && modpackInstallProgress && (
 					<div className='space-y-2 rounded-md border-2 p-3'>

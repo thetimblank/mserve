@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { HostingChoice } from '@/lib/hosting-choice';
 import { requestMserveRepair } from '@/lib/mserve-repair-controller';
 import {
 	createDefaultMserveForm,
@@ -22,6 +23,8 @@ export type SyncedMserveConfig = Omit<MserveJsonProps, 'java_installation'> & {
 	upnp_enabled: boolean;
 	/** Whether mserve manages RCON (on unless turned off in the server's RCON settings). */
 	rcon_enabled: boolean;
+	/** How the user said others will connect; `null` for a server mserve didn't create. */
+	hosting_choice: HostingChoice | null;
 };
 
 /** Payload for the `initialize_server` command (create flow). */
@@ -44,6 +47,8 @@ export type InitServerPayload = {
 	java_installation: string;
 	custom_flags: string[];
 	provider: Provider;
+	/** The wizard's "How will others connect?" answer, stored in mserve.json. */
+	hosting_choice?: HostingChoice;
 };
 
 /** Result of the `initialize_server` / `import_server` commands. */

@@ -34,6 +34,9 @@ pub(super) struct ServerTunnelInfo {
     pub(super) address: Option<String>,
     /// "online" | "offline" | "disabled"
     pub(super) status: String,
+    /// mserve.json `hosting_choice` ("tunnel" | "port-forward" | "local"), or
+    /// `None` for a server without one. Drives the "finish tunnel setup" prompt.
+    pub(super) hosting_choice: Option<String>,
 }
 
 /// The authoritative lifecycle of a server, owned by the backend supervisor and

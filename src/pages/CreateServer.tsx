@@ -6,6 +6,7 @@ import { useCreateServer } from './create-server/CreateServerContext';
 import { CREATE_SERVER_SLIDE_INDEX, parseCreateServerPreset } from './create-server/create-server-flow';
 import SlideAutoRestart from './create-server/slides/SlideAutoRestart';
 import SlideBackups from './create-server/slides/SlideBackups';
+import SlideConnect from './create-server/slides/SlideConnect';
 import SlideDirectory from './create-server/slides/SlideDirectory';
 import SlideDone from './create-server/slides/SlideDone';
 import SlideIntro from './create-server/slides/SlideIntro';
@@ -65,6 +66,7 @@ const CreateServerContent: React.FC = () => {
 		<SlideRam key='ram' />,
 		<SlideAutoRestart key='auto-restart' />,
 		<SlideBackups key='backups' />,
+		<SlideConnect key='connect' />,
 		<SlideReview key='review' />,
 		<SlideDone key='done' />,
 	];

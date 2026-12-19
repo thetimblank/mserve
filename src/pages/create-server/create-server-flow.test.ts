@@ -21,22 +21,46 @@ describe('create server flow', () => {
 	});
 
 	it('counts provider and version as separate steps', () => {
-		expect(getCreateServerStepSlides(null)).toHaveLength(7);
+		expect(getCreateServerStepSlides(null)).toHaveLength(8);
 		expect(getCreateServerCurrentStep(SLIDE.provider, null)).toBe(2);
 		expect(getCreateServerCurrentStep(SLIDE.version, null)).toBe(3);
 	});
 
-	it('goes from backups straight to review (the EULA is a checkbox there)', () => {
-		expect(getCreateServerNextSlide(SLIDE.backups, null)).toBe(SLIDE.review);
-		expect(getCreateServerPreviousSlide(SLIDE.review, null)).toBe(SLIDE.backups);
+	it('asks how others connect between backups and review (the EULA is a checkbox there)', () => {
+		expect(getCreateServerStepSlides(createProvider('paper'))).toEqual([
+			SLIDE.directory,
+			SLIDE.provider,
+			SLIDE.version,
+			SLIDE.ram,
+			SLIDE.autoRestart,
+			SLIDE.backups,
+			SLIDE.connect,
+			SLIDE.review,
+		]);
+		expect(getCreateServerNextSlide(SLIDE.backups, null)).toBe(SLIDE.connect);
+		expect(getCreateServerNextSlide(SLIDE.connect, null)).toBe(SLIDE.review);
+		expect(getCreateServerPreviousSlide(SLIDE.review, null)).toBe(SLIDE.connect);
+		expect(getCreateServerPreviousSlide(SLIDE.connect, null)).toBe(SLIDE.backups);
 		expect(getCreateServerNextSlide(SLIDE.review, null)).toBe(SLIDE.done);
+		expect(getCreateServerCurrentStep(SLIDE.connect, null)).toBe(7);
 	});
 
-	it('skips backups for proxies', () => {
+	it('skips backups for proxies but still asks how others connect', () => {
 		const velocity = createProvider('velocity');
-		expect(getCreateServerStepSlides(velocity)).toHaveLength(6);
-		expect(getCreateServerNextSlide(SLIDE.autoRestart, velocity)).toBe(SLIDE.review);
-		expect(getCreateServerPreviousSlide(SLIDE.review, velocity)).toBe(SLIDE.autoRestart);
+		expect(getCreateServerStepSlides(velocity)).toEqual([
+			SLIDE.directory,
+			SLIDE.provider,
+			SLIDE.version,
+			SLIDE.ram,
+			SLIDE.autoRestart,
+			SLIDE.connect,
+			SLIDE.review,
+		]);
+		expect(getCreateServerNextSlide(SLIDE.autoRestart, velocity)).toBe(SLIDE.connect);
+		expect(getCreateServerNextSlide(SLIDE.connect, velocity)).toBe(SLIDE.review);
+		expect(getCreateServerPreviousSlide(SLIDE.review, velocity)).toBe(SLIDE.connect);
+		expect(getCreateServerPreviousSlide(SLIDE.connect, velocity)).toBe(SLIDE.autoRestart);
+		expect(getCreateServerCurrentStep(SLIDE.connect, velocity)).toBe(6);
 	});
 });
 

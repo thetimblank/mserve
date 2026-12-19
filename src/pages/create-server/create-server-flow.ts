@@ -9,8 +9,9 @@ export const CREATE_SERVER_SLIDE_INDEX = {
 	ram: 4,
 	autoRestart: 5,
 	backups: 6,
-	review: 7,
-	done: 8,
+	connect: 7,
+	review: 8,
+	done: 9,
 } as const;
 
 export type CreateServerSlideIndex =
@@ -23,6 +24,7 @@ const DEFAULT_STEP_SLIDES = [
 	CREATE_SERVER_SLIDE_INDEX.ram,
 	CREATE_SERVER_SLIDE_INDEX.autoRestart,
 	CREATE_SERVER_SLIDE_INDEX.backups,
+	CREATE_SERVER_SLIDE_INDEX.connect,
 	CREATE_SERVER_SLIDE_INDEX.review,
 ] as const;
 
@@ -32,6 +34,7 @@ const PROXY_STEP_SLIDES = [
 	CREATE_SERVER_SLIDE_INDEX.version,
 	CREATE_SERVER_SLIDE_INDEX.ram,
 	CREATE_SERVER_SLIDE_INDEX.autoRestart,
+	CREATE_SERVER_SLIDE_INDEX.connect,
 	CREATE_SERVER_SLIDE_INDEX.review,
 ] as const;
 

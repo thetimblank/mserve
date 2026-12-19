@@ -10,7 +10,10 @@ import { usePlayitAccount } from '@/hooks/use-playit-account';
 import type { Server } from '@/data/servers';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 
+import { isTunnelSetupPending } from '@/lib/hosting-choice';
+
 import { useServerTunnel, type ServerTunnel } from './hooks/use-server-tunnel';
+import { TunnelSetupPrompt } from './tunnel-setup-prompt';
 
 /**
  * The live state of an enabled tunnel: the public address (copyable) once it is
@@ -78,25 +81,29 @@ export const TunnelSettingsSection: React.FC<{ server: Server }> = ({ server }) 
 	const tunnel = useServerTunnel(server.directory);
 
 	return (
-		<>
+		<div className='space-y-4'>
+			<TunnelSetupPrompt tunnel={tunnel} account={account} />
 			{account.claimed === null ? (
 				<div className='flex items-center gap-2 text-sm text-muted-foreground'>
 					<Loader2 className='size-4 animate-spin' />
 					<span>Loading tunnel status...</span>
 				</div>
 			) : !account.claimed ? (
-				<Container className='space-y-3'>
-					<div className='space-y-1'>
-						<p className='font-semibold'>Connect a playit.gg account</p>
-						<p className='text-sm text-muted-foreground'>
-							Tunneling needs a free playit.gg account, connected once for this install. Set it up in{' '}
-							<Link to='/settings#tunnel' className='font-medium text-foreground underline underline-offset-4'>
-								Settings
-							</Link>
-							, then enable tunneling here.
-						</p>
-					</div>
-				</Container>
+				// A pending tunnel choice already shows its own link prompt above.
+				!isTunnelSetupPending(tunnel) && (
+					<Container className='space-y-3'>
+						<div className='space-y-1'>
+							<p className='font-semibold'>Connect a playit.gg account</p>
+							<p className='text-sm text-muted-foreground'>
+								Tunneling needs a free playit.gg account, connected once for this install. Set it up in{' '}
+								<Link to='/settings#tunnel' className='font-medium text-foreground underline underline-offset-4'>
+									Settings
+								</Link>
+								, then enable tunneling here.
+							</p>
+						</div>
+					</Container>
+				)
 			) : (
 				<SettingsRows>
 					<SettingsRow
@@ -117,6 +124,6 @@ export const TunnelSettingsSection: React.FC<{ server: Server }> = ({ server }) 
 					</SettingsRow>
 				</SettingsRows>
 			)}
-		</>
+		</div>
 	);
 };

@@ -274,3 +274,87 @@ describe('downloaded jar cleanup', () => {
 		expect(discards()).toEqual([['discard_downloaded_jar_file', { path: jarPath }]]);
 	});
 });
+
+describe('hosting choice on create', () => {
+	const jar = 'C:/jars/server.jar';
+
+	const createWith = async (setup: (wizard: ReturnType<typeof useCreateServer>) => void) => {
+		mockInvoke('validate_path', (args) =>
+			args?.path === jar
+				? { exists: true, isDirectory: false, isFile: true }
+				: { exists: false, isDirectory: false, isFile: false },
+		);
+		mockInvoke('initialize_server', () => ({
+			ok: true,
+			message: '',
+			id: 'server-1',
+			file: jar,
+			directory: 'C:/servers/Test',
+		}));
+		const { result } = renderHook(() => useCreateServer(), { wrapper });
+		await waitFor(() => expect(result.current.isResolvingServersRootPath).toBe(false));
+		act(() => {
+			result.current.setServerName('Test');
+			result.current.updateField('file', jar);
+			result.current.updateField(
+				'provider',
+				createProvider('vanilla', { file: jar, minecraft_version: '1.21.4', provider_version: '1.21.4' }),
+			);
+			result.current.updateField('auto_agree_eula', true);
+			setup(result.current);
+		});
+		await act(async () => {
+			await result.current.createServer();
+		});
+		return result;
+	};
+	const initPayload = () =>
+		invokeMock.mock.calls.find(([cmd]) => cmd === 'initialize_server')?.[1]?.payload as
+			| Record<string, unknown>
+			| undefined;
+
+	beforeEach(() => {
+		invokeMock.mockClear();
+		vi.mocked(toast.error).mockClear();
+	});
+
+	it('stores the choice in mserve.json and turns on UPnP for port forwarding', async () => {
+		const result = await createWith((wizard) => wizard.setHostingChoice('port-forward'));
+		expect(initPayload()).toMatchObject({ hosting_choice: 'port-forward' });
+		expect(invokeMock).toHaveBeenCalledWith('set_server_upnp', {
+			directory: 'C:/servers/Test',
+			enabled: true,
+		});
+		expect(result.current.createdServerId).toBe('server-1');
+	});
+
+	it('still creates the server when turning on UPnP fails', async () => {
+		mockInvoke('set_server_upnp', () => {
+			throw 'No router answered.';
+		});
+		const result = await createWith((wizard) => wizard.setHostingChoice('port-forward'));
+		expect(result.current.createdServerId).toBe('server-1');
+		expect(result.current.error).toBeNull();
+		expect(toast.error).toHaveBeenCalledTimes(1);
+	});
+
+	it('leaves the tunnel off without a linked playit.gg account', async () => {
+		mockInvoke('get_playit_status', () => ({ claimed: false }));
+		const result = await createWith((wizard) => wizard.setHostingChoice('tunnel'));
+		expect(initPayload()).toMatchObject({ hosting_choice: 'tunnel' });
+		expect(invokeMock.mock.calls.map(([cmd]) => cmd)).not.toContain('set_server_tunnel');
+		expect(result.current.createdServerId).toBe('server-1');
+	});
+
+	it('resets the choice with the draft', async () => {
+		const { result } = renderHook(() => useCreateServer(), { wrapper });
+		act(() => {
+			result.current.setHostingChoice('local');
+			result.current.setUpnpAutoForward(false);
+		});
+		expect(result.current.isDirty).toBe(true);
+		act(() => result.current.resetDraft());
+		expect(result.current.hostingChoice).toBeNull();
+		expect(result.current.upnpAutoForward).toBe(true);
+	});
+});
