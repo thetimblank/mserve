@@ -12,7 +12,7 @@ pub(super) struct JavaCandidate {
     pub(super) source: &'static str,
 }
 
-fn candidate_key(path: &Path) -> String {
+pub(super) fn candidate_key(path: &Path) -> String {
     let value = path.to_string_lossy().to_string();
 
     #[cfg(target_os = "windows")]

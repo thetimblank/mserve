@@ -2,10 +2,11 @@ import * as React from 'react';
 import { Check, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { buildJavaRuntimeLabels } from '@/lib/java-runtime-labels';
 import { chooseBestInstalledJava, isJavaCompatible, resolveJavaRequirement } from '@/lib/java-compatibility';
 import {
 	findJavaRuntimeByExecutablePath,
-	isJava32Bit,
 	resolveJavaRuntimeForRequirement,
 	type JavaRuntimeInfo,
 } from '@/lib/java-runtime-service';
@@ -76,6 +77,8 @@ const JavaRuntimeSelect: React.FC<JavaRuntimeSelectProps> = ({
 		[javaRuntimes, requirement],
 	);
 
+	const labels = React.useMemo(() => buildJavaRuntimeLabels(javaRuntimes), [javaRuntimes]);
+
 	const trimmed = value.trim();
 	const matchedRuntime = React.useMemo(
 		() => findJavaRuntimeByExecutablePath(trimmed, javaRuntimes),
@@ -117,13 +120,22 @@ const JavaRuntimeSelect: React.FC<JavaRuntimeSelectProps> = ({
 
 				{javaRuntimes.map((runtime) => {
 					const tone = toneFor(runtime);
+					const entry = labels.get(runtime.executablePath);
 					return (
 						<SelectItem key={runtime.executablePath} value={runtime.executablePath}>
-							<span className='flex items-center gap-2'>
-								<span>Java {runtime.majorVersion}</span>
-								{isJava32Bit(runtime) && <span className='text-xs text-muted-foreground'>32-bit</span>}
-								{tone && <CompatibilityTag tone={tone} />}
-							</span>
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<span className='flex items-center gap-2'>
+										<span>{entry?.label ?? `Java ${runtime.majorVersion}`}</span>
+										{tone && <CompatibilityTag tone={tone} />}
+									</span>
+								</TooltipTrigger>
+								<TooltipContent side='right' className='max-w-md break-all'>
+									{(entry?.tooltip ?? [runtime.executablePath]).map((line) => (
+										<div key={line}>{line}</div>
+									))}
+								</TooltipContent>
+							</Tooltip>
 						</SelectItem>
 					);
 				})}

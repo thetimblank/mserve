@@ -3,8 +3,8 @@ mod candidates;
 use super::super::support::no_window_command;
 use super::super::{JavaRuntimeDetectionResult, JavaRuntimeInfo};
 use super::run_blocking;
-use std::collections::HashSet;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 pub(in crate::app) use candidates::*;
@@ -75,10 +75,9 @@ fn parse_java_major(version: &str) -> Option<u32> {
 
 /// Fast path: read the `release` file shipped in every modern JDK/JRE instead of
 /// spawning `java -version`. The file lives at `<home>/release` where `<home>`
-/// is the parent of the `bin` directory and contains `JAVA_VERSION="…"` and
-/// `OS_ARCH="…"`.
-fn read_release_info(java_executable: &Path) -> Option<ReleaseInfo> {
-    let home = java_executable.parent()?.parent()?;
+/// is the parent of the `bin` directory and contains `JAVA_VERSION="…"`,
+/// `OS_ARCH="…"` and `IMPLEMENTOR="…"`.
+fn read_release_info(home: &Path) -> Option<ReleaseInfo> {
     let content = std::fs::read_to_string(home.join("release")).ok()?;
     Some(parse_release_file(&content))
 }
@@ -87,6 +86,7 @@ fn read_release_info(java_executable: &Path) -> Option<ReleaseInfo> {
 struct ReleaseInfo {
     version: Option<String>,
     arch: Option<String>,
+    vendor: Option<String>,
 }
 
 fn parse_release_file(content: &str) -> ReleaseInfo {
@@ -102,6 +102,9 @@ fn parse_release_file(content: &str) -> ReleaseInfo {
                 info.version = Some(value.to_string());
             }
             "OS_ARCH" if info.arch.is_none() => info.arch = normalize_java_arch(value),
+            "IMPLEMENTOR" if info.vendor.is_none() && !value.is_empty() => {
+                info.vendor = Some(value.to_string());
+            }
             _ => {}
         }
     }
@@ -180,8 +183,53 @@ fn version_via_command(candidate: &JavaCandidate) -> Result<String, String> {
     })
 }
 
-fn inspect_java_candidate(candidate: &JavaCandidate) -> Result<JavaRuntimeInfo, String> {
-    let release = read_release_info(&candidate.path).unwrap_or_default();
+/// The real Java home behind a launcher shim (Windows' `Common Files\Oracle\Java\javapath`
+/// holds stubs, not an install, so there is no `release` file next to them). Asks
+/// the JVM itself via `-XshowSettings:property`, which prints `java.home`.
+fn java_home_via_command(java_executable: &Path) -> Option<PathBuf> {
+    let output = no_window_command(java_executable)
+        .args(["-XshowSettings:property", "-version"])
+        .output()
+        .ok()?;
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    parse_java_home_property(&combined)
+}
+
+fn parse_java_home_property(output: &str) -> Option<PathBuf> {
+    output.lines().find_map(|line| {
+        let (key, value) = line.trim().split_once('=')?;
+        let value = value.trim();
+        (key.trim() == "java.home" && !value.is_empty()).then(|| PathBuf::from(value))
+    })
+}
+
+/// Inspects a candidate and also returns the Java home it belongs to, which
+/// identifies the same runtime reached through different paths.
+fn inspect_candidate_with_home(
+    candidate: &JavaCandidate,
+) -> Result<(JavaRuntimeInfo, PathBuf), String> {
+    let own_home = candidate
+        .path
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf);
+    let mut home = own_home.clone();
+    let mut release = own_home.as_deref().and_then(read_release_info);
+
+    if release.is_none() {
+        // No `release` file: either an old JRE or a launcher shim. Resolve the
+        // real home so shims collapse onto the install they point at.
+        if let Some(real_home) = java_home_via_command(&candidate.path) {
+            release = read_release_info(&real_home);
+            home = Some(real_home);
+        }
+    }
+
+    let release = release.unwrap_or_default();
     let version = match release.version {
         Some(value) if parse_java_major(&value).is_some() => value,
         _ => version_via_command(candidate)?,
@@ -195,13 +243,64 @@ fn inspect_java_candidate(candidate: &JavaCandidate) -> Result<JavaRuntimeInfo, 
         )
     })?;
 
-    Ok(JavaRuntimeInfo {
-        executable_path: candidate.path.to_string_lossy().to_string(),
-        major_version,
-        version,
-        source: candidate.source.to_string(),
-        arch: release.arch,
-    })
+    let home = home.unwrap_or_else(|| candidate.path.clone());
+    let home = dunce::canonicalize(&home).unwrap_or(home);
+
+    Ok((
+        JavaRuntimeInfo {
+            executable_path: candidate.path.to_string_lossy().to_string(),
+            major_version,
+            version,
+            source: candidate.source.to_string(),
+            arch: release.arch,
+            vendor: release.vendor,
+        },
+        home,
+    ))
+}
+
+fn inspect_java_candidate(candidate: &JavaCandidate) -> Result<JavaRuntimeInfo, String> {
+    inspect_candidate_with_home(candidate).map(|(runtime, _)| runtime)
+}
+
+/// Collapses entries that are the same runtime (same Java home, however they
+/// were reached) into one. Keeps the entry whose executable lives inside the
+/// home (the real install, not a shim); otherwise the smallest path, so the
+/// result doesn't depend on thread timing.
+fn dedupe_runtimes(entries: Vec<(JavaRuntimeInfo, PathBuf)>) -> Vec<JavaRuntimeInfo> {
+    let mut order: Vec<String> = Vec::new();
+    let mut best: HashMap<String, (JavaRuntimeInfo, bool)> = HashMap::new();
+
+    for (runtime, home) in entries {
+        let home_key = candidate_key(&home);
+        let exe_key = candidate_key(Path::new(&runtime.executable_path));
+        let inside_home = exe_key
+            .strip_prefix(&home_key)
+            .is_some_and(|rest| rest.starts_with(['/', '\\']));
+
+        match best.get_mut(&home_key) {
+            None => {
+                order.push(home_key.clone());
+                best.insert(home_key, (runtime, inside_home));
+            }
+            Some((kept, kept_inside)) => {
+                let better = match (inside_home, *kept_inside) {
+                    (true, false) => true,
+                    (false, true) => false,
+                    _ => runtime.executable_path < kept.executable_path,
+                };
+                if better {
+                    *kept = runtime;
+                    *kept_inside = inside_home;
+                }
+            }
+        }
+    }
+
+    order
+        .into_iter()
+        .filter_map(|key| best.remove(&key).map(|(runtime, _)| runtime))
+        .collect()
 }
 
 /// Inspects one `java` binary. Used by both detection and the download command so
@@ -241,14 +340,14 @@ fn detect_java_runtimes_blocking(app: &tauri::AppHandle) -> JavaRuntimeDetection
 
     std::thread::scope(|scope| {
         for candidate in &candidates {
-            scope.spawn(|| match inspect_java_candidate(candidate) {
+            scope.spawn(|| match inspect_candidate_with_home(candidate) {
                 Ok(runtime) => runtimes.lock().unwrap().push(runtime),
                 Err(err) => errors.lock().unwrap().push(err),
             });
         }
     });
 
-    let mut runtimes = runtimes.into_inner().unwrap();
+    let mut runtimes = dedupe_runtimes(runtimes.into_inner().unwrap());
     let errors = errors.into_inner().unwrap();
 
     runtimes.sort_by(compare_java_runtimes);
@@ -271,6 +370,7 @@ mod tests {
             version: format!("{major_version}.0.1"),
             source: "common_install_dir".to_string(),
             arch: arch.map(str::to_string),
+            vendor: None,
         }
     }
 
@@ -291,6 +391,91 @@ mod tests {
 
         let no_arch = parse_release_file("JAVA_VERSION=\"17.0.9\"\n");
         assert_eq!(no_arch.arch, None);
+        assert_eq!(no_arch.vendor, None);
+    }
+
+    #[test]
+    fn release_file_yields_vendor_from_implementor() {
+        let temurin = parse_release_file(
+            "IMPLEMENTOR=\"Eclipse Adoptium\"\nJAVA_VERSION=\"21.0.5\"\nIMPLEMENTOR_VERSION=\"Temurin-21.0.5+11\"\n",
+        );
+        assert_eq!(temurin.vendor.as_deref(), Some("Eclipse Adoptium"));
+
+        let oracle = parse_release_file("IMPLEMENTOR = \"Oracle Corporation\"\n");
+        assert_eq!(oracle.vendor.as_deref(), Some("Oracle Corporation"));
+
+        let empty = parse_release_file("IMPLEMENTOR=\"\"\nJAVA_VERSION=\"8\"\n");
+        assert_eq!(empty.vendor, None);
+
+        let missing = parse_release_file("JAVA_VERSION=\"8\"\n");
+        assert_eq!(missing.vendor, None);
+    }
+
+    #[test]
+    fn java_home_is_read_from_property_dump() {
+        let output = "Property settings:\n    file.encoding = UTF-8\n    java.home = C:\\Program Files\\Java\\jdk-21\n    java.vendor = Oracle\n";
+        assert_eq!(
+            parse_java_home_property(output),
+            Some(PathBuf::from(r"C:\Program Files\Java\jdk-21"))
+        );
+        assert_eq!(parse_java_home_property("java.home =\n"), None);
+        assert_eq!(parse_java_home_property("nothing here"), None);
+    }
+
+    #[test]
+    fn dedupe_collapses_a_shim_onto_its_real_install() {
+        let home = PathBuf::from(r"C:\Program Files\Java\jdk-21");
+        let real = runtime(
+            r"C:\Program Files\Java\jdk-21\bin\java.exe",
+            21,
+            Some("x64"),
+        );
+        let shim = runtime(
+            r"C:\Program Files\Common Files\Oracle\Java\javapath\java.exe",
+            21,
+            None,
+        );
+        let other = runtime(
+            r"C:\Program Files\Java\jdk-17\bin\java.exe",
+            17,
+            Some("x64"),
+        );
+
+        // Shim first: the real install must still win, and order is kept.
+        let deduped = dedupe_runtimes(vec![
+            (shim, home.clone()),
+            (other, PathBuf::from(r"C:\Program Files\Java\jdk-17")),
+            (real, home),
+        ]);
+        let paths: Vec<_> = deduped.iter().map(|r| r.executable_path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                r"C:\Program Files\Java\jdk-21\bin\java.exe",
+                r"C:\Program Files\Java\jdk-17\bin\java.exe",
+            ]
+        );
+    }
+
+    #[test]
+    fn dedupe_keeps_distinct_homes_and_is_deterministic_for_shims() {
+        let a = runtime("/opt/a/bin/java", 17, Some("x64"));
+        let b = runtime("/opt/b/bin/java", 17, Some("x64"));
+        let kept = dedupe_runtimes(vec![
+            (b, PathBuf::from("/opt/b")),
+            (a, PathBuf::from("/opt/a")),
+        ]);
+        assert_eq!(kept.len(), 2);
+
+        // Two shims for one home with no real exe listed: smallest path wins.
+        let s1 = runtime("/usr/bin/java", 17, None);
+        let s2 = runtime("/etc/alternatives/java", 17, None);
+        let kept = dedupe_runtimes(vec![
+            (s1, PathBuf::from("/usr/lib/jvm/x")),
+            (s2, PathBuf::from("/usr/lib/jvm/x")),
+        ]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].executable_path, "/etc/alternatives/java");
     }
 
     #[test]
