@@ -216,6 +216,7 @@ export type PlayitClaimStateEvent = {
 
 export type ServerContentTab =
 	| 'overview'
+	| 'network'
 	| 'statistics'
 	| 'plugins'
 	| 'mods'
