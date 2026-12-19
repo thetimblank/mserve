@@ -20,10 +20,10 @@ import { createPropertyValues, sameStringRecord } from './utils';
 const MANAGED_RCON_NOTE = (
 	<>
 		mserve manages RCON and sets this on every start, so it is read-only here. To edit it, turn off{' '}
-		<Link to={{ hash: 'rcon' }} className='underline underline-offset-2 hover:text-foreground'>
+		<Link to={{ hash: 'telemetry-rcon' }} className='underline underline-offset-2 hover:text-foreground'>
 			Let mserve use RCON
 		</Link>{' '}
-		in this server&apos;s RCON settings.
+		in this server&apos;s Telemetry &amp; RCON settings.
 	</>
 );
 

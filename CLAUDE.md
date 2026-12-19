@@ -102,7 +102,7 @@ the **run-debug** skill.
   like the game port (`server-ip`, or all interfaces), so it is LAN-reachable and
   protected only by that password; mserve connects to the telemetry host (loopback
   by default, `server-ip` when pinned). Telemetry/commands ride RCON + Server-List-Ping.
-  Users can turn this off per server (Settings > RCON, mserve.json `rcon_enabled`):
+  Users can turn this off per server (Settings > Telemetry & RCON, mserve.json `rcon_enabled`):
   mserve then writes `enable-rcon=false` once and never provisions or connects again.
   The README's RCON table lists every feature that depends on it. Keep it current.
 - **Java is explicit:** servers store an absolute path to the `java` binary. There

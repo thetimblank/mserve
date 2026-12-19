@@ -9,6 +9,7 @@ import {
 	SettingsLayout,
 	groupSettingsSections,
 	matchesSettingsSection,
+	resolveSectionHash,
 } from './settings-layout';
 
 const GROUPS: SettingsGroup[] = [
@@ -105,6 +106,23 @@ describe('SettingsLayout', () => {
 		expect(pageTitle()).toHaveTextContent('Updates');
 	});
 
+	it('opens the current section for an old hash and rewrites the URL to it', () => {
+		renderLayout({ hashAliases: { 'old-java': 'java' } }, '/settings#old-java');
+
+		expect(pageTitle()).toHaveTextContent('Java defaults');
+		expect(screen.getByTestId('hash')).toHaveTextContent('#java');
+
+		act(() => navigateTo?.('/settings#old-java'));
+		expect(pageTitle()).toHaveTextContent('Java defaults');
+		expect(screen.getByTestId('hash')).toHaveTextContent('#java');
+	});
+
+	it('leaves a hash that is a real section alone even when aliases exist', () => {
+		renderLayout({ hashAliases: { 'old-java': 'java' } }, '/settings#updates');
+		expect(pageTitle()).toHaveTextContent('Updates');
+		expect(screen.getByTestId('hash')).toHaveTextContent('#updates');
+	});
+
 	it('keeps a pending deep link when a search changes the page', () => {
 		renderLayout({}, '/settings#server-properties');
 
@@ -188,5 +206,18 @@ describe('SettingsLayout', () => {
 		for (const button of within(nav()).getAllByRole('button')) {
 			expect(button).toBeDisabled();
 		}
+	});
+});
+
+describe('resolveSectionHash', () => {
+	it('follows an alias, passes other hashes through, and ignores the leading #', () => {
+		const aliases = { tunnel: 'network' };
+		expect(resolveSectionHash('#tunnel', aliases)).toBe('network');
+		expect(resolveSectionHash('tunnel', aliases)).toBe('network');
+		expect(resolveSectionHash('#general', aliases)).toBe('general');
+		expect(resolveSectionHash('', aliases)).toBe('');
+		expect(resolveSectionHash('#tunnel')).toBe('tunnel');
+		// Inherited object keys are not aliases.
+		expect(resolveSectionHash('#constructor', aliases)).toBe('constructor');
 	});
 });
