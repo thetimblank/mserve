@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod editor_tests;
+mod player_lists;
 mod player_profiles;
 mod property_updates;
 mod server_icon;
@@ -7,7 +8,7 @@ mod server_icon;
 mod test_support;
 
 use super::super::support::{
-    decode_properties, encode_properties_like_file, file_read_error, file_write_error,
+    PlayerList, decode_properties, encode_properties_like_file, file_read_error, file_write_error,
     keep_managed_properties, keep_rcon_credentials, not_utf8_text_error, read_pending_settings,
     replace_file, server_key, update_pending_settings, with_properties,
 };
@@ -80,8 +81,8 @@ pub(crate) struct ManagedConfigFileContent {
     content: String,
     /// Set when the file was saved but the running server did not reload it.
     warning: Option<String>,
-    /// The server's JVM was running, so the change was staged for its next
-    /// start (server.properties only). `content` then has it applied.
+    /// The server's JVM was running, so the change (or part of it) was staged
+    /// for its next start. `content` then has it applied.
     staged: bool,
 }
 
@@ -146,7 +147,12 @@ pub(in crate::app) fn read_managed_server_config_file(
             _ => text,
         }
     } else {
-        String::from_utf8(bytes).map_err(|_| not_utf8_text_error(file_name))?
+        let text = String::from_utf8(bytes).map_err(|_| not_utf8_text_error(file_name))?;
+        // Staged rows merged in, or the staged file in its place.
+        match file_path.parent().map(read_pending_settings) {
+            Some(Ok(pending)) => pending.file_view(file_name, text),
+            _ => text,
+        }
     };
 
     Ok(ManagedConfigFileContent {
@@ -159,28 +165,9 @@ pub(in crate::app) fn read_managed_server_config_file(
 
 type ProcessesGuard<'a> = MutexGuard<'a, HashMap<String, ServerRuntime>>;
 
-/// Refuses a config file save unless the server is stopped, in the same states
-/// the settings page locks its editors in (a sleeping server can wake at any
-/// moment). A start claims the server under the runtime lock, so holding the
-/// returned guard until the file is written keeps a start from slipping in.
-fn lock_stopped_server<'a>(
-    directory: &str,
-    file_name: &str,
-    processes: &'a Processes,
-) -> Result<ProcessesGuard<'a>, String> {
-    let guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
-    if guard
-        .get(&server_key(directory))
-        .is_some_and(|runtime| runtime.state.is_active())
-    {
-        return Err(format!("Stop the server before changing {file_name}."));
-    }
-    Ok(guard)
-}
-
-/// How a server.properties save lands: staged while the server's JVM runs,
-/// written otherwise (also while it sleeps: a wake reads the file only after
-/// the save, which holds the returned guard until the file is written).
+/// How a config file save lands: staged while the server's JVM runs, written
+/// otherwise (also while it sleeps: a wake reads the file only after the save,
+/// which holds the returned guard until the file is written).
 pub(super) enum PropertiesSave<'a> {
     Stage,
     Write(ProcessesGuard<'a>),
@@ -256,6 +243,32 @@ fn stage_server_properties_text(
     })
 }
 
+/// Stages a whole edited file (a YAML, TOML or other JSON config) for the next
+/// start, with the hash of the text the editor loaded: if the server rewrites
+/// the file before then, its version is kept as `<file>.bak` when this applies.
+fn stage_text_file(
+    file_path: &Path,
+    file_name: &str,
+    content: String,
+    loaded: Option<&str>,
+) -> Result<ManagedConfigFileContent, String> {
+    let directory = file_path.parent().unwrap_or(Path::new("."));
+    let current = match fs::read(file_path) {
+        Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| not_utf8_text_error(file_name))?),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(file_read_error(file_name, &err)),
+    };
+    let (staged, _) = update_pending_settings(directory, |pending| {
+        Ok(pending.stage_text_file(file_name, current.as_deref(), loaded, content.clone()))
+    })?;
+    Ok(ManagedConfigFileContent {
+        file_name: file_name.to_string(),
+        content,
+        warning: None,
+        staged,
+    })
+}
+
 fn write_managed_server_config_file_blocking(
     payload: ManagedConfigFileWritePayload,
     processes: &Processes,
@@ -263,31 +276,36 @@ fn write_managed_server_config_file_blocking(
 ) -> Result<ManagedConfigFileContent, String> {
     let (file_path, file_name) =
         resolve_managed_config_file_path(&payload.directory, &payload.file_name)?;
-    // A running server reloads a saved whitelist (below), and a server.properties
-    // edit is staged for its next start. It ignores changes to the other files,
-    // or writes its own version back over them.
-    let _stopped = if file_name == WHITELIST_FILE_NAME {
+    // A running server reloads a saved whitelist (below). While its JVM runs, a
+    // player list change goes out as console commands (the rest is staged), and
+    // any other file is staged for its next start: the server ignores changes
+    // to them, or writes its own version back over them.
+    let _claim = if file_name == WHITELIST_FILE_NAME {
         None
-    } else if file_name == SERVER_PROPERTIES_FILE_NAME {
+    } else {
         match lock_properties_save(&payload.directory, processes)? {
             PropertiesSave::Stage => {
-                return stage_server_properties_text(
-                    &file_path,
-                    payload.content,
-                    payload.loaded_content.as_deref(),
-                );
+                let loaded = payload.loaded_content.as_deref();
+                if file_name == SERVER_PROPERTIES_FILE_NAME {
+                    return stage_server_properties_text(&file_path, payload.content, loaded);
+                }
+                if let Some(list) = PlayerList::from_file_name(file_name) {
+                    return player_lists::save_running_player_list(
+                        list,
+                        &payload.directory,
+                        &file_path,
+                        payload.content,
+                        loaded,
+                        processes,
+                    );
+                }
+                return stage_text_file(&file_path, file_name, payload.content, loaded);
             }
             PropertiesSave::Write(guard) => {
                 apply_pending_before_save(app, &payload.directory);
                 Some(guard)
             }
         }
-    } else {
-        Some(lock_stopped_server(
-            &payload.directory,
-            file_name,
-            processes,
-        )?)
     };
     let mut content = payload.content;
     let mut kept_warning = None;
@@ -354,7 +372,7 @@ mod tests {
     use super::*;
     use crate::app::commands::new_runtime;
     use crate::app::support::testkit::{FakeMinecraftServer, FakeServerConfig};
-    use crate::app::support::{RconSession, StdinHandle};
+    use crate::app::support::{PendingFile, RconSession, RowChange, StdinHandle};
     use crate::app::{LifecycleState, RconConfig, RuntimeServerConfig};
 
     const WHITELIST_RELOAD: &str = "whitelist reload";
@@ -501,49 +519,203 @@ mod tests {
             None,
         );
         save_empty_list(dir.path(), "whitelist.json", &sleeping).unwrap();
-        // Only the whitelist has a reload command, so ops.json is refused.
+        // An ops.json save that changes no row sends no command.
         let online = tracked(
             dir.path(),
             LifecycleState::Online,
             Some(fake_rcon(&server)),
             None,
         );
-        save_empty_list(dir.path(), "ops.json", &online).unwrap_err();
+        save_empty_list(dir.path(), "ops.json", &online).unwrap();
 
         assert!(server.rcon_commands.lock().unwrap().is_empty());
     }
 
+    fn save_file(
+        directory: &Path,
+        file_name: &str,
+        content: &str,
+        loaded: Option<&str>,
+        processes: &Processes,
+    ) -> ManagedConfigFileContent {
+        write_managed_server_config_file_blocking(
+            ManagedConfigFileWritePayload {
+                directory: directory.to_string_lossy().to_string(),
+                file_name: file_name.to_string(),
+                content: content.to_string(),
+                loaded_content: loaded.map(str::to_string),
+            },
+            processes,
+            None,
+        )
+        .unwrap()
+    }
+
+    fn read_editor(directory: &Path, file_name: &str) -> String {
+        read_managed_server_config_file(super::test_support::managed_request(directory, file_name))
+            .unwrap()
+            .content
+    }
+
     #[test]
-    fn a_running_server_refuses_every_config_file_but_the_whitelist_and_properties() {
-        let dir = tempfile::tempdir().unwrap();
-        let locked_files = MANAGED_CONFIG_FILE_NAMES.into_iter().filter(|file_name| {
-            *file_name != WHITELIST_FILE_NAME && *file_name != SERVER_PROPERTIES_FILE_NAME
+    fn other_config_files_saved_while_the_jvm_runs_are_staged_whole() {
+        let staged_files = MANAGED_CONFIG_FILE_NAMES.into_iter().filter(|file_name| {
+            *file_name != WHITELIST_FILE_NAME
+                && *file_name != SERVER_PROPERTIES_FILE_NAME
+                && PlayerList::from_file_name(file_name).is_none()
         });
-        for file_name in locked_files {
-            let path = dir.path().join(file_name);
-            // The states the settings page locks the editors in.
+        for file_name in staged_files {
+            let dir = tempfile::tempdir().unwrap();
             for state in [
                 LifecycleState::Starting,
                 LifecycleState::Online,
                 LifecycleState::Stopping,
                 LifecycleState::RunningExternal,
-                LifecycleState::Sleeping,
             ] {
-                std::fs::write(&path, "before").unwrap();
+                std::fs::write(dir.path().join(file_name), "before").unwrap();
                 let processes = tracked(dir.path(), state, None, None);
 
-                let Err(err) = save_empty_list(dir.path(), file_name, &processes) else {
-                    panic!("{file_name} was saved while {state:?}");
-                };
+                let saved = save_file(dir.path(), file_name, "after", Some("before"), &processes);
 
-                assert_eq!(err, format!("Stop the server before changing {file_name}."));
+                assert!(saved.staged, "{file_name} {state:?}");
                 assert_eq!(read_saved(dir.path(), file_name), "before");
+                assert_eq!(read_editor(dir.path(), file_name), "after");
+                // Saving the file's own text again unstages it.
+                let saved = save_file(dir.path(), file_name, "before", Some("after"), &processes);
+                assert!(!saved.staged);
+                assert!(read_pending_settings(dir.path()).unwrap().is_empty());
             }
-            for state in [LifecycleState::Offline, LifecycleState::Crashed] {
+            // No JVM (asleep, stopped, crashed): written, over what was staged.
+            for state in [
+                LifecycleState::Sleeping,
+                LifecycleState::Offline,
+                LifecycleState::Crashed,
+            ] {
+                let online = tracked(dir.path(), LifecycleState::Online, None, None);
+                save_file(dir.path(), file_name, "staged", Some("before"), &online);
                 let processes = tracked(dir.path(), state, None, None);
-                save_empty_list(dir.path(), file_name, &processes).unwrap();
+
+                let saved = save_file(dir.path(), file_name, "written", Some("staged"), &processes);
+
+                assert!(!saved.staged, "{file_name} {state:?}");
+                assert_eq!(read_saved(dir.path(), file_name), "written");
+                assert!(read_pending_settings(dir.path()).unwrap().is_empty());
+                std::fs::write(dir.path().join(file_name), "before").unwrap();
             }
         }
+    }
+
+    const NOTCH: &str = "069a79f4-44e9-4726-a5be-fca90e38aaf5";
+
+    #[test]
+    fn an_op_added_while_the_server_runs_goes_out_as_a_command() {
+        let server = FakeMinecraftServer::start(FakeServerConfig::default());
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("ops.json"), "[]").unwrap();
+        let online = tracked(
+            dir.path(),
+            LifecycleState::Online,
+            Some(fake_rcon(&server)),
+            None,
+        );
+        let content = format!(
+            r#"[{{"uuid":"{NOTCH}","name":"Notch","level":2,"bypassesPlayerLimit":false}}]"#
+        );
+
+        let saved = save_file(dir.path(), "ops.json", &content, Some("[]"), &online);
+
+        assert_eq!(*server.rcon_commands.lock().unwrap(), vec!["op Notch"]);
+        // The fake server didn't write the file: the level waits for the next start.
+        assert!(saved.staged);
+        assert_eq!(read_saved(dir.path(), "ops.json"), "[]");
+        let pending = read_pending_settings(dir.path()).unwrap();
+        let Some(PendingFile::Rows { rows }) = pending.files.get("ops.json") else {
+            panic!("{pending:?}");
+        };
+        assert_eq!(rows[NOTCH].change, RowChange::Update);
+        assert_eq!(rows[NOTCH].values["level"], serde_json::json!(2));
+
+        // Removed again: `deop`, and the staged level goes with it.
+        save_file(dir.path(), "ops.json", "[]", Some(&content), &online);
+        assert_eq!(
+            *server.rcon_commands.lock().unwrap(),
+            vec!["op Notch", "deop Notch"]
+        );
+        assert!(read_pending_settings(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_ban_the_server_could_not_be_sent_is_staged_and_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("banned-players.json"), "[]").unwrap();
+        // Starting: RCON may not answer yet, so nothing is sent.
+        let starting = tracked(dir.path(), LifecycleState::Starting, None, None);
+        let content = format!(
+            r#"[{{"uuid":"{NOTCH}","name":"Notch","expires":"forever","reason":"Griefing"}}]"#
+        );
+
+        let saved = save_file(
+            dir.path(),
+            "banned-players.json",
+            &content,
+            Some("[]"),
+            &starting,
+        );
+
+        assert!(saved.staged);
+        assert_eq!(read_saved(dir.path(), "banned-players.json"), "[]");
+        let shown = read_editor(dir.path(), "banned-players.json");
+        assert!(shown.contains("Griefing"), "{shown}");
+        assert_eq!(read_pending_settings(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn an_op_sent_through_the_console_is_staged_too_since_it_has_no_reply() {
+        // `sort` prints the lines it read once its stdin closes: a stand-in console.
+        let mut console = std::process::Command::new("sort")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin: StdinHandle = Arc::new(Mutex::new(console.stdin.take().unwrap()));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("ops.json"), "[]").unwrap();
+        let online = tracked(dir.path(), LifecycleState::Online, None, Some(stdin));
+        let content = format!(
+            r#"[{{"uuid":"{NOTCH}","name":"Notch","level":4,"bypassesPlayerLimit":false}}]"#
+        );
+
+        let saved = save_file(dir.path(), "ops.json", &content, Some("[]"), &online);
+
+        processes_clear(&online);
+        let output = console.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "op Notch");
+        assert!(saved.staged);
+        // Once the server wrote the row, the staged add has nothing left to set.
+        std::fs::write(dir.path().join("ops.json"), &content).unwrap();
+        assert_eq!(
+            crate::app::support::apply_pending_settings(dir.path()).applied,
+            1
+        );
+        assert_eq!(
+            crate::app::support::parse_rows(&read_saved(dir.path(), "ops.json"))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    fn processes_clear(processes: &Processes) {
+        processes.lock().unwrap().clear();
+    }
+
+    #[test]
+    fn a_player_list_save_with_no_jvm_writes_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let processes = tracked(dir.path(), LifecycleState::Offline, None, None);
+        let saved = save_file(dir.path(), "ops.json", "[]", None, &processes);
+        assert!(!saved.staged);
+        assert_eq!(read_saved(dir.path(), "ops.json"), "[]");
     }
 
     fn save_properties(

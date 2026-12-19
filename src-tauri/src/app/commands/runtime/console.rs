@@ -162,6 +162,72 @@ pub(in crate::app) fn reload_whitelist_blocking(
     Ok(())
 }
 
+/// How a player list command reached the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum ListCommandDelivery {
+    /// Over RCON, and the server's reply says it took it.
+    Confirmed,
+    /// Written to the console, which gives no reply to check.
+    Unconfirmed,
+}
+
+/// Sends a command that changes one of the server's player lists (`op`,
+/// `ban`, `pardon-ip`…) to a running game server: over RCON when there is a
+/// session (its reply says whether the server took it), else through the
+/// console of a server mserve started. Only while it is online (or running
+/// outside mserve): a starting server may not take RCON yet, and a stopping one
+/// may never read the line. Fails when the command can't be sent or the server
+/// refused it, so the caller can stage the change for the next start.
+pub(in crate::app) fn send_list_command_blocking(
+    directory: &str,
+    command: &str,
+    processes: &Processes,
+) -> Result<ListCommandDelivery, String> {
+    let key = server_key(directory);
+    let guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
+    let runtime = guard
+        .get(&key)
+        .ok_or_else(|| "Server is not running.".to_string())?;
+    let is_running = matches!(
+        runtime.state,
+        LifecycleState::Online | LifecycleState::RunningExternal
+    );
+    if !is_running || runtime.is_proxy || is_start_reservation(runtime) {
+        return Err("The server is not online.".to_string());
+    }
+    let (rcon, stdin) = (runtime.rcon.clone(), runtime.stdin.clone());
+    drop(guard);
+    if let Some(rcon) = rcon {
+        let reply = rcon.command(command)?;
+        if list_command_was_refused(&reply) {
+            return Err(format!("the server answered: {}", reply.trim()));
+        }
+        return Ok(ListCommandDelivery::Confirmed);
+    }
+    let Some(stdin) = stdin else {
+        return Err("mserve has no console or RCON connection to this server".to_string());
+    };
+    write_stdin_line(&stdin, command).map(|()| ListCommandDelivery::Unconfirmed)
+}
+
+/// Whether a reply to a player list command says it did nothing because it
+/// couldn't (an unknown command or player, an invalid IP). Only the start of
+/// the reply counts: a ban's reply repeats its reason, which may hold any word.
+/// "Nothing changed" replies (already an operator, not banned) mean the list
+/// already reads that way.
+fn list_command_was_refused(reply: &str) -> bool {
+    let reply = reply.trim_start().to_lowercase();
+    [
+        "unknown",
+        "that player does not exist",
+        "no player was found",
+        "invalid",
+        "incorrect argument",
+    ]
+    .iter()
+    .any(|refusal| reply.starts_with(refusal))
+}
+
 fn get_online_players_blocking(
     directory: &str,
     processes: &Processes,
@@ -206,6 +272,26 @@ mod tests {
     const BUNGEE: &[&str] = &["end"];
     const VELOCITY: &[&str] = &["shutdown", "end", "stop"];
     const BUKKIT: &[&str] = &["stop", "minecraft:stop"];
+
+    #[test]
+    fn a_list_command_that_did_nothing_because_it_could_not_is_refused() {
+        for reply in [
+            "Unknown or incomplete command, see below for error",
+            "That player does not exist",
+            "Invalid IP address or unknown player",
+        ] {
+            assert!(list_command_was_refused(reply), "{reply}");
+        }
+        for reply in [
+            "",
+            "Made Notch a server operator",
+            "Nothing changed. The player already is an operator",
+            "Banned Notch: Griefing",
+            "Banned Notch: Invalid client, unknown mods",
+        ] {
+            assert!(!list_command_was_refused(reply), "{reply}");
+        }
+    }
 
     #[test]
     fn game_servers_only_stop_on_a_bare_stop() {

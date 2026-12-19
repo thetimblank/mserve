@@ -251,7 +251,7 @@ function ServerSettingsPanelBody({
 					/>
 				}
 				renderOverlay={(section) =>
-					isLocked && isSectionLockedWhileRunning(section.id as SectionId, providerKind) ? (
+					isLocked && isSectionLockedWhileRunning(section.id as SectionId) ? (
 						<LockedNotice />
 					) : null
 				}

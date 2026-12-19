@@ -87,16 +87,14 @@ describe('LOCKED_SECTION_IDS', () => {
 		}
 	});
 
-	it('keeps Location, the Danger zone and the other config files locked', () => {
-		for (const id of ['location', 'danger-zone', 'ops-json', 'bukkit-yml'] as const) {
-			expect(LOCKED_SECTION_IDS.has(id)).toBe(true);
-		}
+	it('keeps only Location and the Danger zone locked', () => {
+		expect([...LOCKED_SECTION_IDS].sort()).toEqual(['danger-zone', 'location']);
 	});
 
-	it('locks a proxy\'s Server list (its message lives in its own config file), not a game server\'s', () => {
-		expect(isSectionLockedWhileRunning('server-list', 'proxy')).toBe(true);
-		expect(isSectionLockedWhileRunning('server-list', 'plugin')).toBe(false);
-		expect(isSectionLockedWhileRunning('general', 'plugin')).toBe(false);
+	it('leaves the config files and a proxy\'s Server list editable, since their saves are staged or sent live', () => {
+		for (const id of ['ops-json', 'banned-players-json', 'banned-ips-json', 'bukkit-yml', 'velocity-toml', 'server-list'] as const) {
+			expect(isSectionLockedWhileRunning(id)).toBe(false);
+		}
 	});
 
 	it('leaves Sleep Mode editable while the server runs, since it saves on its own', () => {

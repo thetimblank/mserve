@@ -72,7 +72,11 @@ export type ManagedConfigFileReadResult = {
 	content: string;
 	/** Set by a save when the file was written but the running server did not reload it. */
 	warning?: string | null;
-	/** Set by a save that was staged for the next start (the server's JVM was running). */
+	/**
+	 * Set by a save that was staged (in full or in part) for the next start: the
+	 * server's JVM was running. A player list change the server took by command
+	 * is not staged.
+	 */
 	staged?: boolean;
 };
 
@@ -380,24 +384,14 @@ export const getManagedServerConfigFileKeywords = (definition: ManagedServerConf
 	);
 
 /**
- * Config files whose editor is locked while the server runs: all but
- * whitelist.json and server.properties, matching what the backend refuses to
- * save. Most are only read at boot. The ops and ban lists are held in memory and
- * written back on the next `/op` or `/ban`, which would erase a saved edit, and
- * unlike whitelist.json (which mserve reloads after a save) the server has no
- * command to reload them. A server.properties save while the server runs is
- * staged and merged into the file key by key before the next start.
+ * The settings section a config file's pending changes show on: its editor, or
+ * the Server list for a BungeeCord config.yml (which has no editor of its own).
  */
-export const CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING: readonly ManagedServerConfigFileKind[] = [
-	'ops-json',
-	'banned-ips-json',
-	'banned-players-json',
-	'bukkit-yml',
-	'help-yml',
-	'commands-yml',
-	'spigot-yml',
-	'velocity-toml',
-];
+export const resolveConfigFileSectionId = (fileName: string): string | null => {
+	const name = fileName.trim().toLowerCase();
+	if (name === 'config.yml') return 'server-list';
+	return MANAGED_SERVER_CONFIG_FILE_DEFINITIONS.find((definition) => definition.fileName === name)?.kind ?? null;
+};
 
 const BEGINNER_CONFIG_FILE_KINDS = new Set<ManagedServerConfigFileKind>(['server-properties', 'velocity-toml']);
 
