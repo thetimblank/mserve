@@ -34,6 +34,8 @@ export type SettingsSection = {
 	titleAddon?: React.ReactNode;
 	/** `destructive` colors the page title, for a danger zone. */
 	tone?: 'default' | 'destructive';
+	/** Shown after the title in the sidebar (a status dot). */
+	sidebarAddon?: React.ReactNode;
 	render: () => React.ReactNode;
 };
 
@@ -54,6 +56,8 @@ type SettingsLayoutProps = {
 	navigationDisabled?: boolean;
 	/** Drawn over the active section's body (under its title), e.g. a lock notice. */
 	renderOverlay?: (section: SettingsSection) => React.ReactNode;
+	/** Shown above every section's title, e.g. a notice about the whole page. */
+	banner?: React.ReactNode;
 	searchPlaceholder?: string;
 	className?: string;
 };
@@ -97,6 +101,7 @@ export function SettingsLayout({
 	hashAliases,
 	navigationDisabled = false,
 	renderOverlay,
+	banner,
 	searchPlaceholder = 'Search settings...',
 	className,
 }: SettingsLayoutProps) {
@@ -211,6 +216,7 @@ export function SettingsLayout({
 														section.tone === 'destructive' && !isActive && 'text-destructive/80',
 													)}>
 													{section.title}
+													{section.sidebarAddon}
 												</button>
 											</m.div>
 										);
@@ -234,6 +240,7 @@ export function SettingsLayout({
 					// Side padding keeps focus rings inside the scroll clip. `@container`
 					// lets section grids respond to the column width, not the window.
 					<div className='@container max-w-180 pr-6 pb-16 pl-1'>
+						{banner}
 						<header className='mb-8 space-y-1.5'>
 							<div className='flex flex-wrap items-center gap-2'>
 								<h2

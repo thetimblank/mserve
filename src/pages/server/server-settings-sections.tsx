@@ -29,6 +29,7 @@ import { isExperienceAtLeast, type ExperienceLevel } from '@/data/user';
 import { isStoppedStatus, Server } from '@/data/servers';
 import type { JavaRuntimeInfo } from '@/lib/java-runtime-service';
 import type { ProviderKind } from '@/lib/mserve-schema';
+import { getServerProviderCapabilities } from '@/lib/server-provider-capabilities';
 import {
 	CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING,
 	type ManagedServerConfigFileDefinition,
@@ -59,6 +60,7 @@ type FormSectionId =
 export type SectionId = FormSectionId | 'danger-zone' | ManagedServerConfigFileKind;
 
 export type SectionProps = ServerSettingsPanelProps & {
+	/** The server isn't stopped (or the page is busy): the sections that need it stopped are locked. */
 	isLocked: boolean;
 	onRemoveServer: () => Promise<void>;
 	onDeleteServer: () => Promise<void>;
@@ -127,7 +129,11 @@ export const SERVER_LIST_SECTION: SectionConfig = {
 	render: (props) => (
 		<ServerListSettingsSection
 			server={props.server}
-			disabled={props.isLocked}
+			disabled={
+				isSectionLockedWhileRunning('server-list', getServerProviderCapabilities(props.server.provider).kind)
+					? props.isLocked
+					: props.isBusy
+			}
 			onPropertiesSaved={props.onConfigFilesChanged}
 		/>
 	),
@@ -213,7 +219,7 @@ export const getTelemetryRconSection = (showRcon: boolean): SectionConfig => ({
 			: []),
 	],
 	render: (props) => (
-		<TelemetryRconSettingsSection server={props.server} disabled={props.isLocked} showRcon={showRcon} />
+		<TelemetryRconSettingsSection server={props.server} disabled={props.isBusy} showRcon={showRcon} />
 	),
 });
 
@@ -262,18 +268,21 @@ export const DANGER_ZONE_SECTION: SectionConfig = {
 	render: (props) => <DangerZoneSection {...props} />,
 };
 
-// Sections that must be locked while the server is not offline. whitelist.json is
-// intentionally editable while the server is running.
+// Sections that must be locked while the server is not offline. The settings
+// form, the RCON toggle and server.properties stay editable while it runs: their
+// saves are staged and apply on the next start. whitelist.json saves live.
 export const LOCKED_SECTION_IDS: ReadonlySet<SectionId> = new Set<SectionId>([
-	'general',
-	'server-list',
-	'java-provider',
-	// A live run keeps the RCON link it started with.
-	'telemetry-rcon',
 	'location',
 	...CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING,
 	'danger-zone',
 ]);
+
+/**
+ * Whether a section is locked while the server isn't stopped. A proxy's Server
+ * list message lives in velocity.toml or config.yml, which can't be staged yet.
+ */
+export const isSectionLockedWhileRunning = (id: SectionId, providerKind: ProviderKind): boolean =>
+	LOCKED_SECTION_IDS.has(id) || (id === 'server-list' && providerKind === 'proxy');
 
 export const getConfigFileSection = (definition: ManagedServerConfigFileDefinition): SectionConfig => ({
 	id: definition.kind,
@@ -285,7 +294,11 @@ export const getConfigFileSection = (definition: ManagedServerConfigFileDefiniti
 		<ServerConfigFileEditor
 			serverDirectory={props.server.directory}
 			definition={definition}
-			disabled={props.isLocked && LOCKED_SECTION_IDS.has(definition.kind)}
+			disabled={
+				LOCKED_SECTION_IDS.has(definition.kind)
+					? props.isLocked
+					: props.isBusy && definition.kind === 'server-properties'
+			}
 			onSaved={props.onConfigFilesChanged}
 		/>
 	),

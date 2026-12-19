@@ -159,6 +159,8 @@ export type UpdateServerSettingsResult = {
 	provider: Provider;
 	telemetryHost: string;
 	telemetryPort: number;
+	/** The server's JVM was running: the changes apply on its next start, and the fields above are the saved ones. */
+	staged: boolean;
 };
 
 /** Per-server tunnel status (mirrors the Rust `ServerTunnelInfo.status` strings,

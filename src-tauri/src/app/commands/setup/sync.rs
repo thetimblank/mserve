@@ -3,10 +3,11 @@
 use super::{read_existing_config, resolve_sleep_idle_minutes, resolve_sleep_motd};
 use crate::app::support::{
     RAM_MODE_AUTO, default_backup_policy, default_backup_scope, default_provider_for_file,
-    default_synced_config, default_telemetry_host, default_telemetry_port, generate_server_id,
-    has_required_mserve_json_fields, normalize_auto_backup_modes, normalize_custom_flags,
-    normalize_provider, normalize_ram_mode, parse_mserve_top_level_object, resolve_repair_file,
-    sanitize_mserve_value_config, synced_mserve_json_string, write_synced_mserve_json,
+    default_synced_config, default_telemetry_host, default_telemetry_port, forget_pending_mserve,
+    generate_server_id, has_required_mserve_json_fields, normalize_auto_backup_modes,
+    normalize_custom_flags, normalize_provider, normalize_ram_mode, parse_mserve_top_level_object,
+    resolve_repair_file, sanitize_mserve_value_config, synced_mserve_json_string,
+    write_synced_mserve_json,
 };
 use crate::app::{RepairMserveJsonPayload, SyncMserveJsonResult, SyncedMserveConfig};
 use std::fs;
@@ -204,6 +205,11 @@ pub(in crate::app) fn repair_server_mserve_json(
     };
 
     write_synced_mserve_json(&directory_path, &config)?;
+    // The repair writes the values the user chose; mserve.json values staged
+    // against the old file would overwrite them on the next start.
+    if let Err(err) = forget_pending_mserve(&directory_path) {
+        eprintln!("Could not drop the pending mserve.json settings after a repair: {err}");
+    }
 
     Ok(SyncMserveJsonResult {
         status: "synced".to_string(),
@@ -259,6 +265,27 @@ mod tests {
             repair_server_mserve_json(repair_payload(root.path(), Some("original-id"))).unwrap();
         assert_eq!(result.config.unwrap().id, "original-id");
         assert_eq!(written_id(root.path()), "original-id");
+    }
+
+    #[test]
+    fn repair_drops_the_mserve_json_values_staged_against_the_old_file() {
+        use crate::app::support::{read_pending_settings, update_pending_settings};
+        let root = tempfile::tempdir().unwrap();
+        update_pending_settings(root.path(), |pending| {
+            pending
+                .mserve
+                .insert("ram".to_string(), serde_json::json!(8.0));
+            pending
+                .properties
+                .insert("motd".to_string(), "Hi".to_string());
+            Ok(())
+        })
+        .unwrap();
+
+        repair_server_mserve_json(repair_payload(root.path(), Some("original-id"))).unwrap();
+        let pending = read_pending_settings(root.path()).unwrap();
+        assert!(pending.mserve.is_empty());
+        assert_eq!(pending.properties.len(), 1);
     }
 
     #[test]

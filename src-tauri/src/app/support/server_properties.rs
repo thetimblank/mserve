@@ -130,6 +130,29 @@ fn apply_updates(existing: &[u8], updates: &[(&str, String)]) -> Vec<u8> {
     out
 }
 
+/// `text` (decoded `server.properties` content) with each `(key, value)` set
+/// the way [`apply_properties`] sets it in the file. Values are in `.properties` form.
+pub(in crate::app) fn with_properties(text: &str, updates: &[(&str, String)]) -> String {
+    if updates.is_empty() {
+        return text.to_string();
+    }
+    String::from_utf8_lossy(&apply_updates(text.as_bytes(), updates)).into_owned()
+}
+
+/// Every key of decoded `server.properties` content with the value the server
+/// reads for it (the last entry of a repeated key), in file order.
+pub(in crate::app) fn property_entries(text: &str) -> Vec<(String, String)> {
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for (key, value) in logical_lines(split_bom(text.as_bytes()).1).filter_map(|line| line.entry())
+    {
+        match entries.iter_mut().find(|(found, _)| *found == key) {
+            Some(entry) => entry.1 = value,
+            None => entries.push((key, value)),
+        }
+    }
+    entries
+}
+
 /// Updates (or appends) the `server-port` key in `server.properties`.
 pub(in crate::app) fn set_server_port(directory: &Path, port: u16) -> Result<(), String> {
     let updates = [("server-port", port.to_string())];

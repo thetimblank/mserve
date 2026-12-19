@@ -59,6 +59,21 @@ describe('useManagedConfigFile', () => {
 		expect(applyContent.mock.calls).toEqual([['loaded']]);
 	});
 
+	it('says a save staged while the server runs applies on the next start', async () => {
+		mockInvoke('write_managed_server_config_file', () => ({
+			fileName: definition.fileName,
+			content: 'staged',
+			staged: true,
+		}));
+		const { result, applyContent } = await renderEditorHook('edited');
+
+		await act(() => result.current.save());
+
+		expect(toastMock.success).toHaveBeenCalledWith('Saved. Applies on the next start.');
+		// The editor shows the staged values, as the backend returns them.
+		expect(applyContent).toHaveBeenLastCalledWith('staged');
+	});
+
 	it('sends the text the editor loaded, so the backend can tell an edit from an old value (BUG-071)', async () => {
 		mockInvoke('write_managed_server_config_file', () => ({ fileName: definition.fileName, content: 'saved' }));
 		const { result } = await renderEditorHook('edited');

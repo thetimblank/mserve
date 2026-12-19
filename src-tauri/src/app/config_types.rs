@@ -190,6 +190,9 @@ pub(super) struct UpdateServerSettingsResult {
     pub(super) provider: MserveProvider,
     pub(super) telemetry_host: String,
     pub(super) telemetry_port: u16,
+    /// The JVM was running, so the changes were staged for its next start and
+    /// the fields above are still the saved ones.
+    pub(super) staged: bool,
 }
 
 #[derive(Debug, Deserialize, Default)]

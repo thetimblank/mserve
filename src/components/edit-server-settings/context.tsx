@@ -23,6 +23,8 @@ import type { ServerSettingsForm, UpdateServerSettingsResult } from '@/pages/ser
 import { useAutoRamPlan } from '@/hooks/use-auto-ram-plan';
 import { type DownloadedJarSelection } from '@/components/jar-browser/jar-download-modal';
 import { getErrorMessage } from '@/lib/utils';
+import { usePendingSettings } from '@/components/pending-settings/pending-settings-context';
+import { isJvmRunningStatus, overlayPendingOnServer, PENDING_SAVE_MESSAGE } from '@/lib/pending-settings';
 
 /**
  * What saving `form` would write, so two forms that save the same compare equal.
@@ -63,7 +65,12 @@ type EditServerSettingsContextValue = {
 	/** The page is busy with something else (an action on the server): nothing may be edited. */
 	isBusy: boolean;
 	isSaving: boolean;
+	/** Offline or crashed. Renaming, moving and syncing mserve.json need it. */
 	isOffline: boolean;
+	/** A JVM runs: saves are staged and apply on the next start. */
+	isJvmRunning: boolean;
+	/** The saved settings with the pending ones in place: what the form resets to. */
+	baselineForm: ServerSettingsForm;
 	onManualSync?: () => void;
 };
 
@@ -96,14 +103,19 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 }) => {
 	const { updateServer } = useServers();
 	const { user } = useUser();
+	const { pending, refresh: refreshPending } = usePendingSettings();
 	const [isSaving, setIsSaving] = React.useState(false);
 	const [settingsError, setSettingsError] = React.useState<string | null>(null);
 	const [customFlagsDraft, setCustomFlagsDraft] = React.useState('');
 	const [jdkVersionsDraft, setJdkVersionsDraft] = React.useState('21');
 	const [isJarModalOpen, setIsJarModalOpen] = React.useState(false);
-	// The saved settings. `server` changes on every telemetry sample, so key the
-	// reset on what would be saved rather than on object identity.
-	const baselineForm = React.useMemo(() => buildSettingsFormFromServer(server), [server]);
+	// The saved settings, with the pending ones (saved while the server ran) in
+	// their place. `server` changes on every telemetry sample, so key the reset
+	// on what would be saved rather than on object identity.
+	const baselineForm = React.useMemo(
+		() => buildSettingsFormFromServer(overlayPendingOnServer(server, pending)),
+		[pending, server],
+	);
 	const baselineKey = React.useMemo(
 		() => settingsFormKey(server.directory, baselineForm),
 		[baselineForm, server.directory],
@@ -111,6 +123,10 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 	const baselineRef = React.useRef(baselineForm);
 	baselineRef.current = baselineForm;
 	const [settingsForm, setSettingsForm] = React.useState<ServerSettingsForm>(baselineForm);
+	// The baseline the form was last reset to. Until the reset below catches up
+	// with a new baseline (pending settings loading in, a save), the form still
+	// holds the old one, which is no unsaved edit.
+	const [resetBaselineKey, setResetBaselineKey] = React.useState<string | null>(null);
 
 	const serverId = server.id;
 	const unsavedToastId = React.useMemo(() => `server-settings-unsaved-${serverId}`, [serverId]);
@@ -118,15 +134,14 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 		() => getDefaultProviderCommandSupport(settingsForm.provider.name),
 		[settingsForm.provider.name],
 	);
-	const isStopped = isStoppedStatus(server.status);
-	const isFormLocked = Boolean(disabled || isSaving || !isStopped);
-	const isOffline = isStopped;
+	const isOffline = isStoppedStatus(server.status);
+	const isJvmRunning = isJvmRunningStatus(server.status);
+	// Edits save in every state: while a JVM runs they are staged for the next start.
+	const isFormLocked = Boolean(disabled || isSaving);
 
-	// The form is locked unless the server is stopped, so there is nothing to save
-	// while it runs.
 	const hasUnsavedChanges = React.useMemo(
-		() => isStopped && settingsFormKey(server.directory, settingsForm) !== baselineKey,
-		[baselineKey, isStopped, server.directory, settingsForm],
+		() => resetBaselineKey === baselineKey && settingsFormKey(server.directory, settingsForm) !== baselineKey,
+		[baselineKey, resetBaselineKey, server.directory, settingsForm],
 	);
 
 	const resetToBaseline = React.useCallback(() => {
@@ -139,6 +154,7 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 
 	React.useEffect(() => {
 		resetToBaseline();
+		setResetBaselineKey(baselineKey);
 	}, [baselineKey, resetToBaseline]);
 
 	React.useEffect(() => {
@@ -250,10 +266,19 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 			const savePromise = invoke<UpdateServerSettingsResult>('update_server_settings', { payload });
 			toast.promise(savePromise, {
 				loading: 'Saving server settings...',
-				success: 'Server settings updated',
+				success: (result) => (result.staged ? PENDING_SAVE_MESSAGE : 'Server settings updated'),
 				error: (err) => getErrorMessage(err, 'Failed to update server settings.'),
 			});
 			const result = await savePromise;
+			// Staged, or (saved directly) the pending set applied first: the
+			// baseline the form resets to changes either way.
+			await refreshPending();
+
+			if (result.staged) {
+				setSettingsForm((prev) => ({ ...prev, jar_swap_path: '' }));
+				toast.dismiss(unsavedToastId);
+				return;
+			}
 
 			updateServer(serverId, {
 				directory: result.directory,
@@ -288,7 +313,16 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 		} finally {
 			setIsSaving(false);
 		}
-	}, [isFormLocked, onSaved, server.directory, serverId, settingsForm, unsavedToastId, updateServer]);
+	}, [
+		isFormLocked,
+		onSaved,
+		refreshPending,
+		server.directory,
+		serverId,
+		settingsForm,
+		unsavedToastId,
+		updateServer,
+	]);
 
 	React.useEffect(() => {
 		if (isFormLocked || !hasUnsavedChanges) {
@@ -378,6 +412,8 @@ export const EditServerSettingsProvider: React.FC<EditServerSettingsProviderProp
 		isBusy: Boolean(disabled),
 		isSaving,
 		isOffline,
+		isJvmRunning,
+		baselineForm,
 		onManualSync,
 	};
 

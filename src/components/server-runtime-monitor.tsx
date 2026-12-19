@@ -60,7 +60,7 @@ import {
 } from '@/pages/server/server-utils';
 
 export const ServerRuntimeMonitor: React.FC = () => {
-	const { servers, setServerStatus, updateServer, updateServerStats } = useServers();
+	const { servers, setServerStatus, updateServer, updateServerStats, reloadServerConfig } = useServers();
 	const { user } = useUser();
 	const { waitForRuntimes } = useJavaRuntimes();
 	const { ensureJava } = useJavaDownload();
@@ -163,6 +163,11 @@ export const ServerRuntimeMonitor: React.FC = () => {
 			const { directory, state, exitCode, serverPort } = event.payload;
 			const server = serversRef.current.find((item) => item.directory === directory);
 			if (!server) return;
+			// A start applies the settings saved while the last run was up (also
+			// for a server whose page is open), so take mserve.json's values again.
+			// Waits for `online`: the sync may rewrite mserve.json, and the start
+			// itself writes it until the spawn.
+			if (state === 'online') void reloadServerConfig(server.id).catch(() => {});
 			if (isServerRuntimeClaimed(server.id)) return;
 			// Newer than any snapshot still in flight for this server.
 			stateEventSeenRef.current.add(server.id);
@@ -230,7 +235,7 @@ export const ServerRuntimeMonitor: React.FC = () => {
 			active = false;
 			if (unlisten) unlisten();
 		};
-	}, [getRecovery, setServerStatus, updateServer, updateServerStats]);
+	}, [getRecovery, reloadServerConfig, setServerStatus, updateServer, updateServerStats]);
 
 	React.useEffect(() => {
 		let active = true;

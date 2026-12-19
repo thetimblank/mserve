@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 
 import { useExperience } from '@/data/user';
 import { useServerRcon } from '@/pages/server/hooks/use-server-rcon';
+import { usePendingSettings } from '@/components/pending-settings/pending-settings-context';
 
 import { AdvancedPropertiesSection } from './advanced-properties-section';
 import { FeaturedPropertyFields } from './featured-property-fields';
@@ -33,6 +34,7 @@ const ServerPropertiesFileEditor: React.FC<ServerConfigFileEditorProps> = (props
 	// Until the setting loads, treat RCON as managed (the default) so nothing
 	// mserve would undo on start gets saved.
 	const rconManaged = useServerRcon(props.serverDirectory).enabled ?? true;
+	const { isPropertyPending } = usePendingSettings();
 	const [values, setValues] = React.useState<PropertyValues>({});
 	const [originalValues, setOriginalValues] = React.useState<PropertyValues>({});
 	const [sourceValues, setSourceValues] = React.useState<Map<string, string>>(new Map());
@@ -82,6 +84,7 @@ const ServerPropertiesFileEditor: React.FC<ServerConfigFileEditorProps> = (props
 				values={values}
 				disabled={isLocked}
 				onChange={updateValue}
+				isPendingKey={isPropertyPending}
 			/>
 			{isAdvanced && (
 				<AdvancedPropertiesSection
@@ -98,6 +101,7 @@ const ServerPropertiesFileEditor: React.FC<ServerConfigFileEditorProps> = (props
 					onChange={updateValue}
 					isReadOnlyKey={rconManaged ? isMserveManagedPropertyKey : undefined}
 					readOnlyNote={MANAGED_RCON_NOTE}
+					isPendingKey={isPropertyPending}
 				/>
 			)}
 			<EditorError message={error} />

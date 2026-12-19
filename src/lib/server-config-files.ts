@@ -72,6 +72,8 @@ export type ManagedConfigFileReadResult = {
 	content: string;
 	/** Set by a save when the file was written but the running server did not reload it. */
 	warning?: string | null;
+	/** Set by a save that was staged for the next start (the server's JVM was running). */
+	staged?: boolean;
 };
 
 const SERVER_NETWORKING_DISCLAIMER = true;
@@ -379,13 +381,14 @@ export const getManagedServerConfigFileKeywords = (definition: ManagedServerConf
 
 /**
  * Config files whose editor is locked while the server runs: all but
- * whitelist.json, matching what the backend refuses to save. Most are only read
- * at boot. The ops and ban lists are held in memory and written back on the next
- * `/op` or `/ban`, which would erase a saved edit, and unlike whitelist.json
- * (which mserve reloads after a save) the server has no command to reload them.
+ * whitelist.json and server.properties, matching what the backend refuses to
+ * save. Most are only read at boot. The ops and ban lists are held in memory and
+ * written back on the next `/op` or `/ban`, which would erase a saved edit, and
+ * unlike whitelist.json (which mserve reloads after a save) the server has no
+ * command to reload them. A server.properties save while the server runs is
+ * staged and merged into the file key by key before the next start.
  */
 export const CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING: readonly ManagedServerConfigFileKind[] = [
-	'server-properties',
 	'ops-json',
 	'banned-ips-json',
 	'banned-players-json',

@@ -10,7 +10,7 @@ import { SectionShell, SettingsErrorNote } from './section-shell';
 export const LocationSettingsSection: React.FC = () => {
 	const { settingsForm, updateSettingsField, pickNewDirectory } = useEditServerSettings();
 	return (
-		<SectionShell>
+		<SectionShell needsStopped>
 			<SettingsRow
 				title='Server folder'
 				htmlFor='edit-new-location'

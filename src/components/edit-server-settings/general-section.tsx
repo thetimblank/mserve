@@ -10,6 +10,8 @@ import RamSelector from '../ram-selector';
 import JarDownloadModal from '@/components/jar-browser/jar-download-modal';
 import ServerJarUpdateSection from '@/components/server-jar-update-section';
 import { HelpButton } from '../help/help-button';
+import { PendingBadge } from '../pending-settings/pending-badge';
+import { usePendingSettings } from '../pending-settings/pending-settings-context';
 import { SettingsRow } from '../settings/settings-row';
 import { useEditServerSettings } from './context';
 import { SectionShell, SettingsErrorNote } from './section-shell';
@@ -26,8 +28,11 @@ export const GeneralSettingsSection: React.FC = () => {
 		setIsJarModalOpen,
 		handleProviderJarDownloaded,
 		pickSwapJarFile,
+		baselineForm,
 	} = useEditServerSettings();
 	const { isAdvanced } = useExperience();
+	const { pending, isMservePending } = usePendingSettings();
+	const pendingJarName = pending.jar?.sourceName;
 
 	const currentName = getServerNameFromDirectory(settingsForm.new_directory || server.directory);
 
@@ -44,12 +49,19 @@ export const GeneralSettingsSection: React.FC = () => {
 				<SettingsRow
 					title='Server name'
 					htmlFor='edit-server-name'
-					description={isAdvanced ? 'Renaming also renames the server folder on disk.' : undefined}>
+					description={
+						!isOffline
+							? 'Stop the server to rename it.'
+							: isAdvanced
+								? 'Renaming also renames the server folder on disk.'
+								: undefined
+					}>
 					<div className='space-y-2'>
 						<Input
 							id='edit-server-name'
 							placeholder='MyServer'
 							value={currentName}
+							disabled={!isOffline}
 							onChange={(event) => handleNameChange(event.target.value)}
 						/>
 						<SettingsErrorNote />
@@ -58,7 +70,12 @@ export const GeneralSettingsSection: React.FC = () => {
 
 				<SettingsRow
 					title='Memory (RAM)'
-					titleAddon={<HelpButton topic='ram' />}
+					titleAddon={
+						<>
+							<HelpButton topic='ram' />
+							<PendingBadge show={isMservePending('ram') || isMservePending('ram_mode')} />
+						</>
+					}
 					description='How much memory the server is allowed to use.'>
 					<RamSelector
 						provider={settingsForm.provider}
@@ -72,6 +89,7 @@ export const GeneralSettingsSection: React.FC = () => {
 				<SettingsRow
 					title='Auto restart'
 					htmlFor='edit-auto-restart'
+					titleAddon={<PendingBadge show={isMservePending('auto_restart')} />}
 					description='Restart the server when it crashes or closes unexpectedly. Runs in the background, so it works with this window closed, and pauses after repeated crashes in a short window so a broken server can’t loop forever.'
 					control={
 						<Checkbox
@@ -84,12 +102,13 @@ export const GeneralSettingsSection: React.FC = () => {
 					}
 				/>
 
-				<ServerJarUpdateSection server={server} disabled={isFormLocked || !isOffline} />
+				<ServerJarUpdateSection server={server} baseForm={baselineForm} disabled={isFormLocked} />
 
 				<SettingsRow
 					title='Swap server jar'
 					htmlFor={isAdvanced ? 'edit-jar-swap' : undefined}
-					description='Download a newer build straight from the provider, or point to a jar file on disk. The jar is swapped in when you save.'
+					titleAddon={<PendingBadge show={Boolean(pendingJarName)} />}
+					description='Download a newer build straight from the provider, or point to a jar file on disk. The jar is swapped in when you save, or on the next start while the server runs.'
 					control={
 						<>
 							<Button
@@ -114,10 +133,16 @@ export const GeneralSettingsSection: React.FC = () => {
 							onChange={(event) => updateSettingsField('jar_swap_path', event.target.value)}
 						/>
 					)}
-					{settingsForm.jar_swap_path.trim().length > 0 && (
+					{settingsForm.jar_swap_path.trim().length > 0 ? (
 						<p className='text-sm text-muted-foreground break-all'>
 							Pending jar: {settingsForm.jar_swap_path}
 						</p>
+					) : (
+						pendingJarName && (
+							<p className='text-sm text-muted-foreground break-all'>
+								{pendingJarName} is swapped in on the next start.
+							</p>
+						)
 					)}
 				</SettingsRow>
 

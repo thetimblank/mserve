@@ -1,8 +1,13 @@
 //! Targeted server.properties updates from the security audit and the featured properties.
 
-use crate::app::Deserialize;
-use crate::app::support::{apply_properties, check_managed_property, is_rcon_managed};
+use super::{Processes, PropertiesSave, lock_properties_save, read_current_properties};
+use crate::app::commands::{
+    SettingsSaveOutcome, apply_pending_before_save, rcon_managed_after_pending, run_blocking,
+};
+use crate::app::support::{apply_properties, check_managed_property, update_pending_settings};
+use crate::app::{Deserialize, RuntimeState};
 use std::path::PathBuf;
+use tauri::State;
 
 /// Keys the security audit / featured-property editor is allowed to write via
 /// `apply_server_properties`. Restricting the set keeps this targeted command
@@ -45,20 +50,33 @@ pub(crate) struct ApplyServerPropertiesPayload {
 
 /// Idempotently applies a set of `server.properties` key/value pairs, preserving
 /// comments and ordering (unlike a whole-file rewrite). Only allow-listed keys
-/// are accepted. Used by the security audit's one-click hardening fixes.
+/// are accepted. Used by the security audit's one-click hardening fixes, the
+/// featured properties and the Server list message. While the server's JVM
+/// runs they are staged for its next start instead.
 #[tauri::command]
-pub(in crate::app) fn apply_server_properties(
+pub(in crate::app) async fn apply_server_properties(
     payload: ApplyServerPropertiesPayload,
-) -> Result<(), String> {
+    state: State<'_, RuntimeState>,
+    app: tauri::AppHandle,
+) -> Result<SettingsSaveOutcome, String> {
+    let processes = state.processes.clone();
+    run_blocking(move || apply_server_properties_blocking(payload, &processes, Some(&app))).await
+}
+
+pub(super) fn apply_server_properties_blocking(
+    payload: ApplyServerPropertiesPayload,
+    processes: &Processes,
+    app: Option<&tauri::AppHandle>,
+) -> Result<SettingsSaveOutcome, String> {
     let directory_path = PathBuf::from(payload.directory.trim());
     if !directory_path.exists() || !directory_path.is_dir() {
         return Err("Server directory does not exist.".to_string());
     }
     if payload.updates.is_empty() {
-        return Ok(());
+        return Ok(SettingsSaveOutcome { staged: false });
     }
 
-    let rcon_managed = is_rcon_managed(&directory_path);
+    let rcon_managed = rcon_managed_after_pending(&directory_path);
     let mut normalized: Vec<(&'static str, String)> = Vec::with_capacity(payload.updates.len());
     for update in &payload.updates {
         let key = update.key.trim().to_lowercase();
@@ -73,13 +91,38 @@ pub(in crate::app) fn apply_server_properties(
         normalized.push((allowed, update.value.trim().to_string()));
     }
 
-    apply_properties(&directory_path, &normalized)
+    match lock_properties_save(&payload.directory, processes)? {
+        PropertiesSave::Stage => {
+            let current =
+                read_current_properties(&directory_path.join(super::SERVER_PROPERTIES_FILE_NAME))?;
+            let updates: Vec<(String, String)> = normalized
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value))
+                .collect();
+            update_pending_settings(&directory_path, |pending| {
+                pending.stage_properties(&current, &updates);
+                Ok(())
+            })?;
+            Ok(SettingsSaveOutcome { staged: true })
+        }
+        PropertiesSave::Write(_guard) => {
+            apply_pending_before_save(app, &payload.directory);
+            apply_properties(&directory_path, &normalized)?;
+            Ok(SettingsSaveOutcome { staged: false })
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::test_support::read_saved;
     use super::*;
+
+    fn apply_server_properties_blocking_for_test(
+        payload: ApplyServerPropertiesPayload,
+    ) -> Result<SettingsSaveOutcome, String> {
+        apply_server_properties_blocking(payload, &Processes::default(), None)
+    }
 
     #[test]
     fn apply_rejects_keys_outside_the_allowlist() {
@@ -91,7 +134,7 @@ mod tests {
                 value: "hunter2".to_string(),
             }],
         };
-        assert!(apply_server_properties(payload).is_err());
+        assert!(apply_server_properties_blocking_for_test(payload).is_err());
     }
 
     #[test]
@@ -104,7 +147,7 @@ mod tests {
         )
         .unwrap();
 
-        apply_server_properties(ApplyServerPropertiesPayload {
+        apply_server_properties_blocking_for_test(ApplyServerPropertiesPayload {
             directory: dir.path().to_string_lossy().to_string(),
             updates: vec![
                 PropertyUpdate {
@@ -135,7 +178,7 @@ mod tests {
         // ISO-8859-1 bytes (0xE9 = e-acute) are not valid UTF-8.
         std::fs::write(&path, b"level-name=Caf\xe9\nonline-mode=false\n").unwrap();
 
-        apply_server_properties(ApplyServerPropertiesPayload {
+        apply_server_properties_blocking_for_test(ApplyServerPropertiesPayload {
             directory: dir.path().to_string_lossy().to_string(),
             updates: vec![PropertyUpdate {
                 key: "online-mode".to_string(),
@@ -154,7 +197,7 @@ mod tests {
     fn apply_refuses_rcon_values_mserve_would_revert_on_start() {
         let dir = tempfile::tempdir().unwrap();
         let apply = |key: &str, value: &str| {
-            apply_server_properties(ApplyServerPropertiesPayload {
+            apply_server_properties_blocking_for_test(ApplyServerPropertiesPayload {
                 directory: dir.path().to_string_lossy().to_string(),
                 updates: vec![PropertyUpdate {
                     key: key.to_string(),
