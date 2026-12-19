@@ -5,7 +5,7 @@ import { Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { EditServerSettingsProvider } from '@/components/edit-server-settings/context';
 import { type SettingsGroup, type SettingsSection, SettingsLayout } from '@/components/settings/settings-layout';
-import { isExperienceAtLeast, useExperience } from '@/data/user';
+import { useExperience } from '@/data/user';
 import { isStoppedStatus, useServers } from '@/data/servers';
 import { syncMserveJsonWithRepair } from '@/lib/mserve-sync';
 import { mapSyncedConfigToServer } from '@/lib/mserve-server-mapper';
@@ -18,22 +18,13 @@ import {
 import { getErrorMessage } from '@/lib/utils';
 import {
 	DANGER_ZONE_SECTION,
-	GENERAL_SECTION,
+	getBaseSections,
 	getConfigFileSection,
-	JAVA_SECTION,
-	LOCATION_SECTION,
+	LEGACY_SECTION_HASHES,
 	LOCKED_SECTION_IDS,
 	type ServerSettingsPanelProps,
-	PROVIDER_TELEMETRY_SECTION,
-	RCON_SECTION,
-	type SectionConfig,
 	type SectionId,
 	type SectionProps,
-	SECURITY_SECTION,
-	SERVER_LIST_SECTION,
-	SLEEP_SECTION,
-	TUNNEL_SECTION,
-	UPNP_SECTION,
 } from './server-settings-sections';
 
 const managedConfigFileStatusCache = new Map<string, ManagedConfigFileStatus[]>();
@@ -165,25 +156,10 @@ export default function ServerSettingsPanel({
 		setIsBusy,
 	]);
 
-	const baseSections = React.useMemo(() => {
-		const sections: SectionConfig[] = [GENERAL_SECTION, SERVER_LIST_SECTION, JAVA_SECTION];
-		// Sleep mode wakes a server from its own port and the security audit reads
-		// server.properties; proxies (velocity.toml, member orchestration) get
-		// neither in v1.
-		if (providerKind !== 'proxy') {
-			sections.push(SLEEP_SECTION, SECURITY_SECTION);
-		}
-		if (isExperienceAtLeast(experienceLevel, 'standard')) {
-			sections.push(PROVIDER_TELEMETRY_SECTION);
-			// Proxies have no RCON.
-			if (providerKind !== 'proxy') sections.push(RCON_SECTION);
-		}
-		sections.push(TUNNEL_SECTION, UPNP_SECTION);
-		if (experienceLevel === 'advanced') {
-			sections.push(LOCATION_SECTION);
-		}
-		return sections;
-	}, [providerKind, experienceLevel]);
+	const baseSections = React.useMemo(
+		() => getBaseSections(providerKind, experienceLevel),
+		[providerKind, experienceLevel],
+	);
 
 	const configFileSections = React.useMemo(() => {
 		const statusMap = new Map(managedConfigFileStatuses.map((entry) => [entry.fileName, entry.exists]));
@@ -236,6 +212,7 @@ export default function ServerSettingsPanel({
 			<SettingsLayout
 				groups={groups}
 				sections={sections}
+				hashAliases={LEGACY_SECTION_HASHES}
 				navigationDisabled={isBusy}
 				renderOverlay={(section) =>
 					isLocked && LOCKED_SECTION_IDS.has(section.id as SectionId) ? <LockedNotice /> : null

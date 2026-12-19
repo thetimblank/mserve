@@ -35,7 +35,7 @@ invisible to the updater.
 ## RCON: everything mserve uses it for
 
 mserve provisions RCON on every start of a non-proxy server and uses it for the
-features below. Users can turn it off per server in **Settings > RCON** ("Let mserve
+features below. Users can turn it off per server in **Settings > Telemetry & RCON** ("Let mserve
 use RCON", mserve.json `rcon_enabled`, on by default). Turning it off writes
 `enable-rcon=false` once. After that mserve never provisions RCON or connects to it,
 and the RCON keys in server.properties are the user's to edit.
