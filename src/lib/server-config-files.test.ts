@@ -38,7 +38,10 @@ describe('CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING', () => {
 
 	it('keeps the whitelist editable, since saving it makes the running server reload it', () => {
 		expect(CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING).not.toContain('whitelist-json');
-		expect(CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING).toContain('server-properties');
+	});
+
+	it('keeps server.properties editable, since a save while running is staged for the next start', () => {
+		expect(CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING).not.toContain('server-properties');
 	});
 
 	it('locks every other file, since the backend refuses to save it while the server runs (BUG-042)', () => {
@@ -49,6 +52,6 @@ describe('CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING', () => {
 		const editable = definitions
 			.map((definition) => definition.kind)
 			.filter((kind) => !CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING.includes(kind));
-		expect(editable).toEqual(['whitelist-json']);
+		expect(editable.sort()).toEqual(['server-properties', 'whitelist-json']);
 	});
 });

@@ -97,6 +97,13 @@ the **run-debug** skill.
 - **Per-server config lives in `mserve.json`** in each server's directory (RAM,
   flags, provider, java path, backup policy…). The frontend mirrors a subset to
   `localStorage`; the backend owns the file. See `support/mserve_config.rs`.
+- **Saves while a JVM runs are staged:** `update_server_settings`, `set_server_rcon`
+  and server.properties writes (`write_managed_server_config_file`,
+  `apply_server_properties`) check the runtime and, while the server is starting,
+  online, stopping or running externally, stage the change in `.mserve-pending.json`
+  (result `staged: true`) instead of writing. `start_server_internal` applies the set
+  before it reads mserve.json, and a direct save applies it first. The Settings tab
+  shows the pending values with a "Pending" badge (`components/pending-settings/`).
 - **RCON is auto-provisioned:** on start, mserve writes `enable-rcon=true` + a
   random port and 24-char password into `server.properties`. The server binds RCON
   like the game port (`server-ip`, or all interfaces), so it is LAN-reachable and

@@ -2,7 +2,7 @@
 
 use super::file_ops::copy_dir_filtered;
 use super::sources::{CONFIG_SCOPE_DIR, CONFIG_SCOPE_FILES};
-use crate::app::support::world_folders_in;
+use crate::app::support::{forget_pending_properties, world_folders_in};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -89,6 +89,12 @@ pub(in crate::app) fn restore_backup_contents(
         }
         fs::copy(&source, server_directory.join(file)).map_err(|err| err.to_string())?;
         restored_configs = true;
+        // Staged keys would undo part of the restore on the next start.
+        if file == "server.properties"
+            && let Err(err) = forget_pending_properties(server_directory)
+        {
+            eprintln!("Could not drop the pending server.properties keys after a restore: {err}");
+        }
     }
     let config_dir_source = backup_directory.join(CONFIG_SCOPE_DIR);
     if config_dir_source.is_dir() {
@@ -283,5 +289,29 @@ mod tests {
 
         assert!(!dir.path().join("world").join("notes.txt").exists());
         assert!(snapshot.join("world").join("notes.txt").is_file());
+    }
+
+    #[test]
+    fn restoring_server_properties_drops_the_keys_staged_for_it() {
+        use crate::app::support::{read_pending_settings, update_pending_settings};
+        let dir = tempfile::tempdir().unwrap();
+        let backup = tempfile::tempdir().unwrap();
+        write_file(&dir.path().join("server.properties"), "motd=Now\n");
+        write_file(&backup.path().join("server.properties"), "motd=Then\n");
+        update_pending_settings(dir.path(), |pending| {
+            pending
+                .properties
+                .insert("motd".to_string(), "Staged".to_string());
+            pending
+                .mserve
+                .insert("ram".to_string(), serde_json::json!(8.0));
+            Ok(())
+        })
+        .unwrap();
+
+        restore_backup_contents(dir.path(), backup.path()).unwrap();
+        let pending = read_pending_settings(dir.path()).unwrap();
+        assert!(pending.properties.is_empty());
+        assert_eq!(pending.mserve.len(), 1);
     }
 }

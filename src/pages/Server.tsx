@@ -395,6 +395,7 @@ const Server: React.FC = () => {
 							isBusy={isBusy}
 							setIsBusy={setIsBusy}
 							syncServerContents={syncServerContents}
+							onRestart={() => void handleRestart()}
 						/>
 					</div>
 				)}

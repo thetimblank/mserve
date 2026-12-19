@@ -2,6 +2,7 @@ import React from 'react';
 import { toast } from 'sonner';
 
 import { getErrorMessage } from '@/lib/utils';
+import { PENDING_SAVE_MESSAGE } from '@/lib/pending-settings';
 
 import { getManagedConfigToastId, readManagedConfigFile, writeManagedConfigFile } from './file-operations';
 import type { ServerConfigFileEditorProps } from './types';
@@ -93,7 +94,7 @@ export const useManagedConfigFile = ({
 			if (result.warning) {
 				toast.warning(result.warning);
 			} else {
-				toast.success(`${title} saved.`);
+				toast.success(result.staged ? PENDING_SAVE_MESSAGE : `${title} saved.`);
 			}
 			await callbacksRef.current.onSaved?.();
 		} catch (err) {

@@ -10,6 +10,9 @@ import { useExperience } from '@/data/user';
 import { BungeeConfigLayoutError } from '@/lib/bungee-config-yaml';
 import { loadServerIcon, setServerIconFromPath } from '@/lib/server-icon';
 import { cn, getErrorMessage } from '@/lib/utils';
+import { PendingBadge } from '@/components/pending-settings/pending-badge';
+import { usePendingSettings } from '@/components/pending-settings/pending-settings-context';
+import { PENDING_SAVE_MESSAGE } from '@/lib/pending-settings';
 
 import { type LoadedServerListMotd, resolveServerListMotdSource, type ServerListMotdSource } from './server-list-motd';
 
@@ -39,6 +42,7 @@ export function ServerListSettingsSection({ server, disabled, onPropertiesSaved 
 	const [motd, setMotd] = React.useState('');
 	const [motdError, setMotdError] = React.useState<string | null>(null);
 	const [isSaving, setIsSaving] = React.useState(false);
+	const { isPropertyPending } = usePendingSettings();
 
 	React.useEffect(() => {
 		let cancelled = false;
@@ -96,8 +100,9 @@ export function ServerListSettingsSection({ server, disabled, onPropertiesSaved 
 		if (!source || !canEditMotd || loaded === null) return;
 		setIsSaving(true);
 		try {
-			setLoaded(await source.save(directory, loaded, motd));
-			toast.success('Server list message saved.');
+			const saved = await source.save(directory, loaded, motd);
+			setLoaded(saved);
+			toast.success(saved.staged ? PENDING_SAVE_MESSAGE : 'Server list message saved.');
 			await onPropertiesSaved?.();
 		} catch (err) {
 			toast.error(getErrorMessage(err, 'Could not save the server list message.'));
@@ -152,6 +157,9 @@ export function ServerListSettingsSection({ server, disabled, onPropertiesSaved 
 			<div className='space-y-3'>
 				<MotdEditor
 					label='Message (MOTD)'
+					labelAddon={
+						<PendingBadge show={source.kind === 'server-properties' && isPropertyPending('motd')} />
+					}
 					description={describeMotd(source.kind)}
 					title={server.name}
 					icon={iconPicker}

@@ -71,7 +71,8 @@ export type RepairMserveJsonPayload = MserveRepairPayload;
 
 export type PromptMserveRepairOptions = RepairMserveJsonPayload;
 
-const syncServerMserveJson = (directory: string, id?: string) =>
+/** One sync of a server's mserve.json, without the repair prompt. */
+export const syncServerMserveJson = (directory: string, id?: string) =>
 	invoke<SyncMserveJsonResult>('sync_server_mserve_json', { directory, id });
 
 const repairServerMserveJson = (payload: RepairMserveJsonPayload) =>

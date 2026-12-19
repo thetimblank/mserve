@@ -22,6 +22,7 @@ fn the_editor_round_trips_a_latin1_server_properties() {
             loaded_content: None,
         },
         &Processes::default(),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -60,6 +61,7 @@ fn save_loaded_server_properties(
             loaded_content: loaded.map(str::to_string),
         },
         &Processes::default(),
+        None,
     )
     .unwrap()
 }
@@ -194,13 +196,17 @@ fn with_rcon_turned_off_the_rcon_keys_save_as_edited() {
     assert_eq!(saved.warning, None);
     assert_eq!(read_saved(dir.path(), "server.properties"), edited);
 
-    apply_server_properties(ApplyServerPropertiesPayload {
-        directory: dir.path().to_string_lossy().to_string(),
-        updates: vec![PropertyUpdate {
-            key: "broadcast-rcon-to-ops".to_string(),
-            value: "true".to_string(),
-        }],
-    })
+    super::property_updates::apply_server_properties_blocking(
+        ApplyServerPropertiesPayload {
+            directory: dir.path().to_string_lossy().to_string(),
+            updates: vec![PropertyUpdate {
+                key: "broadcast-rcon-to-ops".to_string(),
+                value: "true".to_string(),
+            }],
+        },
+        &Processes::default(),
+        None,
+    )
     .unwrap();
 }
 

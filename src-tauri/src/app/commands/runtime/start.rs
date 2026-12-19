@@ -12,7 +12,7 @@ use super::reservation::{
 use super::start_ports::resolve_start_port;
 use super::tunnel::launch_tunnel;
 use super::{Processes, ensure_java_executable_exists, provider_is_proxy, resolve_java_executable};
-use crate::app::commands::{launch_upnp, run_blocking};
+use crate::app::commands::{apply_pending_before_launch, launch_upnp, run_blocking};
 use crate::app::support::{
     RconSession, can_bind_port, emit_output_reader, emit_system_line, ensure_rcon_enabled,
     get_runtime_config, is_restoring, isolate_in_own_process_group, kill_child_process_group,
@@ -36,7 +36,7 @@ pub(in crate::app) fn default_sleep_motd() -> String {
 /// backend auto-restart (supervisor), and sleep-mode wake (sleep listener).
 ///
 /// Runs in two steps. **Prepare** is everything up to the launch: the backup
-/// wait, Java resolution, claiming the key, the port checks (which ignore the
+/// wait, the pending settings (staged while the last run was up), Java resolution, claiming the key, the port checks (which ignore the
 /// server's own wake listener), and the writes to the server's files (a moved
 /// port, RCON). **Spawn** starts Java. A sleeping server's wake listener keeps
 /// its port through prepare, so a player joining then gets the wake message
@@ -52,9 +52,14 @@ pub(in crate::app) fn start_server_internal(
         return Err("Server directory does not exist.".to_string());
     }
 
-    let config = get_runtime_config(&directory_path)?;
     let key = server_key(&directory);
     wait_for_auto_backup(&app, &directory)?;
+    wait_for_supervisor_reap(&processes, &key, REAP_WAIT);
+    // Settings saved while the last run was up apply here, ahead of everything
+    // that reads them: mserve.json drives the Java, heap, port and RCON choices
+    // below, and server.properties is read by the port checks and the launch.
+    apply_pending_before_launch(&app, &directory, &processes);
+    let config = get_runtime_config(&directory_path)?;
     let java_executable = resolve_java_executable(&config, java_executable.as_deref())?;
     ensure_java_executable_exists(&java_executable)?;
     let (host, configured_port) = resolve_telemetry_target(&config, &directory_path);
@@ -62,7 +67,6 @@ pub(in crate::app) fn start_server_internal(
     let listen_ip = resolve_listen_ip(&directory_path, config.provider_name(), &host);
     let auto_ram = read_auto_ram_inputs(&directory_path, &config, &java_executable);
     let generation = next_generation();
-    wait_for_supervisor_reap(&processes, &key, REAP_WAIT);
 
     // Claim the key in the same critical section as the "already running" check,
     // so concurrent starters (this command, a restart thread, auto-restart, a

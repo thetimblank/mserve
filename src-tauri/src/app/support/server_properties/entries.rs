@@ -111,7 +111,7 @@ pub(super) fn logical_lines(bytes: &[u8]) -> impl Iterator<Item = LogicalLine<'_
 /// The value (possibly empty) the server reads for `key` from
 /// `server.properties` text: keys are case-sensitive, the last entry of a
 /// repeated key wins, escapes are decoded and trailing whitespace is kept.
-pub(super) fn property_value(text: &str, key: &str) -> Option<String> {
+pub(in crate::app) fn property_value(text: &str, key: &str) -> Option<String> {
     logical_lines(split_bom(text.as_bytes()).1)
         .filter_map(|line| line.entry())
         .filter(|(found_key, _)| found_key == key)
@@ -166,7 +166,7 @@ pub(in crate::app) fn escape_property_value(value: &str) -> String {
 /// `\uXXXX` becomes that UTF-16 unit, `\t`, `\n`, `\r` and `\f` become their
 /// control characters, and any other escaped character stands for itself. The
 /// inverse of `escape_property_value`.
-fn unescape_property_value(raw: &str) -> String {
+pub(in crate::app) fn unescape_property_value(raw: &str) -> String {
     let mut units: Vec<u16> = Vec::with_capacity(raw.len());
     let mut chars = raw.chars();
     while let Some(ch) = chars.next() {

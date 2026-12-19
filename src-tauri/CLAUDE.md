@@ -49,7 +49,9 @@ src/app/
 │   ├── networks.rs       networks.json + per-server network file (Velocity forwarding)
 │   ├── settings.rs       update_server_settings / backup settings, Java + custom flags,
 │   │                     default servers root, set/get_server_rcon (RCON opt-out),
-│   │                     set_server_sleep_settings (saves while the server runs)
+│   │                     set_server_sleep_settings (saves while the server runs);
+│   │                     settings/pending.rs: get/discard_pending_settings, jvm_running,
+│   │                     and the apply the start path and direct saves run first
 │   ├── backups.rs        create/restore/delete/lock backups, apply retention
 │   ├── items.rs          plugin/world/datapack scan, toggle, delete; items/ holds export,
 │   │                     upload and world replacement, plus storage.rs (get_disk_space:
@@ -88,6 +90,9 @@ src/app/
     │                      and server-icon.png as favicon, wakes on join); SleepSettings re-reads the
     │                      sleep fields of mserve.json (supervisor every poll, listener as sleep starts)
     ├── content_meta.rs    .mserve-content.json provenance sidecar for installed content
+    ├── pending_settings.rs  .mserve-pending.json: settings saved while a JVM runs (mserve.json
+    │                      keys, server.properties keys, a staged jar in .mserve-pending-jar),
+    │                      applied before the next start reads its config
     ├── start_times.rs     learned start time (spawn → online, last 5 starts) in the
     │                      .mserve-start-times.json sidecar: the wake kick's "about N seconds"
     ├── download.rs        HTTP client, per-user scratch dir (not /tmp on Linux), verified

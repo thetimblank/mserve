@@ -15,7 +15,8 @@ import {
 	type SecurityFinding,
 	type SecuritySeverity,
 } from '@/lib/server-security-audit';
-import { isStoppedStatus, type Server } from '@/data/servers';
+import { type Server } from '@/data/servers';
+import { isJvmRunningStatus } from '@/lib/pending-settings';
 import { useSecurityAudit } from './use-security-audit';
 import SecurityPluginGuide from './security-plugin-guide';
 
@@ -33,10 +34,9 @@ const SEVERITY_META: Record<
 
 const FindingRow: React.FC<{
 	finding: SecurityFinding;
-	canFix: boolean;
 	isApplying: boolean;
 	onFix: (finding: SecurityFinding) => void;
-}> = ({ finding, canFix, isApplying, onFix }) => {
+}> = ({ finding, isApplying, onFix }) => {
 	const meta = SEVERITY_META[finding.severity];
 	const Icon = meta.icon;
 	const hasPropertyFix = finding.fix?.kind === 'properties';
@@ -53,8 +53,7 @@ const FindingRow: React.FC<{
 					size='sm'
 					variant='secondary'
 					className='shrink-0'
-					disabled={!canFix || isApplying}
-					title={canFix ? undefined : 'Stop the server to change server.properties.'}
+					disabled={isApplying}
 					onClick={() => onFix(finding)}>
 					Fix
 				</Button>
@@ -67,8 +66,9 @@ const SecuritySettingsSection: React.FC<Props> = ({ server }) => {
 	const { findings, isLoading, isApplying, applyPropertyUpdates, applyAllRecommended } =
 		useSecurityAudit(server);
 
-	// server.properties is read at boot, so fixes only make sense while stopped.
-	const canFix = isStoppedStatus(server.status);
+	// server.properties is read at boot: a fix made while the server runs is
+	// staged and applies on its next start.
+	const isJvmRunning = isJvmRunningStatus(server.status);
 	const counts = summarizeSecurityFindings(findings);
 
 	const sorted = React.useMemo(
@@ -87,8 +87,10 @@ const SecuritySettingsSection: React.FC<Props> = ({ server }) => {
 	return (
 		<div className='space-y-8'>
 			<div className='space-y-2'>
-				{!canFix && (
-					<p className='text-sm text-muted-foreground'>Stop the server to apply property changes.</p>
+				{isJvmRunning && (
+					<p className='text-sm text-muted-foreground'>
+						The server is running, so fixes apply on its next start.
+					</p>
 				)}
 				{!isLoading && (
 					<div className='flex flex-wrap gap-3 text-sm'>
@@ -112,7 +114,6 @@ const SecuritySettingsSection: React.FC<Props> = ({ server }) => {
 						<FindingRow
 							key={finding.id}
 							finding={finding}
-							canFix={canFix}
 							isApplying={isApplying}
 							onFix={handleFix}
 						/>
@@ -121,7 +122,7 @@ const SecuritySettingsSection: React.FC<Props> = ({ server }) => {
 			</Container>
 
 			{hasRecommendedFixes && (
-				<Button disabled={!canFix || isApplying} onClick={() => void applyAllRecommended()}>
+				<Button disabled={isApplying} onClick={() => void applyAllRecommended()}>
 					{isApplying && <Loader2 className='size-4 animate-spin' />}
 					Apply all recommended fixes
 				</Button>

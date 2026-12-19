@@ -18,6 +18,7 @@ import {
 } from '@/lib/java-runtime-service';
 import { useJavaRuntimes } from '@/data/java-runtimes';
 import { resolveServerJavaExecutable } from '@/lib/java-resolution';
+import { resolveLaunchJavaFields } from '@/lib/pending-settings';
 import { isJavaCompatible } from '@/lib/java-compatibility';
 import { useUser } from '@/data/user';
 import type { Server } from '@/data/servers';
@@ -234,10 +235,13 @@ export const useServerJavaResolver = () => {
 	const { ensureJava } = useJavaDownload();
 
 	return React.useCallback(
-		async (server: Pick<Server, 'provider' | 'java_installation'>): Promise<string | null> => {
+		async (
+			server: Pick<Server, 'provider' | 'java_installation'> & Partial<Pick<Server, 'file' | 'directory'>>,
+		): Promise<string | null> => {
+			const launch = await resolveLaunchJavaFields(server);
 			const resolution = resolveServerJavaExecutable({
-				provider: server.provider,
-				javaInstallation: server.java_installation,
+				provider: launch.provider,
+				javaInstallation: launch.java_installation,
 				globalDefault: user.java_installation_default,
 				runtimes: await waitForRuntimes(),
 			});

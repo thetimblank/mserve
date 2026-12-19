@@ -14,6 +14,8 @@ import { examplePaths } from '@/lib/platform';
 import { parseCustomFlagsInput } from '@/pages/server/server-utils';
 import JavaRuntimeSelect from '../java-runtime-select';
 import { HelpButton } from '../help/help-button';
+import { PendingBadge } from '../pending-settings/pending-badge';
+import { usePendingSettings } from '../pending-settings/pending-settings-context';
 import { SettingsRow } from '../settings/settings-row';
 import { useEditServerSettings } from './context';
 import { SectionShell, SettingsErrorNote } from './section-shell';
@@ -83,10 +85,13 @@ const AutomaticJavaRuntime: React.FC = () => {
 const ProviderSettingsRow: React.FC = () => {
 	const { server, settingsForm, updateProvider, jdkVersionsDraft, setJdkVersionsDraft } =
 		useEditServerSettings();
+	const { pendingProviderFields } = usePendingSettings();
+	const isProviderPending = [...pendingProviderFields].some((field) => field !== 'supported_telemetry');
 
 	return (
 			<SettingsRow
 				title='Provider'
+				titleAddon={<PendingBadge show={isProviderPending} />}
 				description='Provider metadata controls telemetry and runtime compatibility hints.'>
 				<div className='grid @md:grid-cols-2 gap-4 items-start'>
 					<div className='space-y-2'>
@@ -220,6 +225,8 @@ export const JavaProviderSettingsSection: React.FC = () => {
 		updateSettingsField,
 	} = useEditServerSettings();
 	const { isBeginner, isAdvanced } = useExperience();
+	const { isMservePending } = usePendingSettings();
+	const isJavaPending = isMservePending('java_installation');
 
 	return (
 		<SectionShell>
@@ -234,6 +241,7 @@ export const JavaProviderSettingsSection: React.FC = () => {
 								{effectiveJavaRuntimeLabel}
 							</span>
 						)}
+						<PendingBadge show={isJavaPending} />
 					</>
 				}
 				description={
@@ -262,6 +270,7 @@ export const JavaProviderSettingsSection: React.FC = () => {
 				<SettingsRow
 					title='Java installation override'
 					htmlFor='edit-java-installation'
+					titleAddon={<PendingBadge show={isJavaPending} />}
 					description={
 						<>
 							Point to a specific <span className='font-mono'>java</span> executable. Leave blank to
@@ -282,6 +291,7 @@ export const JavaProviderSettingsSection: React.FC = () => {
 				<SettingsRow
 					title='Extra launch flags'
 					htmlFor='edit-custom-flags'
+					titleAddon={<PendingBadge show={isMservePending('custom_flags')} />}
 					description='One flag per line. Java options (like -XX:… or -D…) go to Java, anything else (like --nogui) goes to the server.'>
 					<Textarea
 						id='edit-custom-flags'
