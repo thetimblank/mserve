@@ -31,6 +31,10 @@ const decorationIcon = (key: MotdDecorationKey) => {
 	return <Shuffle className='size-3.5' />;
 };
 
+/** A native color input trimmed to fit inside a 24px toolbar control. */
+const COLOR_PICKER_CLASS =
+	'size-3.5 cursor-pointer rounded-sm border-0 bg-transparent p-0 [&::-webkit-color-swatch]:rounded-sm [&::-webkit-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-0';
+
 type MotdToolbarProps = {
 	format: MotdFormat;
 	disabled: boolean;
@@ -128,11 +132,11 @@ export const MotdToolbar: React.FC<MotdToolbarProps> = ({
 			</ButtonGroup>
 
 			{format === 'minimessage' && (
-				<div className='flex items-center gap-2 rounded-md border-2 px-2 py-1'>
-					<Palette className='size-4 text-muted-foreground' />
+				<div className='flex h-6 items-center gap-1.5 rounded-md border-2 px-1.5'>
+					<Palette className='size-3 text-muted-foreground' />
 					<input
 						type='color'
-						className='size-7 rounded-md border-0 bg-transparent p-0'
+						className={COLOR_PICKER_CLASS}
 						onChange={onCustomColorChange}
 						disabled={disabled}
 						aria-label='Custom text color'
@@ -141,11 +145,11 @@ export const MotdToolbar: React.FC<MotdToolbarProps> = ({
 			)}
 
 			{format === 'minimessage' && (
-				<div className='flex items-center gap-2 rounded-md border-2 px-2 py-1'>
-					<Paintbrush className='size-4 text-muted-foreground' />
+				<div className='flex h-6 items-center gap-1.5 rounded-md border-2 px-1.5'>
+					<Paintbrush className='size-3 text-muted-foreground' />
 					<input
 						type='color'
-						className='size-7 rounded-md border-0 bg-transparent p-0'
+						className={COLOR_PICKER_CLASS}
 						onChange={onShadowChange}
 						disabled={disabled}
 						aria-label='Text shadow color'
