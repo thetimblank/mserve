@@ -21,6 +21,7 @@ use super::super::{
 };
 use super::auto_backup::{AutoBackupReason, AutoBackupSettings, spawn_auto_backup};
 use super::runtime_io::{emit_system_line, stop_request};
+use super::sleep_listener::SleepSettings;
 use super::telemetry::{
     StatusPingResult, collect_process_metrics, collect_status_ping, collect_tps_via_rcon,
     probe_port,
@@ -157,8 +158,22 @@ pub(in crate::app) fn spawn_supervisor(
                 None
             };
 
+            // The sleep settings are read from mserve.json on every poll, so a
+            // change saved while the server runs applies to the idle clock at
+            // once. What the run started with is the fallback when the file can't
+            // be read.
+            let (sleep_enabled, sleep_idle_minutes) =
+                if snapshot.has_child && !snapshot.is_proxy && online_now {
+                    SleepSettings::load(&snapshot.directory)
+                        .map_or((snapshot.sleep_enabled, snapshot.sleep_idle_minutes), |s| {
+                            (s.enabled, s.idle_minutes)
+                        })
+                } else {
+                    (snapshot.sleep_enabled, snapshot.sleep_idle_minutes)
+                };
+
             let now = Instant::now();
-            if snapshot.sleep_enabled
+            if sleep_enabled
                 && !snapshot.is_proxy
                 && snapshot.has_child
                 && matches!(new_state, LifecycleState::Online)
@@ -178,13 +193,12 @@ pub(in crate::app) fn spawn_supervisor(
             let idle_for = idle_since
                 .map(|since| now.duration_since(since))
                 .unwrap_or_default();
-            let sleep_threshold =
-                Duration::from_secs(u64::from(snapshot.sleep_idle_minutes.max(1)) * 60);
+            let sleep_threshold = Duration::from_secs(u64::from(sleep_idle_minutes.max(1)) * 60);
             let sleep_now = should_sleep(
                 new_state,
                 snapshot.has_child,
                 snapshot.is_proxy,
-                snapshot.sleep_enabled,
+                sleep_enabled,
                 status.players_online,
                 idle_for,
                 sleep_threshold,
@@ -328,7 +342,7 @@ pub(in crate::app) fn spawn_supervisor(
                     &snapshot.directory,
                     format!(
                         "No players for {} minute(s). Putting the server to sleep.",
-                        snapshot.sleep_idle_minutes.max(1)
+                        sleep_idle_minutes.max(1)
                     ),
                 );
             }

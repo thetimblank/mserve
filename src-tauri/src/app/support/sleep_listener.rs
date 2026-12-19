@@ -10,11 +10,14 @@
 //!
 //! std sockets only (no async) so it builds identically on Windows and Linux.
 
-use super::super::{LifecycleState, ServerRuntime, TelemetrySample};
+use super::super::commands::server_icon_favicon;
+use super::super::{LifecycleState, RuntimeServerConfig, ServerRuntime, TelemetrySample};
+use super::core::get_runtime_config;
 use super::mc_protocol::{
     build_login_disconnect_packet, build_status_packet, build_status_response_json, read_handshake,
     read_varint_from_stream, with_packet_length,
 };
+use super::mserve_config::{DEFAULT_SLEEP_IDLE_MINUTES, DEFAULT_SLEEP_MOTD};
 use super::playit;
 use super::runtime_io::emit_system_line;
 use super::server_properties::read_property;
@@ -63,15 +66,67 @@ fn wake_message(estimate_secs: u32) -> String {
     format!("§eWaking the server up…\n§7Rejoin in about {estimate_secs} seconds.")
 }
 
+/// The sleep settings in mserve.json. The supervisor reads them on every poll
+/// and the listener when sleep starts, so a change saved while the server runs
+/// applies without a restart.
+#[derive(Debug, PartialEq)]
+pub(in crate::app) struct SleepSettings {
+    pub enabled: bool,
+    pub idle_minutes: u32,
+    pub motd: String,
+}
+
+impl SleepSettings {
+    fn from_config(config: &RuntimeServerConfig) -> Self {
+        Self {
+            enabled: config.sleep_enabled,
+            idle_minutes: config
+                .sleep_idle_minutes
+                .unwrap_or(DEFAULT_SLEEP_IDLE_MINUTES)
+                .max(1),
+            // Kept verbatim: leading spaces are the MOTD editor's alignment padding.
+            motd: config
+                .sleep_motd
+                .clone()
+                .filter(|motd| !motd.trim().is_empty())
+                .unwrap_or_else(|| DEFAULT_SLEEP_MOTD.to_string()),
+        }
+    }
+
+    /// `None` when mserve.json can't be read; callers keep what they had.
+    pub(in crate::app) fn load(directory: &str) -> Option<Self> {
+        get_runtime_config(Path::new(directory.trim()))
+            .ok()
+            .map(|config| Self::from_config(&config))
+    }
+}
+
 /// Everything the listener needs to serve pings and wake the server.
 pub(in crate::app) struct SleepListenerParams {
     pub key: String,
     pub directory: String,
     pub server_id: String,
     pub server_port: u16,
+    /// What the server was started with; `spawn_sleep_listener` replaces it with
+    /// the MOTD in mserve.json as sleep starts (see [`Self::refresh_from_disk`]).
     pub motd: String,
+    /// `data:image/png;base64,…` of `server-icon.png`, read as sleep starts.
+    pub favicon: Option<String>,
     pub java_executable: Option<String>,
     pub generation: u64,
+}
+
+impl SleepListenerParams {
+    /// Reads the MOTD from mserve.json (so one saved while the server ran, or
+    /// before pressing Sleep, is what players see) and the favicon from
+    /// `server-icon.png`. A file that can't be read leaves the old MOTD and no
+    /// favicon.
+    fn refresh_from_disk(&mut self) {
+        if let Some(settings) = SleepSettings::load(&self.directory) {
+            self.motd = settings.motd;
+        }
+        self.favicon = server_icon_favicon(Path::new(self.directory.trim()));
+    }
 }
 
 /// Binds the wake listener and starts its accept loop on a background thread.
@@ -79,8 +134,9 @@ pub(in crate::app) struct SleepListenerParams {
 pub(in crate::app) fn spawn_sleep_listener(
     processes: Processes,
     app: tauri::AppHandle,
-    params: SleepListenerParams,
+    mut params: SleepListenerParams,
 ) -> Result<Arc<AtomicBool>, String> {
+    params.refresh_from_disk();
     let bind_host = resolve_bind_host(Path::new(&params.directory));
     let bind_addr = format!("{bind_host}:{}", params.server_port);
     let listener = TcpListener::bind(&bind_addr)
@@ -174,7 +230,11 @@ fn run_accept_loop(
 
         match listener.accept() {
             Ok((stream, _addr)) => {
-                handle_connection(stream, &params.motd, &kick_message, shutdown, || {
+                let status = StatusInfo {
+                    motd: &params.motd,
+                    favicon: params.favicon.as_deref(),
+                };
+                handle_connection(stream, status, &kick_message, shutdown, || {
                     if waking {
                         return;
                     }
@@ -230,13 +290,20 @@ fn record_sleeping_sample(server_id: &str) {
     );
 }
 
-/// Serves one client: a status ping gets the sleeping MOTD; a login (or
-/// transfer) attempt calls `on_join`, then gets kicked with `kick_message`.
-/// Once `shutdown` is set, the kick stops waiting for the client so the listener
-/// can free the port.
+/// What a status ping is answered with.
+#[derive(Clone, Copy)]
+struct StatusInfo<'a> {
+    motd: &'a str,
+    favicon: Option<&'a str>,
+}
+
+/// Serves one client: a status ping gets the sleeping MOTD (and favicon); a
+/// login (or transfer) attempt calls `on_join`, then gets kicked with
+/// `kick_message`. Once `shutdown` is set, the kick stops waiting for the client
+/// so the listener can free the port.
 fn handle_connection(
     mut stream: TcpStream,
-    motd: &str,
+    status: StatusInfo<'_>,
     kick_message: &str,
     shutdown: &AtomicBool,
     on_join: impl FnOnce(),
@@ -252,7 +319,8 @@ fn handle_connection(
     match handshake.next_state {
         // Status: answer the ping so the server list shows the sleeping MOTD.
         1 => {
-            let json = build_status_response_json(motd, handshake.protocol_version);
+            let json =
+                build_status_response_json(status.motd, handshake.protocol_version, status.favicon);
             if stream.write_all(&build_status_packet(&json)).is_ok() {
                 let _ = stream.flush();
                 // Best-effort pong so the client shows a latency instead of "?".
@@ -433,12 +501,146 @@ mod tests {
             let started = Instant::now();
             let mut joined = false;
             let shutdown = AtomicBool::new(shutting_down);
-            handle_connection(stream, "Sleeping", kick_message, &shutdown, || {
+            let status = StatusInfo {
+                motd: "Sleeping",
+                favicon: None,
+            };
+            handle_connection(stream, status, kick_message, &shutdown, || {
                 joined = true;
             });
             (joined, started.elapsed())
         });
         (address, server)
+    }
+
+    /// Pings like the multiplayer list does and returns the parsed status JSON.
+    fn ping_status(status: StatusInfo<'static>) -> serde_json::Value {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let shutdown = AtomicBool::new(false);
+            handle_connection(stream, status, "kick", &shutdown, || {});
+        });
+
+        let mut handshake = vec![0x00];
+        handshake.extend(crate::app::support::mc_protocol::encode_varint(767));
+        handshake.push(9);
+        handshake.extend(b"localhost");
+        handshake.extend(address.port().to_be_bytes());
+        handshake.push(1); // next state: status
+        let mut bytes = with_packet_length(&handshake);
+        bytes.extend(with_packet_length(&[0x00])); // status request
+
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream.write_all(&bytes).unwrap();
+        let length = read_varint_from_stream(&mut stream).unwrap() as usize;
+        let mut packet = vec![0_u8; length];
+        stream.read_exact(&mut packet).unwrap();
+        drop(stream);
+        server.join().unwrap();
+
+        let mut cursor = 0;
+        assert_eq!(
+            crate::app::support::mc_protocol::read_varint_from_slice(&packet, &mut cursor).unwrap(),
+            0x00
+        );
+        let json =
+            crate::app::support::mc_protocol::read_string_from_slice(&packet, &mut cursor).unwrap();
+        serde_json::from_str(&json).unwrap()
+    }
+
+    #[test]
+    fn a_status_ping_carries_the_favicon_when_the_listener_has_one() {
+        let favicon = "data:image/png;base64,iVBORw0KGgo=";
+        let with = ping_status(StatusInfo {
+            motd: "Nap",
+            favicon: Some(favicon),
+        });
+        assert_eq!(with["favicon"], favicon);
+        assert_eq!(with["description"]["text"], "Nap");
+
+        let without = ping_status(StatusInfo {
+            motd: "Nap",
+            favicon: None,
+        });
+        assert!(without.get("favicon").is_none());
+    }
+
+    /// A minimal PNG header (signature + IHDR) of the given size.
+    fn png_header(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        bytes.extend_from_slice(&13u32.to_be_bytes());
+        bytes.extend_from_slice(b"IHDR");
+        bytes.extend_from_slice(&width.to_be_bytes());
+        bytes.extend_from_slice(&height.to_be_bytes());
+        bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        bytes
+    }
+
+    fn params_for(directory: &Path, motd: &str) -> SleepListenerParams {
+        SleepListenerParams {
+            key: "k".to_string(),
+            directory: directory.to_string_lossy().to_string(),
+            server_id: "id".to_string(),
+            server_port: 25565,
+            motd: motd.to_string(),
+            favicon: None,
+            java_executable: None,
+            generation: 1,
+        }
+    }
+
+    #[test]
+    fn sleep_start_reads_the_motd_and_icon_saved_since_the_server_started() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("mserve.json"),
+            r#"{"id":"srv","file":"server.jar","sleep_enabled":false,"sleep_idle_minutes":7,"sleep_motd":"  Edited while running"}"#,
+        )
+        .unwrap();
+        let png = png_header(64, 64);
+        std::fs::write(dir.path().join("server-icon.png"), &png).unwrap();
+
+        // The runtime still carries the MOTD from when the server started.
+        let mut params = params_for(dir.path(), "Old MOTD from start");
+        params.refresh_from_disk();
+        assert_eq!(params.motd, "  Edited while running");
+        let favicon = params.favicon.expect("an icon on disk is a favicon");
+        assert!(favicon.starts_with("data:image/png;base64,iVBORw0KGgo"));
+
+        // The sleep toggle does not matter: the MOTD is used whenever it sleeps.
+        let settings = SleepSettings::load(&params.directory).unwrap();
+        assert_eq!(
+            settings,
+            SleepSettings {
+                enabled: false,
+                idle_minutes: 7,
+                motd: "  Edited while running".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn sleep_start_without_an_icon_or_readable_config_keeps_what_it_has() {
+        let dir = tempfile::tempdir().unwrap();
+        // No mserve.json, no icon: the start's MOTD stays and there is no favicon.
+        let mut params = params_for(dir.path(), "From start");
+        params.favicon = Some("stale".to_string());
+        params.refresh_from_disk();
+        assert_eq!(params.motd, "From start");
+        assert_eq!(params.favicon, None);
+
+        // An icon that is not a 64x64 PNG is skipped as well, with no error.
+        std::fs::write(dir.path().join("mserve.json"), r#"{"id":"srv"}"#).unwrap();
+        std::fs::write(dir.path().join("server-icon.png"), png_header(32, 32)).unwrap();
+        params.refresh_from_disk();
+        assert_eq!(params.favicon, None);
+        // A config without a MOTD falls back to the default one.
+        assert_eq!(params.motd, DEFAULT_SLEEP_MOTD);
     }
 
     #[test]

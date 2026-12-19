@@ -74,10 +74,17 @@ pub(in crate::app) fn set_server_icon(directory: String, png_bytes: Vec<u8>) -> 
 /// when the server has no icon (or the file isn't a PNG mserve can show).
 #[tauri::command]
 pub(in crate::app) fn get_server_icon(directory: String) -> Result<Option<String>, String> {
-    use base64::Engine as _;
-
     let directory_path = existing_server_directory(&directory)?;
-    let path = directory_path.join(SERVER_ICON_FILE_NAME);
+    let Some(bytes) = read_icon_png(&directory_path)? else {
+        return Ok(None);
+    };
+    Ok(Some(png_data_url(&bytes)))
+}
+
+/// The bytes of `server-icon.png`, or `None` when it is missing, not a regular
+/// file, too large, or not a PNG. Only a failed read of a real file is an error.
+fn read_icon_png(directory: &Path) -> Result<Option<Vec<u8>>, String> {
+    let path = directory.join(SERVER_ICON_FILE_NAME);
     let Ok(metadata) = fs::metadata(&path) else {
         return Ok(None);
     };
@@ -85,11 +92,25 @@ pub(in crate::app) fn get_server_icon(directory: String) -> Result<Option<String
         return Ok(None);
     }
     let bytes = fs::read(&path).map_err(|err| err.to_string())?;
-    if png_dimensions(&bytes).is_none() {
-        return Ok(None);
-    }
-    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    Ok(Some(format!("data:image/png;base64,{encoded}")))
+    Ok(png_dimensions(&bytes).is_some().then_some(bytes))
+}
+
+fn png_data_url(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    format!("data:image/png;base64,{encoded}")
+}
+
+/// `server-icon.png` as the `data:image/png;base64,…` favicon of a status
+/// response (what the sleep listener sends). Like the server itself, it only
+/// offers an icon that is exactly 64×64, since a client rejects any other size;
+/// it never resizes. A missing or unreadable file, or one that isn't such a PNG,
+/// is just no favicon.
+pub(in crate::app) fn server_icon_favicon(directory: &Path) -> Option<String> {
+    let bytes = read_icon_png(directory).ok().flatten()?;
+    (png_dimensions(&bytes) == Some((SERVER_ICON_SIZE, SERVER_ICON_SIZE)))
+        .then(|| png_data_url(&bytes))
 }
 
 /// Image types the icon picker accepts; the webview decodes them.
@@ -198,6 +219,33 @@ mod tests {
             std::fs::read(dir.path().join("server-icon.png")).unwrap(),
             png
         );
+    }
+
+    #[test]
+    fn the_favicon_is_a_data_url_of_a_64_square_png_only() {
+        let dir = tempfile::tempdir().unwrap();
+        // No file, no favicon.
+        assert_eq!(server_icon_favicon(dir.path()), None);
+
+        let icon = dir.path().join("server-icon.png");
+        let png = png_header(64, 64);
+        std::fs::write(&icon, &png).unwrap();
+        let favicon = server_icon_favicon(dir.path()).unwrap();
+        assert!(favicon.starts_with("data:image/png;base64,iVBORw0KGgo"));
+        assert_eq!(
+            Some(favicon),
+            get_server_icon(dir.path().to_string_lossy().into()).unwrap()
+        );
+
+        // Not resized: a PNG of another size, or not a PNG at all, is skipped.
+        std::fs::write(&icon, png_header(128, 128)).unwrap();
+        assert_eq!(server_icon_favicon(dir.path()), None);
+        std::fs::write(&icon, b"not a png").unwrap();
+        assert_eq!(server_icon_favicon(dir.path()), None);
+        // A directory in its place is no icon either.
+        std::fs::remove_file(&icon).unwrap();
+        std::fs::create_dir(&icon).unwrap();
+        assert_eq!(server_icon_favicon(dir.path()), None);
     }
 
     #[test]

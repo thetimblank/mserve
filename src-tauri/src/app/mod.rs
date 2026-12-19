@@ -182,6 +182,7 @@ pub fn run() {
             get_server_upnp,
             set_server_rcon,
             get_server_rcon,
+            set_server_sleep_settings,
             check_upnp,
             complete_startup,
             confirm_close

@@ -161,13 +161,23 @@ pub(in crate::app) fn read_handshake(stream: &mut TcpStream) -> Result<Handshake
 ///
 /// The client reads the MOTD as one legacy string, so `§r` goes before each line
 /// break: the editor's preview starts every line unformatted.
-pub(in crate::app) fn build_status_response_json(motd: &str, protocol_version: i32) -> String {
-    serde_json::json!({
+///
+/// `favicon` is the `data:image/png;base64,…` icon the server list shows; without
+/// one the field is left out and the client shows its default icon.
+pub(in crate::app) fn build_status_response_json(
+    motd: &str,
+    protocol_version: i32,
+    favicon: Option<&str>,
+) -> String {
+    let mut response = serde_json::json!({
         "version": { "name": "Sleeping", "protocol": protocol_version },
         "players": { "online": 0, "max": 0, "sample": [] },
         "description": { "text": motd.replace('\n', "§r\n") },
-    })
-    .to_string()
+    });
+    if let Some(favicon) = favicon {
+        response["favicon"] = serde_json::Value::from(favicon);
+    }
+    response.to_string()
 }
 
 /// Wraps a status-response JSON string in a status packet (state 1, id 0x00).
@@ -252,25 +262,34 @@ mod tests {
 
     #[test]
     fn status_response_json_carries_motd_and_protocol() {
-        let json = build_status_response_json("Sleeping. Join to wake", 765);
+        let json = build_status_response_json("Sleeping. Join to wake", 765, None);
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed["description"]["text"], "Sleeping. Join to wake");
         assert_eq!(parsed["version"]["protocol"], 765);
         assert_eq!(parsed["players"]["online"], 0);
+        assert!(parsed.get("favicon").is_none());
+    }
+
+    #[test]
+    fn status_response_carries_the_favicon_when_there_is_one() {
+        let favicon = "data:image/png;base64,iVBORw0KGgo=";
+        let json = build_status_response_json("nap", 765, Some(favicon));
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["favicon"], favicon);
     }
 
     /// BUG-035: the client reads the MOTD as one legacy string, so line 1's
     /// formatting would carry into line 2, unlike in the editor's preview.
     #[test]
     fn status_response_resets_motd_formatting_at_the_line_break() {
-        let json = build_status_response_json("§a§lHello\nWorld", 765);
+        let json = build_status_response_json("§a§lHello\nWorld", 765, None);
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed["description"]["text"], "§a§lHello§r\nWorld");
     }
 
     #[test]
     fn status_packet_framing_round_trips() {
-        let json = build_status_response_json("nap", 765);
+        let json = build_status_response_json("nap", 765, None);
         let packet = build_status_packet(&json);
         // [len][id=0x00][string]
         let mut cursor = 0;
