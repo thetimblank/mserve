@@ -151,6 +151,15 @@ try = ["lobby"]
 		expect(save(withNumbers, { 'show-max-players': '0' })).toContain('show-max-players = 0');
 	});
 
+	it('edits the MOTD as plain stored text, MiniMessage tags and line breaks as written', () => {
+		const twoLines = content.replace('"<#09add3>A Velocity Server"', '"<red>One\\n  <bold>Two"');
+
+		expect(parseVelocityEditorState(twoLines, definition).values.motd).toBe('<red>One\n  <bold>Two');
+		expect(save(twoLines)).toBe(twoLines);
+		const edited = save(twoLines, { motd: '<gold>New\n<gray>Line' });
+		expect(edited).toBe(twoLines.replace('"<red>One\\n  <bold>Two"', '"<gold>New\\n<gray>Line"'));
+	});
+
 	it('keeps a featured value that was already blank in the file (BUG-062)', () => {
 		const blank = 'show-max-players = ""\nonline-mode = ""\nbind = "0.0.0.0:25565"\n';
 

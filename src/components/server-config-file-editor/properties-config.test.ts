@@ -129,18 +129,18 @@ describe('serializePropertiesMap (characterization)', () => {
 });
 
 describe('parseServerPropertiesEditorState (characterization)', () => {
-	it('turns the stored MOTD line break escape into a real newline', () => {
+	it('shows the MOTD as stored: escapes and codes as written (the preview lives in Server List)', () => {
 		const { values, sourceValues } = parseServerPropertiesEditorState(
-			'motd=Line one\\nLine two',
+			'motd=\\u00A7aLine one\\nLine two',
 			serverProperties().featuredProperties,
 		);
-		expect(values.motd).toBe('Line one\nLine two');
-		expect(sourceValues.get('motd')).toBe('Line one\nLine two');
+		expect(values.motd).toBe('\\u00A7aLine one\\nLine two');
+		expect(sourceValues.get('motd')).toBe('\\u00A7aLine one\\nLine two');
 	});
 
-	it('adds an empty MOTD when the file has none, but no other missing featured key', () => {
+	it('adds no missing featured key, the MOTD included', () => {
 		const { values } = parseServerPropertiesEditorState('pvp=true', serverProperties().featuredProperties);
-		expect(values).toEqual({ pvp: 'true', motd: '' });
+		expect(values).toEqual({ pvp: 'true' });
 	});
 });
 
@@ -212,17 +212,22 @@ describe('createServerPropertiesContent (characterization)', () => {
 		expect(lines).toContain('new-key=x');
 	});
 
-	it('stores a two-line MOTD on one physical line with a literal \\n', () => {
+	it('writes the plain MOTD field back exactly as typed, escapes included', () => {
 		const { sourceValues, values } = parseServerPropertiesEditorState(
 			FULL_FILE,
 			serverProperties().featuredProperties,
 		);
 		const output = createServerPropertiesContent(
 			sourceValues,
-			{ ...values, motd: 'Top\nBottom' },
+			{ ...values, motd: '\\u00A7cTop\\nBottom' },
 			serverProperties(),
 		);
-		expect(linesOf(output)[0]).toBe('motd=Top\\nBottom');
+		expect(linesOf(output)[0]).toBe('motd=\\u00A7cTop\\nBottom');
+	});
+
+	it('round-trips an escaped MOTD it did not touch byte for byte', () => {
+		const file = FULL_FILE.replace('motd=A Minecraft Server', 'motd=\\    \\u00A7lBold\\u00A7r\\nTwo');
+		expect(linesOf(saveUnchanged(file))[0]).toBe('motd=\\    \\u00A7lBold\\u00A7r\\nTwo');
 	});
 
 	it('rejects bad numbers, ports, negatives and unknown enum values', () => {
@@ -271,11 +276,10 @@ describe('createServerPropertiesContent (characterization)', () => {
 			'white-list',
 			'online-mode',
 			'server-ip',
+			'motd',
 		]) {
 			expect(output).not.toMatch(new RegExp(`^${key}=`, 'm'));
 		}
-		// The MOTD editor always has a value (parse adds an empty one), as before.
-		expect(linesOf(output)).toContain('motd=');
 	});
 
 	it('saves a whitelist toggle on a fresh motd-only file (BUG-001)', () => {
