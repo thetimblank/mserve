@@ -139,15 +139,18 @@ describe('ServerListSettingsSection', () => {
 });
 
 /** Clicks Save in the unsaved-changes toast and returns the config file written. */
-const saveAndCaptureWrite = async () => {
-	let written: { fileName: string; content: string; loadedContent: string | null } | null = null;
+type WrittenConfigFile = { fileName: string; content: string; loadedContent: string | null };
+
+const saveAndCaptureWrite = async (): Promise<WrittenConfigFile> => {
+	const writes: WrittenConfigFile[] = [];
 	mockInvoke('write_managed_server_config_file', (args) => {
-		written = (args as { payload: NonNullable<typeof written> }).payload;
-		return { fileName: written.fileName, content: written.content, warning: null };
+		const { payload } = args as { payload: WrittenConfigFile };
+		writes.push(payload);
+		return { fileName: payload.fileName, content: payload.content, warning: null };
 	});
 	fireEvent.click(await screen.findByRole('button', { name: /Save message/ }));
-	await waitFor(() => expect(written).not.toBeNull());
-	return written as unknown as NonNullable<typeof written>;
+	await waitFor(() => expect(writes).toHaveLength(1));
+	return writes[0];
 };
 
 /** Switches to source mode and replaces the first line. */
