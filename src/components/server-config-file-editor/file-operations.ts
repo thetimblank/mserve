@@ -21,6 +21,3 @@ export const writeManagedConfigFile = (
 	const payload: ManagedConfigFileWritePayload = { directory, fileName, content, loadedContent };
 	return invoke<ManagedConfigFileReadResult>('write_managed_server_config_file', { payload });
 };
-
-export const getManagedConfigToastId = (serverDirectory: string, fileName: string) =>
-	`managed-config-${serverDirectory}-${fileName}`;

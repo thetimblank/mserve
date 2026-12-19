@@ -2,30 +2,40 @@ import React from 'react';
 import { toast } from 'sonner';
 
 import { getErrorMessage } from '@/lib/utils';
-import { PENDING_SAVE_MESSAGE } from '@/lib/pending-settings';
 import { usePendingSettings } from '@/components/pending-settings/pending-settings-context';
+import { useAutoSave } from '@/hooks/use-auto-save';
 
-import { getManagedConfigToastId, readManagedConfigFile, writeManagedConfigFile } from './file-operations';
+import { readManagedConfigFile, writeManagedConfigFile } from './file-operations';
 import type { ServerConfigFileEditorProps } from './types';
-import { useUnsavedChangesToast } from './use-unsaved-changes-toast';
+
+/** What `buildContent` returns: the text, or the text with the state it was built from. */
+type BuiltContent = string | { content: string; snapshot: unknown };
 
 type UseManagedConfigFileOptions = ServerConfigFileEditorProps & {
-	/** Loads file content into the editor's state. Throw to report unreadable content. */
-	applyContent: (content: string) => void;
 	/**
-	 * The text to write. Throw (or reject) to report a validation error instead of
-	 * saving. It may be async, e.g. to look up data the file needs.
+	 * Loads file content into the editor's state: the file as read (`load`), or
+	 * as it is after a save (`save`), when nothing was edited while it ran. Throw
+	 * to report unreadable content.
 	 */
-	buildContent: () => string | Promise<string>;
+	applyContent: (content: string, reason: 'load' | 'save') => void;
+	/**
+	 * The text to write. Throw (or reject) to report an invalid edit instead of
+	 * saving. It may be async, e.g. to look up data the file needs; one that
+	 * changes the editor's state on the way returns that new state as `snapshot`.
+	 */
+	buildContent: () => BuiltContent | Promise<BuiltContent>;
 	isDirty: boolean;
-	/** Puts the editor's state back to what was last loaded. */
-	resetValues: () => void;
+	/** The editor's state: a new identity for every edit. */
+	snapshot: unknown;
+	/** Typed changes save only on `flush` (when a row loses focus), never after a pause. */
+	saveOnFlushOnly?: boolean;
 };
 
 /**
  * The file plumbing shared by every config-file editor: load on mount, reload,
- * save through the backend, reset, and the sticky "unsaved changes" toast.
- * Each editor only owns its parsed state.
+ * and save each change through the backend as it is made (staged while the
+ * server runs). Each editor only owns its parsed state, and calls `flush` when
+ * a field loses focus.
  */
 export const useManagedConfigFile = ({
 	serverDirectory,
@@ -35,30 +45,28 @@ export const useManagedConfigFile = ({
 	applyContent,
 	buildContent,
 	isDirty,
-	resetValues,
+	snapshot,
+	saveOnFlushOnly = false,
 }: UseManagedConfigFileOptions) => {
 	const [isLoading, setIsLoading] = React.useState(true);
-	const [isSaving, setIsSaving] = React.useState(false);
 	const [error, setError] = React.useState<string | null>(null);
+	// Edited while a save ran: the editor kept its state, which still has to be
+	// written even if it now matches what was loaded before that save.
+	const [needsResave, setNeedsResave] = React.useState(false);
 	const { isFilePending } = usePendingSettings();
 
 	// Latest callbacks, so editors don't have to memoize them to avoid reloads.
-	const callbacksRef = React.useRef({ applyContent, buildContent, resetValues, onSaved });
-	callbacksRef.current = { applyContent, buildContent, resetValues, onSaved };
+	const callbacksRef = React.useRef({ applyContent, buildContent, onSaved });
+	callbacksRef.current = { applyContent, buildContent, onSaved };
+	const snapshotRef = React.useRef(snapshot);
+	snapshotRef.current = snapshot;
 
 	// The file's text as the editor last got it.
 	const loadedContentRef = React.useRef<string | null>(null);
-	const loadContent = React.useCallback((content: string) => {
-		loadedContentRef.current = content;
-		callbacksRef.current.applyContent(content);
-	}, []);
 
-	const isLocked = Boolean(disabled || isLoading || isSaving);
+	// Saving doesn't lock the fields: that would take the focus from the one being typed in.
+	const isLocked = Boolean(disabled || isLoading);
 	const { fileName, title } = definition;
-	const toastId = React.useMemo(
-		() => getManagedConfigToastId(serverDirectory, fileName),
-		[fileName, serverDirectory],
-	);
 
 	const reload = React.useCallback(async () => {
 		if (!serverDirectory.trim()) return;
@@ -67,53 +75,65 @@ export const useManagedConfigFile = ({
 		setError(null);
 		try {
 			const result = await readManagedConfigFile(serverDirectory, fileName);
-			loadContent(result.content);
+			loadedContentRef.current = result.content;
+			setNeedsResave(false);
+			callbacksRef.current.applyContent(result.content, 'load');
 		} catch (err) {
 			setError(getErrorMessage(err, `Could not load ${fileName}.`));
 		} finally {
 			setIsLoading(false);
 		}
-	}, [fileName, loadContent, serverDirectory]);
+	}, [fileName, serverDirectory]);
 
 	React.useEffect(() => {
 		void reload();
 	}, [reload]);
 
-	const reset = React.useCallback(() => {
-		callbacksRef.current.resetValues();
-		setError(null);
-	}, []);
-
 	const save = React.useCallback(async () => {
-		if (isLocked) return;
-
 		setError(null);
-		setIsSaving(true);
+		let content: string;
+		let sentSnapshot: unknown;
 		try {
-			const content = await callbacksRef.current.buildContent();
+			const built = await callbacksRef.current.buildContent();
+			content = typeof built === 'string' ? built : built.content;
+			sentSnapshot = typeof built === 'string' ? snapshotRef.current : built.snapshot;
+		} catch (err) {
+			// An invalid edit: held, with the reason under the editor.
+			setError(getErrorMessage(err, `Could not save ${fileName}.`));
+			throw err;
+		}
+
+		try {
 			const result = await writeManagedConfigFile(serverDirectory, fileName, content, loadedContentRef.current);
-			loadContent(result.content);
-			if (result.warning) {
-				toast.warning(result.warning);
+			loadedContentRef.current = result.content;
+			if (Object.is(snapshotRef.current, sentSnapshot)) {
+				setNeedsResave(false);
+				callbacksRef.current.applyContent(result.content, 'save');
 			} else {
-				toast.success(result.staged ? PENDING_SAVE_MESSAGE : `${title} saved.`);
+				setNeedsResave(true);
 			}
+			if (result.warning) toast.warning(result.warning);
 			await callbacksRef.current.onSaved?.();
 		} catch (err) {
 			const message = getErrorMessage(err, `Could not save ${fileName}.`);
 			setError(message);
-			// The inline error is out of sight when the server started just before the
-			// save: the backend refuses it and the editor is now locked.
 			toast.error(message);
-		} finally {
-			setIsSaving(false);
+			throw err;
 		}
-	}, [fileName, isLocked, loadContent, serverDirectory, title]);
+	}, [fileName, serverDirectory]);
 
-	useUnsavedChangesToast({ toastId, isDirty, isLocked, isSaving, onReset: reset, onSave: save });
+	const { status, flush, retry } = useAutoSave({
+		changeKey: snapshot,
+		isDirty: isDirty || needsResave,
+		enabled: !isLocked,
+		delayMs: saveOnFlushOnly ? null : undefined,
+		save,
+		onAbandoned: (err) =>
+			toast.error(`${title} was not saved. ${getErrorMessage(err, 'The change could not be saved.')}`),
+	});
 
 	/** The file has changes staged for the next start. */
 	const isPending = isFilePending(fileName);
 
-	return { isLoading, isLocked, isPending, error, setError, reload, reset, save };
+	return { isLoading, isLocked, isPending, error, setError, reload, flush, retry, status };
 };

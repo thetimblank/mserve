@@ -95,7 +95,7 @@ describe('pending config files', () => {
 		expect(await screen.findByText('Pending')).toBeInTheDocument();
 	});
 
-	it('saves a player list while the server runs, and says so when the server took it live', async () => {
+	it('saves a removed player-list row while the server runs, at once', async () => {
 		renderWithPending(<JsonArrayConfigFileEditor serverDirectory={DIRECTORY} definition={definition('ops.json')} />);
 		await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Add player' })).toBeEnabled());
 		expect(screen.queryByText('Pending')).not.toBeInTheDocument();
@@ -108,9 +108,8 @@ describe('pending config files', () => {
 		}));
 
 		fireEvent.click(screen.getByRole('button', { name: 'Remove jeb_' }));
-		fireEvent.click(await screen.findByRole('button', { name: 'Save file' }));
 
-		expect(await screen.findByText('ops.json saved.')).toBeInTheDocument();
+		expect(await screen.findByText('Saved')).toBeInTheDocument();
 		const write = invokeMock.mock.calls.find(([command]) => command === 'write_managed_server_config_file');
 		const payload = (write?.[1] as { payload: { content: string; loadedContent: string } }).payload;
 		expect(JSON.parse(payload.content)).toEqual([{ uuid: NOTCH, name: 'Notch', level: 2, bypassesPlayerLimit: false }]);
@@ -118,7 +117,7 @@ describe('pending config files', () => {
 		expect(payload.loadedContent).toBe(OPS);
 	});
 
-	it('says a player list change applies on the next start when part of it was staged', async () => {
+	it('auto-saves a player-list change staged for the next start, quietly', async () => {
 		renderWithPending(<JsonArrayConfigFileEditor serverDirectory={DIRECTORY} definition={definition('ops.json')} />);
 		await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Add player' })).toBeEnabled());
 		mockInvoke('write_managed_server_config_file', (args) => ({
@@ -129,8 +128,9 @@ describe('pending config files', () => {
 		}));
 
 		fireEvent.change(within(rowOf('jeb_')).getByRole('spinbutton'), { target: { value: '1' } });
-		fireEvent.click(await screen.findByRole('button', { name: 'Save file' }));
 
-		expect(await screen.findByText('Saved. Applies on the next start.')).toBeInTheDocument();
+		expect(await screen.findByText('Saved')).toBeInTheDocument();
+		// The Pending badge and the Settings banner say it applies on the next start, not a toast.
+		expect(screen.queryByText('Saved. Applies on the next start.')).not.toBeInTheDocument();
 	});
 });

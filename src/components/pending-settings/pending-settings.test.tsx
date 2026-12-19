@@ -132,11 +132,12 @@ describe('the settings form while the server runs', () => {
 
 		await waitFor(() => expect(screen.getByRole('spinbutton', { name: /RAM/ })).toHaveValue(6));
 		expect(screen.getByText('Pending')).toBeInTheDocument();
-		// The overlay is the baseline, so nothing reads as unsaved.
-		expect(screen.queryByText('You have unsaved changes')).not.toBeInTheDocument();
+		// The overlay is the baseline, so nothing reads as an edit to save.
+		await act(async () => {});
+		expect(invokeMock).not.toHaveBeenCalledWith('update_server_settings', expect.anything());
 	});
 
-	it('stages a save and says it applies on the next start', async () => {
+	it('auto-saves an edit as staged and shows it as pending', async () => {
 		mockInvoke('update_server_settings', () => {
 			pending = { count: 1, mserve: { ram: 8 } };
 			return {
@@ -151,9 +152,13 @@ describe('the settings form while the server runs', () => {
 		renderForm(makeServer());
 
 		fireEvent.change(screen.getByRole('spinbutton', { name: /RAM/ }), { target: { value: '8' } });
-		fireEvent.click(await screen.findByRole('button', { name: /Save properties/ }));
 
-		expect(await screen.findByText('Saved. Applies on the next start.')).toBeInTheDocument();
+		await waitFor(() =>
+			expect(invokeMock).toHaveBeenCalledWith(
+				'update_server_settings',
+				expect.objectContaining({ payload: expect.objectContaining({ ram: 8 }) }),
+			),
+		);
 		await waitFor(() => expect(screen.getByText('Pending')).toBeInTheDocument());
 		expect(screen.getByRole('spinbutton', { name: /RAM/ })).toHaveValue(8);
 		// The saved settings didn't change, so the app's copy keeps them.

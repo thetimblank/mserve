@@ -1,31 +1,32 @@
 import { Link } from 'react-router-dom';
 import { Info, Loader, RefreshCcw } from 'lucide-react';
 
+import { AutoSaveIndicator } from '@/components/auto-save/auto-save-indicator';
 import { PendingBadge } from '@/components/pending-settings/pending-badge';
 import { Button } from '@/components/ui/button';
 import { useExperience } from '@/data/user';
+import type { AutoSaveStatus } from '@/hooks/use-auto-save';
 import type { ManagedServerConfigFileDefinition } from '@/lib/server-config-files';
 
-/** File actions above an editor. The file name is already the page title. */
+/** File actions above an editor. The file name is already the page title, the save status beside it. */
 export const EditorHeader = ({
-	isDirty,
+	status,
+	onRetry,
 	onReload,
 	disabled,
 	pending = false,
 }: {
-	isDirty: boolean;
+	status: AutoSaveStatus;
+	/** Tries a failed save again. */
+	onRetry?: () => void;
 	onReload: () => Promise<void> | void;
 	disabled: boolean;
 	/** The file has changes saved while the server runs, applying on the next start. */
 	pending?: boolean;
 }) => (
 	<div className='flex flex-wrap items-center justify-end gap-2'>
+		<AutoSaveIndicator status={status} onRetry={onRetry} />
 		<PendingBadge show={pending} />
-		{isDirty && (
-			<span className='rounded-md border-2 font-semibold border-destructive px-3 text-sm py-1 text-destructive'>
-				Unsaved
-			</span>
-		)}
 		<Button type='button' variant='secondary' onClick={onReload} disabled={disabled}>
 			<RefreshCcw />
 			Reload
