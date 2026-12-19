@@ -3,9 +3,13 @@ import { Download, RotateCcw } from 'lucide-react';
 import { useExperience } from '@/data/user';
 import { useJavaDownload } from '@/data/java-download';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { isJavaCompatible } from '@/lib/java-compatibility';
+import { isJavaCompatible, parseJdkVersions } from '@/lib/java-compatibility';
+import { createProvider, getProviderDisplayName, isServerProvider, PROVIDER_NAMES } from '@/lib/server-provider';
 import { examplePaths } from '@/lib/platform';
 import { parseCustomFlagsInput } from '@/pages/server/server-utils';
 import JavaRuntimeSelect from '../java-runtime-select';
@@ -75,7 +79,136 @@ const AutomaticJavaRuntime: React.FC = () => {
 	);
 };
 
-export const JavaSettingsSection: React.FC = () => {
+/** The provider grid (Advanced only): metadata that drives telemetry and runtime compatibility hints. */
+const ProviderSettingsRow: React.FC = () => {
+	const { server, settingsForm, updateProvider, jdkVersionsDraft, setJdkVersionsDraft } =
+		useEditServerSettings();
+
+	return (
+			<SettingsRow
+				title='Provider'
+				description='Provider metadata controls telemetry and runtime compatibility hints.'>
+				<div className='grid @md:grid-cols-2 gap-4 items-start'>
+					<div className='space-y-2'>
+						<Label htmlFor='edit-provider'>Provider name</Label>
+						<Select
+							value={settingsForm.provider.name}
+							onValueChange={(value) => {
+								if (!isServerProvider(value)) return;
+								const base = createProvider(value);
+								updateProvider((provider) => ({
+									...base,
+									file: provider.file || server.file || base.file,
+									minecraft_version: provider.minecraft_version || base.minecraft_version,
+									provider_version: provider.provider_version || base.provider_version,
+									jdk_versions:
+										provider.jdk_versions.length > 0 ? provider.jdk_versions : base.jdk_versions,
+									supported_telemetry:
+										provider.supported_telemetry.length > 0
+											? provider.supported_telemetry
+											: base.supported_telemetry,
+									stable: provider.stable,
+									download_url: provider.download_url,
+								}));
+							}}>
+							<SelectTrigger id='edit-provider' className='w-full'>
+								<SelectValue placeholder='Select provider' />
+							</SelectTrigger>
+							<SelectContent>
+								{PROVIDER_NAMES.map((option) => (
+									<SelectItem key={option} value={option}>
+										{getProviderDisplayName(option)}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</div>
+
+					<div className='space-y-2'>
+						<Label htmlFor='edit-provider-stable'>Stable release</Label>
+						<Label className='flex items-center gap-3'>
+							<Checkbox
+								checked={settingsForm.provider.stable}
+								onCheckedChange={(checked) =>
+									updateProvider((provider) => ({
+										...provider,
+										stable: typeof checked === 'boolean' ? checked : false,
+									}))
+								}
+							/>
+							Stable
+						</Label>
+					</div>
+
+					<div className='space-y-2'>
+						<Label htmlFor='edit-provider-minecraft-version'>Minecraft version</Label>
+						<Input
+							id='edit-provider-minecraft-version'
+							placeholder='1.21.11'
+							value={settingsForm.provider.minecraft_version}
+							onChange={(event) =>
+								updateProvider((provider) => ({
+									...provider,
+									minecraft_version: event.target.value,
+								}))
+							}
+						/>
+					</div>
+
+					<div className='space-y-2'>
+						<Label htmlFor='edit-provider-provider-version'>Provider version</Label>
+						<Input
+							id='edit-provider-provider-version'
+							placeholder='130'
+							value={settingsForm.provider.provider_version}
+							onChange={(event) =>
+								updateProvider((provider) => ({
+									...provider,
+									provider_version: event.target.value,
+								}))
+							}
+						/>
+					</div>
+
+					<div className='space-y-2'>
+						<Label htmlFor='edit-provider-jdk-versions'>
+							Supported JDK versions (comma separated)
+						</Label>
+						<Input
+							id='edit-provider-jdk-versions'
+							placeholder='17, 21'
+							value={jdkVersionsDraft}
+							onChange={(event) => {
+								const next = event.target.value;
+								setJdkVersionsDraft(next);
+								updateProvider((provider) => ({
+									...provider,
+									jdk_versions: parseJdkVersions(next),
+								}));
+							}}
+						/>
+					</div>
+
+					<div className='space-y-2'>
+						<Label htmlFor='edit-provider-download-url'>Download URL (optional)</Label>
+						<Input
+							id='edit-provider-download-url'
+							placeholder='https://example.com/server.jar'
+							value={settingsForm.provider.download_url ?? ''}
+							onChange={(event) =>
+								updateProvider((provider) => ({
+									...provider,
+									download_url: event.target.value.trim() || undefined,
+								}))
+							}
+						/>
+					</div>
+				</div>
+			</SettingsRow>
+	);
+};
+
+export const JavaProviderSettingsSection: React.FC = () => {
 	const {
 		globalJavaDefault,
 		javaRuntimes,
@@ -169,6 +302,8 @@ export const JavaSettingsSection: React.FC = () => {
 					</div>
 				</SettingsRow>
 			)}
+
+			{isAdvanced && <ProviderSettingsRow />}
 		</SectionShell>
 	);
 };

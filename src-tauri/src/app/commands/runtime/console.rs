@@ -181,7 +181,7 @@ fn get_online_players_blocking(
         if is_rcon_managed(Path::new(directory)) {
             "RCON isn't set up for this server.".to_string()
         } else {
-            "It needs RCON, which is off for this server. Turn on \"Let mserve use RCON\" in Settings > RCON.".to_string()
+            "It needs RCON, which is off for this server. Turn on \"Let mserve use RCON\" in Settings > Telemetry & RCON.".to_string()
         }
     })?;
     query_online_players(&rcon, Path::new(directory))

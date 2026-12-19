@@ -7,7 +7,9 @@
  *   <SettingsLayout groups={[{ id: 'app', title: 'App' }]} sections={sections} />
  *
  * A `#section-id` hash in the URL opens that section (on mount and whenever the
- * hash changes), so deep links such as `/settings#java` work.
+ * hash changes), so deep links such as `/settings#java` work. `hashAliases`
+ * maps the hashes of merged or renamed sections to their current id, so old links
+ * still open the right page (and the URL is rewritten to the new id).
  */
 import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -46,6 +48,8 @@ export type SettingsGroup = {
 type SettingsLayoutProps = {
 	groups: SettingsGroup[];
 	sections: SettingsSection[];
+	/** Old section hash -> current section id, for sections that were merged or renamed. */
+	hashAliases?: Readonly<Record<string, string>>;
 	/** Disables search and switching sections (e.g. while a save is running). */
 	navigationDisabled?: boolean;
 	/** Drawn over the active section's body (under its title), e.g. a lock notice. */
@@ -55,6 +59,12 @@ type SettingsLayoutProps = {
 };
 
 const normalizeQuery = (value: string) => value.trim().toLowerCase();
+
+/** The section id a URL hash asks for, after following `aliases`. Empty for no hash. */
+export const resolveSectionHash = (hash: string, aliases: Readonly<Record<string, string>> = {}) => {
+	const requested = hash.replace(/^#/, '');
+	return Object.prototype.hasOwnProperty.call(aliases, requested) ? aliases[requested] : requested;
+};
 
 export const matchesSettingsSection = (section: SettingsSection, query: string) => {
 	const normalized = normalizeQuery(query);
@@ -84,6 +94,7 @@ const truncateQuery = (query: string) => (query.length > 24 ? `${query.slice(0, 
 export function SettingsLayout({
 	groups,
 	sections,
+	hashAliases,
 	navigationDisabled = false,
 	renderOverlay,
 	searchPlaceholder = 'Search settings...',
@@ -92,13 +103,16 @@ export function SettingsLayout({
 	const { hash } = useLocation();
 	const navigate = useNavigate();
 	const [query, setQuery] = React.useState('');
-	const [activeId, setActiveId] = React.useState(() => hash.slice(1));
+	const [activeId, setActiveId] = React.useState(() => resolveSectionHash(hash, hashAliases));
 	const scrollRef = React.useRef<HTMLDivElement>(null);
 
 	React.useEffect(() => {
-		const requested = hash.slice(1);
-		if (requested) setActiveId(requested);
-	}, [hash]);
+		const requested = resolveSectionHash(hash, hashAliases);
+		if (!requested) return;
+		setActiveId(requested);
+		// Rewrite an old hash to the current one so a reload or bookmark keeps working.
+		if (requested !== hash.slice(1)) navigate({ hash: requested }, { replace: true });
+	}, [hash, hashAliases, navigate]);
 
 	const grouped = React.useMemo(
 		() => groupSettingsSections(groups, sections, query),
