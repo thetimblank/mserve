@@ -84,8 +84,6 @@ describe('ServerListSettingsSection', () => {
 		await waitFor(() => expect(sourceLine).toHaveValue(`${SECTION}aHello`));
 		fireEvent.change(sourceLine, { target: { value: `${SECTION}aHi` } });
 
-		fireEvent.click(await screen.findByRole('button', { name: /Save message/ }));
-
 		await waitFor(() =>
 			expect(invokeMock).toHaveBeenCalledWith('apply_server_properties', {
 				payload: {
@@ -138,19 +136,20 @@ describe('ServerListSettingsSection', () => {
 	});
 });
 
-/** Clicks Save in the unsaved-changes toast and returns the config file written. */
 type WrittenConfigFile = { fileName: string; content: string; loadedContent: string | null };
 
-const saveAndCaptureWrite = async (): Promise<WrittenConfigFile> => {
+/** Records the auto-save of the next edit; the returned function waits for it and gives the file written. */
+const captureWrite = () => {
 	const writes: WrittenConfigFile[] = [];
 	mockInvoke('write_managed_server_config_file', (args) => {
 		const { payload } = args as { payload: WrittenConfigFile };
 		writes.push(payload);
 		return { fileName: payload.fileName, content: payload.content, warning: null };
 	});
-	fireEvent.click(await screen.findByRole('button', { name: /Save message/ }));
-	await waitFor(() => expect(writes).toHaveLength(1));
-	return writes[0];
+	return async () => {
+		await waitFor(() => expect(writes).toHaveLength(1));
+		return writes[0];
+	};
 };
 
 /** Switches to source mode and replaces the first line. */
@@ -187,8 +186,9 @@ describe('ServerListSettingsSection on a Velocity proxy', () => {
 		await waitFor(() => expect(firstLine).toHaveTextContent('A Velocity Server'));
 		expect(screen.getByText(/saved to velocity\.toml in MiniMessage format/)).toBeInTheDocument();
 
+		const nextWrite = captureWrite();
 		await editFirstSourceLine('<#09add3>A Velocity Server', '<red>Hello');
-		const written = await saveAndCaptureWrite();
+		const written = await nextWrite();
 
 		expect(written.fileName).toBe('velocity.toml');
 		expect(written.loadedContent).toBe(VELOCITY_TOML);
@@ -234,8 +234,9 @@ describe('ServerListSettingsSection on a BungeeCord proxy', () => {
 		await waitFor(() => expect(firstLine).toHaveTextContent('Another Bungee server'));
 		expect(screen.getByText(/This proxy has 2 listeners in config\.yml/)).toBeInTheDocument();
 
+		const nextWrite = captureWrite();
 		await editFirstSourceLine(`${SECTION}1Another Bungee server`, `${SECTION}aHi & bye`);
-		const written = await saveAndCaptureWrite();
+		const written = await nextWrite();
 
 		expect(written.fileName).toBe('config.yml');
 		expect(written.content).toBe(

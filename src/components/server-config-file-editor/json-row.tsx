@@ -183,7 +183,7 @@ export const JsonTableRow = ({
 
 	return (
 		<>
-			<tr className={cn('border-t', selected && 'bg-accent/20')}>
+			<tr data-row-id={row.id} className={cn('border-t', selected && 'bg-accent/20')}>
 				{isSelectionMode && (
 					<td className='py-2 pl-2 align-top'>
 						<CheckboxCell
@@ -250,7 +250,7 @@ export const JsonTableRow = ({
 				</td>
 			</tr>
 			{expanded && detailColumns.length > 0 && (
-				<tr id={detailsId} className={cn(selected && 'bg-accent/20')}>
+				<tr id={detailsId} data-row-id={row.id} className={cn(selected && 'bg-accent/20')}>
 					<td colSpan={columnCount} className='px-3 pb-3'>
 						<div className='grid gap-3 rounded-md bg-secondary/30 p-3 sm:grid-cols-2'>
 							{detailColumns.map((column) => {

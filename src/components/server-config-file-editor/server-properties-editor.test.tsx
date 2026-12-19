@@ -83,16 +83,20 @@ describe('ServerPropertiesFileEditor booleans missing from the file (BUG-034)', 
 		return found;
 	};
 
-	/** Clicks Save in the unsaved-changes toast and returns what was written. */
-	const save = async () => {
-		let written = '';
+	/** Records the auto-saves; `last()` waits for one and returns what it wrote. */
+	const captureWrites = () => {
+		const writes: string[] = [];
 		mockInvoke('write_managed_server_config_file', (args) => {
-			written = (args as { payload: { content: string } }).payload.content;
-			return { fileName: 'server.properties', content: written, warning: null };
+			const content = (args as { payload: { content: string } }).payload.content;
+			writes.push(content);
+			return { fileName: 'server.properties', content, warning: null };
 		});
-		fireEvent.click(await screen.findByRole('button', { name: 'Save file' }));
-		await vi.waitFor(() => expect(written).not.toBe(''));
-		return written;
+		return {
+			last: async () => {
+				await vi.waitFor(() => expect(writes.length).toBeGreaterThan(0));
+				return writes[writes.length - 1];
+			},
+		};
 	};
 
 	it('shows a missing boolean as the server default', async () => {
@@ -108,27 +112,23 @@ describe('ServerPropertiesFileEditor booleans missing from the file (BUG-034)', 
 		expect(checkbox('online-mode')).not.toBeChecked();
 	});
 
-	it('leaves a missing boolean out when it is toggled back to the default', async () => {
+	it('leaves a missing boolean out when another field saves', async () => {
 		await renderEditor();
-
-		fireEvent.click(checkbox('online-mode'));
-		expect(checkbox('online-mode')).not.toBeChecked();
-		expect(await screen.findByText('You have unsaved changes')).toBeInTheDocument();
-		fireEvent.click(checkbox('online-mode'));
-		expect(checkbox('online-mode')).toBeChecked();
-		await vi.waitFor(() => expect(screen.queryByText('You have unsaved changes')).not.toBeInTheDocument());
+		const writes = captureWrites();
 
 		fireEvent.change(screen.getByLabelText('Level Name'), { target: { value: 'other' } });
-		const written = await save();
+		const written = await writes.last();
 		expect(written).toContain('level-name=other');
 		expect(written).not.toMatch(/^(online-mode|white-list)=/m);
 	});
 
-	it('saves a missing boolean the user turned off', async () => {
+	it('saves a missing boolean the user turned off, as soon as it is clicked', async () => {
 		await renderEditor();
+		const writes = captureWrites();
 
 		fireEvent.click(checkbox('online-mode'));
-		expect(await save()).toMatch(/^online-mode=false$/m);
+		expect(await writes.last()).toMatch(/^online-mode=false$/m);
+		expect(await screen.findByText('Saved')).toBeInTheDocument();
 	});
 });
 
@@ -148,7 +148,6 @@ describe('ServerPropertiesFileEditor MOTD field', () => {
 			return { fileName: 'server.properties', content: written, warning: null };
 		});
 		fireEvent.change(field, { target: { value: '\\u00A7cBye' } });
-		fireEvent.click(await screen.findByRole('button', { name: 'Save file' }));
 		await vi.waitFor(() => expect(written).toMatch(/^motd=\\u00A7cBye$/m));
 	});
 });
@@ -158,9 +157,9 @@ describe('ServerPropertiesFileEditor cleared fields (BUG-033)', () => {
 		await renderEditor({ content: `${CONTENT}\nserver-port=25570` });
 
 		fireEvent.change(screen.getByLabelText('Server port'), { target: { value: '' } });
-		fireEvent.click(await screen.findByRole('button', { name: 'Save file' }));
 
 		expect(await screen.findByText('Server port must be a whole number.')).toBeInTheDocument();
+		expect(screen.getByText('Not saved')).toBeInTheDocument();
 		expect(invokeMock).not.toHaveBeenCalledWith('write_managed_server_config_file', expect.anything());
 	});
 });
