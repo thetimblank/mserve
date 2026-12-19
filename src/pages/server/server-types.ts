@@ -1,4 +1,5 @@
 import type { AutoBackupMode, BackupPolicy, BackupScopeItem, Server as MserveServer } from '@/data/servers';
+import type { HostingChoice } from '@/lib/hosting-choice';
 import type { Provider, RamMode } from '@/lib/mserve-schema';
 
 export type ServerOutputEvent = {
@@ -169,6 +170,8 @@ export type ServerTunnelInfo = {
 	enabled: boolean;
 	address: string | null;
 	status: TunnelStatus;
+	/** mserve.json `hosting_choice` (`null` for a server without one). */
+	hostingChoice: HostingChoice | null;
 };
 
 /** Payload of the `playit-tunnel-state` event. */

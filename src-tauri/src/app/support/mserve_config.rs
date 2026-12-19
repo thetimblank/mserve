@@ -1,3 +1,4 @@
+mod hosting_choice;
 mod json_file;
 mod provider;
 mod sanitize;
@@ -9,6 +10,7 @@ use super::server_properties::read_property;
 use std::fs;
 use std::path::Path;
 
+pub(in crate::app) use hosting_choice::*;
 pub(in crate::app) use json_file::*;
 pub(in crate::app) use provider::*;
 pub(in crate::app) use sanitize::*;
@@ -162,6 +164,7 @@ pub(in crate::app) fn default_synced_config(directory: &Path) -> SyncedMserveCon
         tunnel_address: None,
         upnp_enabled: false,
         rcon_enabled: true,
+        hosting_choice: None,
     }
 }
 

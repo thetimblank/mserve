@@ -4,8 +4,9 @@ use super::super::support::{
     DEFAULT_SLEEP_IDLE_MINUTES, DEFAULT_SLEEP_MOTD, RAM_MODE_AUTO, copy_jar_to_server_directory,
     default_backup_policy, default_backup_scope, default_provider_for_file, default_synced_config,
     default_telemetry_host, default_telemetry_port, ensure_default_motd, find_first_jar_file_name,
-    generate_server_id, normalize_auto_backup_modes, normalize_custom_flags, normalize_provider,
-    normalize_ram_mode, parse_mserve_top_level_object, sanitize_mserve_value_config, write_eula,
+    generate_server_id, normalize_auto_backup_modes, normalize_custom_flags,
+    normalize_hosting_choice, normalize_provider, normalize_ram_mode,
+    parse_mserve_top_level_object, sanitize_mserve_value_config, write_eula,
     write_synced_mserve_json,
 };
 use super::super::{InitServerPayload, InitServerResult, SyncedMserveConfig};
@@ -142,6 +143,7 @@ pub(in crate::app) fn initialize_server(
         tunnel_address: None,
         upnp_enabled: false,
         rcon_enabled: true,
+        hosting_choice: normalize_hosting_choice(payload.hosting_choice.as_deref()),
     };
 
     write_synced_mserve_json(&directory, &config)?;
@@ -275,7 +277,40 @@ mod tests {
             java_installation: None,
             custom_flags: None,
             provider: None,
+            hosting_choice: None,
         }
+    }
+
+    #[test]
+    fn init_stores_the_hosting_choice() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Friends");
+        fs::create_dir(&directory).unwrap();
+
+        let mut payload = adopt_payload(&directory, "paper-1.21.4-100.jar");
+        payload.hosting_choice = Some("port-forward".to_string());
+        assert!(initialize_server(payload).unwrap().ok);
+
+        let written: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(directory.join("mserve.json")).unwrap())
+                .unwrap();
+        assert_eq!(written["hosting_choice"], "port-forward");
+        let config = crate::app::support::get_runtime_config(&directory).unwrap();
+        assert_eq!(config.hosting_choice.as_deref(), Some("port-forward"));
+    }
+
+    #[test]
+    fn init_drops_an_unknown_hosting_choice() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Odd");
+        fs::create_dir(&directory).unwrap();
+
+        let mut payload = adopt_payload(&directory, "paper-1.21.4-100.jar");
+        payload.hosting_choice = Some("carrier-pigeon".to_string());
+        assert!(initialize_server(payload).unwrap().ok);
+
+        let config = crate::app::support::get_runtime_config(&directory).unwrap();
+        assert_eq!(config.hosting_choice, None);
     }
 
     #[test]
