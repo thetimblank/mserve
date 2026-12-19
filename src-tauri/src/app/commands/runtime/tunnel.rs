@@ -1,7 +1,10 @@
 //! The playit.gg tunnel of one server.
 
 use super::Processes;
-use crate::app::support::{get_runtime_config, patch_mserve_json, playit, server_key};
+use crate::app::support::{
+    get_runtime_config, hosting_choice_after_tunnel_toggle, normalize_hosting_choice,
+    patch_mserve_json, playit, server_key,
+};
 use crate::app::{LifecycleState, RuntimeServerConfig, RuntimeState, ServerTunnelInfo};
 use std::path::PathBuf;
 use tauri::State;
@@ -131,10 +134,18 @@ pub(in crate::app) fn set_server_tunnel(
         return Err("Connect a playit.gg account before enabling tunneling.".to_string());
     }
 
-    patch_mserve_json(
-        &directory_path,
-        &[("tunnel_enabled", serde_json::json!(enabled))],
-    )?;
+    // A tunnel toggle is a new answer to "How will others connect?".
+    let mut updates = vec![("tunnel_enabled", serde_json::json!(enabled))];
+    if let Ok(config) = get_runtime_config(&directory_path)
+        && let Some(choice) = hosting_choice_after_tunnel_toggle(
+            config.hosting_choice.as_deref(),
+            enabled,
+            config.upnp_enabled,
+        )
+    {
+        updates.push(("hosting_choice", serde_json::json!(choice)));
+    }
+    patch_mserve_json(&directory_path, &updates)?;
 
     let key = server_key(&directory);
     let processes = state.processes.clone();
@@ -208,5 +219,6 @@ pub(in crate::app) fn get_server_tunnel(
         enabled,
         address,
         status,
+        hosting_choice: normalize_hosting_choice(config.hosting_choice.as_deref()),
     })
 }

@@ -44,6 +44,10 @@ pub(super) struct InitServerPayload {
     #[serde(default)]
     pub(super) custom_flags: Option<Vec<String>>,
     pub(super) provider: Option<MserveProvider>,
+    /// The wizard's "How will others connect?" answer: "tunnel" |
+    /// "port-forward" | "local". Missing (or unknown) stores none.
+    #[serde(default)]
+    pub(super) hosting_choice: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -132,6 +136,10 @@ pub(super) struct SyncedMserveConfig {
     /// panel, reaching a server it didn't start). Off: mserve never connects and
     /// leaves the RCON keys in server.properties to the user.
     pub(super) rcon_enabled: bool,
+    /// How the user said others will connect: "tunnel" | "port-forward" |
+    /// "local", set by the wizard and moved by later tunnel/UPnP toggles. `None`
+    /// for servers mserve didn't create (see `support/mserve_config/hosting_choice.rs`).
+    pub(super) hosting_choice: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -219,6 +227,7 @@ pub(super) struct RuntimeServerConfig {
     pub(super) sleep_motd: Option<String>,
     /// Read through `rcon_enabled()`: a missing key means on.
     pub(super) rcon_enabled: Option<bool>,
+    pub(super) hosting_choice: Option<String>,
 }
 
 impl RuntimeServerConfig {

@@ -4,8 +4,8 @@ use super::provider::sanitize_provider;
 use super::{
     DEFAULT_SLEEP_IDLE_MINUTES, DEFAULT_SLEEP_MOTD, DEFAULT_STORAGE_LIMIT_GB, default_auto_backup,
     default_synced_config, find_first_jar_file_name, generate_server_id, normalize_auto_backup,
-    normalize_backup_policy, normalize_backup_scope, sanitize_custom_flags,
-    sanitize_telemetry_host, sanitize_telemetry_port,
+    normalize_backup_policy, normalize_backup_scope, normalize_hosting_choice,
+    sanitize_custom_flags, sanitize_telemetry_host, sanitize_telemetry_port,
 };
 use crate::app::SyncedMserveConfig;
 use crate::app::support::{RAM_MODE_MANUAL, normalize_ram_mode};
@@ -205,6 +205,11 @@ pub(in crate::app) fn sanitize_mserve_value_config(
     config.tunnel_address = normalized_tunnel_address;
     config.upnp_enabled = normalized_upnp_enabled;
     config.rcon_enabled = normalized_rcon_enabled;
+    config.hosting_choice = normalize_hosting_choice(
+        object
+            .get("hosting_choice")
+            .and_then(|value| value.as_str()),
+    );
 
     config
 }
@@ -310,6 +315,36 @@ mod tests {
             synced_mserve_json_value(&config)["rcon_enabled"],
             json!(false)
         );
+    }
+
+    #[test]
+    fn hosting_choice_round_trips_and_older_files_have_none() {
+        let dir = tempfile::tempdir().unwrap();
+        // An older mserve.json (or an imported server) has no choice.
+        let config = sanitize_mserve_value_config(dir.path(), &serde_json::Map::new());
+        assert_eq!(config.hosting_choice, None);
+        assert_eq!(
+            synced_mserve_json_value(&config)["hosting_choice"],
+            json!(null)
+        );
+        assert_eq!(default_synced_config(dir.path()).hosting_choice, None);
+
+        let object = json!({ "hosting_choice": "tunnel" });
+        let map = object.as_object().unwrap().clone();
+        assert!(unknown_mserve_json_entries(&map).is_empty());
+        let config = sanitize_mserve_value_config(dir.path(), &map);
+        assert_eq!(config.hosting_choice.as_deref(), Some("tunnel"));
+        assert_eq!(
+            synced_mserve_json_value(&config)["hosting_choice"],
+            json!("tunnel")
+        );
+
+        // Junk (a bad value or type) reads as no choice instead of failing.
+        for junk in [json!("router"), json!(3), json!(true)] {
+            let object = json!({ "hosting_choice": junk });
+            let config = sanitize_mserve_value_config(dir.path(), object.as_object().unwrap());
+            assert_eq!(config.hosting_choice, None);
+        }
     }
 
     #[test]

@@ -10,7 +10,10 @@ use tauri::State;
 use tokio_util::sync::CancellationToken;
 
 use super::super::support::upnp;
-use super::super::support::{emit_system_line, get_runtime_config, patch_mserve_json, server_key};
+use super::super::support::{
+    emit_system_line, get_runtime_config, hosting_choice_after_upnp_toggle, patch_mserve_json,
+    server_key,
+};
 use super::super::{LifecycleState, RuntimeState, ServerRuntime, ServerUpnpInfo};
 use super::run_blocking;
 
@@ -193,10 +196,18 @@ pub(in crate::app) fn set_server_upnp(
     if !directory_path.is_dir() {
         return Err("Server directory does not exist.".to_string());
     }
-    patch_mserve_json(
-        &directory_path,
-        &[("upnp_enabled", serde_json::json!(enabled))],
-    )?;
+    // A UPnP toggle is a new answer to "How will others connect?".
+    let mut updates = vec![("upnp_enabled", serde_json::json!(enabled))];
+    if let Ok(config) = get_runtime_config(&directory_path)
+        && let Some(choice) = hosting_choice_after_upnp_toggle(
+            config.hosting_choice.as_deref(),
+            enabled,
+            config.tunnel_enabled,
+        )
+    {
+        updates.push(("hosting_choice", serde_json::json!(choice)));
+    }
+    patch_mserve_json(&directory_path, &updates)?;
 
     let key = server_key(&directory);
     let processes = state.processes.clone();

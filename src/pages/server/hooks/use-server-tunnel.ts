@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 
 import type { PlayitTunnelStateEvent, ServerTunnelInfo, TunnelStatus } from '../server-types';
+import type { HostingChoice } from '@/lib/hosting-choice';
 import { getErrorMessage } from '@/lib/utils';
 
 export type ServerTunnel = {
@@ -15,8 +16,10 @@ export type ServerTunnel = {
 	/** playit's progress text while the tunnel is starting. */
 	message: string | null;
 	busy: boolean;
-	/** Enables/disables tunneling for this server. */
-	setEnabled: (next: boolean) => Promise<void>;
+	/** mserve.json `hosting_choice` (`null` for a server without one). */
+	hostingChoice: HostingChoice | null;
+	/** Enables/disables tunneling for this server. Resolves `true` once it took effect. */
+	setEnabled: (next: boolean) => Promise<boolean>;
 };
 
 /**
@@ -33,6 +36,7 @@ export function useServerTunnel(directory: string): ServerTunnel {
 	const [error, setError] = React.useState<string | null>(null);
 	const [message, setMessage] = React.useState<string | null>(null);
 	const [busy, setBusy] = React.useState(false);
+	const [hostingChoice, setHostingChoice] = React.useState<HostingChoice | null>(null);
 
 	React.useEffect(() => {
 		let active = true;
@@ -43,6 +47,7 @@ export function useServerTunnel(directory: string): ServerTunnel {
 				setEnabledState(info.enabled);
 				setStatus(info.status);
 				setAddress(info.address);
+				setHostingChoice(info.hostingChoice ?? null);
 			})
 			.catch(() => {});
 
@@ -90,9 +95,15 @@ export function useServerTunnel(directory: string): ServerTunnel {
 				} else if (status === 'disabled') {
 					setStatus('offline');
 				}
+				// The toggle can move the server's hosting choice (backend rule).
+				void invoke<ServerTunnelInfo>('get_server_tunnel', { directory })
+					.then((info) => setHostingChoice(info.hostingChoice ?? null))
+					.catch(() => {});
+				return true;
 			} catch (err) {
 				const message = getErrorMessage(err, 'Failed to update tunneling.');
 				toast.error(message);
+				return false;
 			} finally {
 				setBusy(false);
 			}
@@ -100,5 +111,5 @@ export function useServerTunnel(directory: string): ServerTunnel {
 		[directory, status],
 	);
 
-	return { enabled, status, address, error, message, busy, setEnabled };
+	return { enabled, status, address, error, message, busy, hostingChoice, setEnabled };
 }
