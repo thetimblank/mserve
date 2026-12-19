@@ -59,7 +59,7 @@ describe('ServerPropertiesFileEditor advanced section (BUG-028)', () => {
 		expect(screen.getAllByText(/mserve manages RCON/i).length).toBeGreaterThan(0);
 		// The note says where to turn it off, and links there.
 		for (const link of screen.getAllByRole('link', { name: 'Let mserve use RCON' })) {
-			expect(link).toHaveAttribute('href', '/#rcon');
+			expect(link).toHaveAttribute('href', '/#telemetry-rcon');
 		}
 
 		// Keys mserve doesn't force stay editable.

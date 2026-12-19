@@ -2,7 +2,7 @@ import React from 'react';
 import { TriangleAlert } from 'lucide-react';
 
 import { Checkbox } from '@/components/ui/checkbox';
-import { SettingsRow, SettingsRows } from '@/components/settings/settings-row';
+import { SettingsRow } from '@/components/settings/settings-row';
 import type { Server } from '@/data/servers';
 
 import { useServerRcon } from './hooks/use-server-rcon';
@@ -34,25 +34,24 @@ const RconOffWarning: React.FC = () => (
 	</div>
 );
 
-export const RconSettingsSection: React.FC<{ server: Server; disabled: boolean }> = ({ server, disabled }) => {
+/** The "Let mserve use RCON" row, shown on the Telemetry & RCON page for non-proxy servers. */
+export const RconSettingRow: React.FC<{ server: Server; disabled: boolean }> = ({ server, disabled }) => {
 	const rcon = useServerRcon(server.directory);
 
 	return (
-		<SettingsRows>
-			<SettingsRow
-				title='Let mserve use RCON'
-				htmlFor='rcon-enabled'
-				description='mserve turns RCON on at every start and uses it for TPS, the players panel, and to stop or send commands to this server after mserve restarts. RCON listens on your network like the game port, protected by a random password.'
-				control={
-					<Checkbox
-						id='rcon-enabled'
-						checked={rcon.enabled ?? true}
-						disabled={disabled || rcon.busy || rcon.enabled === null}
-						onCheckedChange={(checked) => void rcon.setEnabled(checked === true)}
-					/>
-				}>
-				{rcon.enabled === false && <RconOffWarning />}
-			</SettingsRow>
-		</SettingsRows>
+		<SettingsRow
+			title='Let mserve use RCON'
+			htmlFor='rcon-enabled'
+			description='mserve turns RCON on at every start and uses it for TPS, the players panel, and to stop or send commands to this server after mserve restarts. RCON listens on your network like the game port, protected by a random password.'
+			control={
+				<Checkbox
+					id='rcon-enabled'
+					checked={rcon.enabled ?? true}
+					disabled={disabled || rcon.busy || rcon.enabled === null}
+					onCheckedChange={(checked) => void rcon.setEnabled(checked === true)}
+				/>
+			}>
+			{rcon.enabled === false && <RconOffWarning />}
+		</SettingsRow>
 	);
 };

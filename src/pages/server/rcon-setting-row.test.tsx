@@ -4,20 +4,20 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Server } from '@/data/servers';
 import { invokeMock, mockInvoke } from '@/test/tauri-mock';
 
-import { RCON_OFF_SIDE_EFFECTS, RconSettingsSection } from './rcon-settings-section';
+import { RCON_OFF_SIDE_EFFECTS, RconSettingRow } from './rcon-setting-row';
 
 const server = { directory: 'C:/servers/Survival' } as Server;
 
 const renderSection = async (enabled: boolean, disabled = false) => {
 	mockInvoke('get_server_rcon', () => enabled);
 	mockInvoke('set_server_rcon', () => undefined);
-	render(<RconSettingsSection server={server} disabled={disabled} />);
+	render(<RconSettingRow server={server} disabled={disabled} />);
 	const toggle = screen.getByRole('checkbox', { name: 'Let mserve use RCON' });
 	if (!disabled) await vi.waitFor(() => expect(toggle).toBeEnabled());
 	return toggle;
 };
 
-describe('RconSettingsSection', () => {
+describe('RconSettingRow', () => {
 	it('shows no warning while mserve uses RCON', async () => {
 		const toggle = await renderSection(true);
 		expect(toggle).toBeChecked();

@@ -167,7 +167,7 @@ pub(in crate::app) fn start_server_internal(
             emit_system_line(
                 &app,
                 &directory,
-                "RCON is off for this server (Settings > RCON), so TPS and the players panel are unavailable.",
+                "RCON is off for this server (Settings > Telemetry & RCON), so TPS and the players panel are unavailable.",
             );
             None
         } else {

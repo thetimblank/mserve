@@ -6,18 +6,17 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Container } from '@/components/ui/container';
 import { SettingsRow, SettingsRows } from '@/components/settings/settings-row';
-import { usePlayitAccount } from '@/hooks/use-playit-account';
+import type { PlayitAccount } from '@/hooks/use-playit-account';
 import type { Server } from '@/data/servers';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 
 import { isTunnelSetupPending } from '@/lib/hosting-choice';
 
-import { useServerTunnel, type ServerTunnel } from './hooks/use-server-tunnel';
-import { TunnelSetupPrompt } from './tunnel-setup-prompt';
+import type { ServerTunnel } from './hooks/use-server-tunnel';
 
 /**
  * The live state of an enabled tunnel: the public address (copyable) once it is
- * online, or starting/error/idle feedback. Shared by the server's Tunnel settings
+ * online, or starting/error/idle feedback. Shared by the server's Network settings
  * and the hosting setup's tunnel branch.
  */
 export const TunnelStatusDetails: React.FC<{
@@ -76,13 +75,18 @@ export const TunnelStatusDetails: React.FC<{
 	);
 };
 
-export const TunnelSettingsSection: React.FC<{ server: Server }> = ({ server }) => {
-	const account = usePlayitAccount();
-	const tunnel = useServerTunnel(server.directory);
-
+/**
+ * The Tunnel half of the Network page. The account and tunnel state come from the
+ * page (which also drives the finish-setup prompt above both halves), so one claim
+ * listener serves the whole page.
+ */
+export const TunnelSettingsSection: React.FC<{
+	server: Server;
+	account: PlayitAccount;
+	tunnel: ServerTunnel;
+}> = ({ server, account, tunnel }) => {
 	return (
 		<div className='space-y-4'>
-			<TunnelSetupPrompt tunnel={tunnel} account={account} />
 			{account.claimed === null ? (
 				<div className='flex items-center gap-2 text-sm text-muted-foreground'>
 					<Loader2 className='size-4 animate-spin' />

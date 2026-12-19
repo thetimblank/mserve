@@ -3,17 +3,14 @@
 import React from 'react';
 import { Link2Off, Trash } from 'lucide-react';
 import { GeneralSettingsSection } from '@/components/edit-server-settings/general-section';
-import { JavaSettingsSection } from '@/components/edit-server-settings/java-section';
+import { JavaProviderSettingsSection } from '@/components/edit-server-settings/java-provider-section';
 import { LocationSettingsSection } from '@/components/edit-server-settings/location-section';
-import { ProviderTelemetrySettingsSection } from '@/components/edit-server-settings/provider-telemetry-section';
 import { SleepModeSettingsSection } from '@/components/edit-server-settings/sleep-mode-section';
+import { TelemetryRconSettingsSection } from '@/components/edit-server-settings/telemetry-rcon-section';
 import SecuritySettingsSection from './security/security-settings-section';
 import ServerConfigFileEditor from '@/components/server-config-file-editor';
-import { TunnelSettingsSection } from './tunnel-settings-section';
-import { UpnpSettingsSection } from './upnp-settings-section';
-import { RconSettingsSection } from './rcon-settings-section';
+import { NetworkSettingsSection } from './network-settings-section';
 import { ServerListSettingsSection } from './server-list-settings-section';
-import { HelpButton } from '@/components/help/help-button';
 import { type SettingsSection } from '@/components/settings/settings-layout';
 import { SettingsRow, SettingsRows } from '@/components/settings/settings-row';
 import { Button } from '@/components/ui/button';
@@ -28,8 +25,10 @@ import {
 	AlertDialogTitle,
 	AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
+import { isExperienceAtLeast, type ExperienceLevel } from '@/data/user';
 import { isStoppedStatus, Server } from '@/data/servers';
 import type { JavaRuntimeInfo } from '@/lib/java-runtime-service';
+import type { ProviderKind } from '@/lib/mserve-schema';
 import {
 	CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING,
 	type ManagedServerConfigFileDefinition,
@@ -50,13 +49,11 @@ type FormSectionId =
 	| 'general'
 	| 'server-list'
 	| 'performance'
-	| 'java'
+	| 'java-provider'
 	| 'sleep'
 	| 'security'
-	| 'provider-telemetry'
-	| 'rcon'
-	| 'tunnel'
-	| 'router-forwarding'
+	| 'telemetry-rcon'
+	| 'network'
 	| 'location';
 
 export type SectionId = FormSectionId | 'danger-zone' | ManagedServerConfigFileKind;
@@ -173,41 +170,60 @@ export const SECURITY_SECTION: SectionConfig = {
 	render: (props) => <SecuritySettingsSection server={props.server} />,
 };
 
-export const JAVA_SECTION: SectionConfig = {
-	id: 'java',
+export const JAVA_PROVIDER_SECTION: SectionConfig = {
+	id: 'java-provider',
 	group: 'server',
-	title: 'Java',
-	description: 'The Java runtime this server runs on.',
-	keywords: ['java', 'jdk', 'runtime', 'flags', 'nogui', 'installation'],
-	render: () => <JavaSettingsSection />,
-};
-
-export const PROVIDER_TELEMETRY_SECTION: SectionConfig = {
-	id: 'provider-telemetry',
-	group: 'server',
-	title: 'Provider & Telemetry',
-	description: 'Provider metadata and which telemetry mserve collects.',
-	keywords: ['provider', 'telemetry', 'tps', 'version', 'host', 'port', 'metadata'],
-	render: () => <ProviderTelemetrySettingsSection />,
-};
-
-export const RCON_SECTION: SectionConfig = {
-	id: 'rcon',
-	group: 'server',
-	title: 'RCON',
-	description: 'The remote console mserve uses for TPS, the players panel, and reconnecting to a running server.',
-	keywords: ['rcon', 'remote console', 'enable-rcon', 'rcon.port', 'rcon.password', 'tps', 'telemetry', 'players'],
-	render: (props) => <RconSettingsSection server={props.server} disabled={props.isLocked} />,
-};
-
-export const TUNNEL_SECTION: SectionConfig = {
-	id: 'tunnel',
-	group: 'server',
-	title: 'Tunnel',
-	titleAddon: <HelpButton topic='tunneling' />,
-	description:
-		'Make this server reachable from anywhere over the internet (no port forwarding) using a free, persistent playit.gg address.',
+	title: 'Java & Provider',
+	description: 'The Java runtime and launch flags this server runs with, and its provider metadata.',
 	keywords: [
+		'java',
+		'jdk',
+		'runtime',
+		'flags',
+		'nogui',
+		'installation',
+		'start command',
+		'provider',
+		'version',
+		'metadata',
+		'jdk versions',
+		'download url',
+		'stable',
+	],
+	render: () => <JavaProviderSettingsSection />,
+};
+
+/** `showRcon` is off for proxies, which have no RCON. */
+export const getTelemetryRconSection = (showRcon: boolean): SectionConfig => ({
+	id: 'telemetry-rcon',
+	group: 'server',
+	title: showRcon ? 'Telemetry & RCON' : 'Telemetry',
+	description: showRcon
+		? 'Which telemetry mserve collects, and the remote console it uses for TPS, the players panel, and reconnecting to a running server.'
+		: 'Which telemetry mserve collects.',
+	keywords: [
+		'telemetry',
+		'tps',
+		'polling',
+		'host',
+		'port',
+		'metrics',
+		...(showRcon
+			? ['rcon', 'remote console', 'enable-rcon', 'rcon.port', 'rcon.password', 'players']
+			: []),
+	],
+	render: (props) => (
+		<TelemetryRconSettingsSection server={props.server} disabled={props.isLocked} showRcon={showRcon} />
+	),
+});
+
+export const NETWORK_SECTION: SectionConfig = {
+	id: 'network',
+	group: 'server',
+	title: 'Network',
+	description: 'How players reach this server from outside your home network: a tunnel or router forwarding.',
+	keywords: [
+		'network',
 		'tunnel',
 		'playit',
 		'public',
@@ -215,20 +231,16 @@ export const TUNNEL_SECTION: SectionConfig = {
 		'expose',
 		'claim',
 		'address',
+		'upnp',
+		'router',
+		'router forwarding',
+		'nat',
 		'port forward',
+		'public ip',
 		'external',
 		'remote',
 	],
-	render: (props) => <TunnelSettingsSection server={props.server} />,
-};
-
-export const UPNP_SECTION: SectionConfig = {
-	id: 'router-forwarding',
-	group: 'server',
-	title: 'Router forwarding',
-	description: "Have mserve forward this server's port on your router (UPnP) while it runs.",
-	keywords: ['upnp', 'port forward', 'router', 'nat', 'public', 'internet', 'public ip', 'external', 'remote'],
-	render: (props) => <UpnpSettingsSection server={props.server} />,
+	render: (props) => <NetworkSettingsSection server={props.server} />,
 };
 
 export const LOCATION_SECTION: SectionConfig = {
@@ -255,10 +267,9 @@ export const DANGER_ZONE_SECTION: SectionConfig = {
 export const LOCKED_SECTION_IDS: ReadonlySet<SectionId> = new Set<SectionId>([
 	'general',
 	'server-list',
-	'java',
-	'provider-telemetry',
+	'java-provider',
 	// A live run keeps the RCON link it started with.
-	'rcon',
+	'telemetry-rcon',
 	'location',
 	...CONFIG_FILE_KINDS_LOCKED_WHILE_RUNNING,
 	'danger-zone',
@@ -347,4 +358,35 @@ const DangerZoneSection: React.FC<SectionProps> = ({ server, isBusy, onRemoveSer
 			/>
 		</SettingsRows>
 	);
+};
+
+/**
+ * Hashes of sections that were merged or renamed, so old deep links and
+ * bookmarks still land on the right page.
+ */
+export const LEGACY_SECTION_HASHES: Readonly<Record<string, SectionId>> = {
+	'provider-telemetry': 'telemetry-rcon',
+	rcon: 'telemetry-rcon',
+	tunnel: 'network',
+	upnp: 'network',
+	'router-forwarding': 'network',
+	java: 'java-provider',
+};
+
+/** The sections listed before the config files, per server kind and experience tier. */
+export const getBaseSections = (
+	providerKind: ProviderKind,
+	experienceLevel: ExperienceLevel,
+): SectionConfig[] => {
+	const isProxy = providerKind === 'proxy';
+	const sections: SectionConfig[] = [GENERAL_SECTION, SERVER_LIST_SECTION, JAVA_PROVIDER_SECTION];
+	// Sleep mode wakes a server from its own port and the security audit reads
+	// server.properties; proxies (velocity.toml, member orchestration) get
+	// neither in v1.
+	if (!isProxy) sections.push(SLEEP_SECTION, SECURITY_SECTION);
+	// Proxies have no RCON, so only the telemetry half shows for them.
+	if (isExperienceAtLeast(experienceLevel, 'standard')) sections.push(getTelemetryRconSection(!isProxy));
+	sections.push(NETWORK_SECTION);
+	if (experienceLevel === 'advanced') sections.push(LOCATION_SECTION);
+	return sections;
 };
