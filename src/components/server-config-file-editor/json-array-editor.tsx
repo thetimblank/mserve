@@ -2,6 +2,7 @@ import React from 'react';
 import { ChevronLeft, ChevronRight, Plus, Trash } from 'lucide-react';
 
 import { IpRevealToggle } from '@/components/blurred-ip';
+import { usePendingSettings } from '@/components/pending-settings/pending-settings-context';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { resolvePlayerProfiles } from '@/lib/player-profiles-service';
@@ -74,6 +75,7 @@ const JsonArrayConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 	const fileName = definition.fileName.trim().toLowerCase();
 	const isIpList = fileName === 'banned-ips.json';
 	const opPermissionLevel = useOpPermissionLevel(serverDirectory, fileName === 'ops.json');
+	const { isListRowPending } = usePendingSettings();
 
 	const [columns, setColumns] = React.useState<JsonColumn[]>([]);
 	const [rows, setRows] = React.useState<JsonRow[]>([]);
@@ -92,7 +94,7 @@ const JsonArrayConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 	const detailColumns = React.useMemo(() => detailJsonColumns(columns), [columns]);
 	const originalIds = React.useMemo(() => new Set(originalRows.map((row) => row.id)), [originalRows]);
 
-	const { isLoading, isLocked, error, setError, reload } = useManagedConfigFile({
+	const { isLoading, isLocked, isPending, error, setError, reload } = useManagedConfigFile({
 		...props,
 		isDirty,
 		applyContent: (content) => {
@@ -266,7 +268,7 @@ const JsonArrayConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 
 	return (
 		<div className='space-y-6'>
-			<EditorHeader isDirty={isDirty} onReload={reload} disabled={isLocked} />
+			<EditorHeader isDirty={isDirty} onReload={reload} disabled={isLocked} pending={isPending} />
 			<NetworkingDisclaimer definition={definition} />
 			<div className='space-y-4'>
 				<div className='flex flex-wrap items-center justify-between gap-3'>
@@ -380,6 +382,7 @@ const JsonArrayConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 											disabled={isLocked}
 											error={rowErrors[row.id]}
 											isNew={!originalIds.has(row.id)}
+											pending={isListRowPending(fileName, row.values)}
 											isIpList={isIpList}
 											ipRevealed={ipRevealed}
 											autoFocus={row.id === addedRowId}

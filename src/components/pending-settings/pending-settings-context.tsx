@@ -12,6 +12,8 @@ import type { Provider } from '@/lib/mserve-schema';
 import {
 	discardPendingSettings,
 	fetchPendingSettings,
+	isPendingFile,
+	isPendingListRow,
 	NO_PENDING_SETTINGS,
 	type PendingSettings,
 	resolvePendingProviderFields,
@@ -24,6 +26,10 @@ type PendingSettingsContextValue = {
 	discard: () => Promise<void>;
 	isMservePending: (key: string) => boolean;
 	isPropertyPending: (key: string) => boolean;
+	/** A config file has staged changes (whole, or some of its rows). */
+	isFilePending: (fileName: string) => boolean;
+	/** A player list row, as the editor shows it, has a staged change. */
+	isListRowPending: (fileName: string, values: Record<string, string | undefined>) => boolean;
 	isJarPending: boolean;
 	/** Provider fields a pending provider changes. */
 	pendingProviderFields: ReadonlySet<keyof Provider>;
@@ -39,6 +45,8 @@ const EMPTY: PendingSettingsContextValue = {
 	discard: noop,
 	isMservePending: () => false,
 	isPropertyPending: () => false,
+	isFilePending: () => false,
+	isListRowPending: () => false,
 	isJarPending: false,
 	pendingProviderFields: new Set(),
 	pendingSectionIds: new Set(),
@@ -93,6 +101,8 @@ export const PendingSettingsProvider: React.FC<{ server: Server; children: React
 			discard,
 			isMservePending: (key) => Object.prototype.hasOwnProperty.call(mserve, key),
 			isPropertyPending: (key) => Object.prototype.hasOwnProperty.call(properties, key),
+			isFilePending: (fileName) => isPendingFile(pending, fileName),
+			isListRowPending: (fileName, values) => isPendingListRow(pending, fileName, values),
 			isJarPending: Boolean(pending.jar),
 			pendingProviderFields: resolvePendingProviderFields(pending, server.provider),
 			pendingSectionIds: resolvePendingSectionIds(pending, server),

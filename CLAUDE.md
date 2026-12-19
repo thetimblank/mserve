@@ -101,9 +101,14 @@ the **run-debug** skill.
   and server.properties writes (`write_managed_server_config_file`,
   `apply_server_properties`) check the runtime and, while the server is starting,
   online, stopping or running externally, stage the change in `.mserve-pending.json`
-  (result `staged: true`) instead of writing. `start_server_internal` applies the set
-  before it reads mserve.json, and a direct save applies it first. The Settings tab
-  shows the pending values with a "Pending" badge (`components/pending-settings/`).
+  (result `staged: true`) instead of writing. The other config files go through
+  `write_managed_server_config_file` too: whitelist.json saves live, an ops or ban
+  list change is sent as `op`/`deop`/`ban`/`pardon`/`ban-ip`/`pardon-ip` with the
+  rest staged row by row (`config_files/player_lists.rs`), and any other file is
+  staged whole with the hash it was edited from (kept as `<file>.bak` if the
+  server changed it since). `start_server_internal` applies the set before it reads
+  mserve.json, and a direct save applies it first. The Settings tab shows the
+  pending values with a "Pending" badge (`components/pending-settings/`).
 - **RCON is auto-provisioned:** on start, mserve writes `enable-rcon=true` + a
   random port and 24-char password into `server.properties`. The server binds RCON
   like the game port (`server-ip`, or all interfaces), so it is LAN-reachable and
