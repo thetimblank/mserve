@@ -32,6 +32,15 @@ const players = (): OnlinePlayers => ({
 	ipBans: [],
 });
 
+const twoPlayers = (): OnlinePlayers => ({
+	...players(),
+	online: 2,
+	players: [
+		{ name: 'Alex', isOp: false, isWhitelisted: true },
+		{ name: 'Bob', isOp: false, isWhitelisted: true },
+	],
+});
+
 const renderTab = (server: Server, hash = '') =>
 	render(
 		<MemoryRouter initialEntries={[`/servers/srv-a/toybox${hash}`]}>
@@ -50,10 +59,10 @@ describe('ServerToyboxTab', () => {
 	it('lists the sections that have landed, in their groups', async () => {
 		renderTab(makeServer('online'));
 		const nav = screen.getByRole('navigation', { name: 'Settings sections' });
-		for (const title of ['World', 'Game rules', 'Players', 'Messages']) {
+		for (const title of ['World', 'Game rules', 'Players', 'Everyone', 'Messages']) {
 			expect(within(nav).getByRole('button', { name: title })).toBeInTheDocument();
 		}
-		for (const title of ['Everyone', 'Timers & schedules', 'Fun', 'Custom buttons']) {
+		for (const title of ['Timers & schedules', 'Fun', 'Custom buttons']) {
 			expect(within(nav).queryByRole('button', { name: title })).toBeNull();
 		}
 		await waitFor(() => expect(calls('get_server_toybox')).toHaveLength(1));
@@ -133,5 +142,118 @@ describe('ServerToyboxTab', () => {
 
 		expect(await screen.findByText('Alex left the server. Pick another player.')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Kick' })).toBeDisabled();
+	});
+
+	describe('Players section forms', () => {
+		const sent = () => calls('send_server_command');
+
+		it('teleports the picked player to a second player, picked for you', async () => {
+			mockInvoke('get_online_players', () => twoPlayers());
+			renderTab(makeServer('online'), '#players');
+			const card = await screen.findByRole('article', { name: 'Teleport to a player' });
+			await waitFor(() => expect(within(card).getByRole('combobox', { name: 'Teleport to' })).toHaveTextContent('Bob'));
+			fireEvent.click(within(card).getByRole('button', { name: 'Teleport' }));
+			await waitFor(() => expect(sent()).toContainEqual({ directory: DIR, command: 'tp Alex Bob' }));
+		});
+
+		it('keeps a second player who left picked and blocks the teleport', async () => {
+			let list = twoPlayers();
+			mockInvoke('get_online_players', () => list);
+			const server = makeServer('online');
+			const view = renderTab(server, '#players');
+			const card = await screen.findByRole('article', { name: 'Teleport to a player' });
+			await waitFor(() => expect(within(card).getByRole('combobox', { name: 'Teleport to' })).toHaveTextContent('Bob'));
+
+			list = { ...players(), players: [{ name: 'Alex', isOp: false, isWhitelisted: true }] };
+			view.rerender(
+				<MemoryRouter initialEntries={['/servers/srv-a/toybox#players']}>
+					<ServerToyboxTab server={{ ...server, stats: { ...server.stats, players_online: 2 } } as Server} isBusy={false} />
+				</MemoryRouter>,
+			);
+
+			expect(await within(card).findByText('Bob left the server. Pick another player.')).toBeInTheDocument();
+			expect(within(card).getByRole('button', { name: 'Teleport' })).toBeDisabled();
+		});
+
+		it('gives an item only for a valid id and count', async () => {
+			mockInvoke('get_online_players', () => players());
+			renderTab(makeServer('online'), '#players');
+			const card = await screen.findByRole('article', { name: 'Give an item' });
+			const give = within(card).getByRole('button', { name: 'Give' });
+			expect(give).toBeDisabled();
+
+			fireEvent.change(within(card).getByLabelText('Item id'), { target: { value: ' Diamond ' } });
+			fireEvent.change(within(card).getByLabelText('Count'), { target: { value: '3' } });
+			expect(give).toBeEnabled();
+			fireEvent.click(give);
+			await waitFor(() => expect(sent()).toContainEqual({ directory: DIR, command: 'give Alex diamond 3' }));
+
+			fireEvent.change(within(card).getByLabelText('Item id'), { target: { value: 'diamond{x:1}' } });
+			expect(give).toBeDisabled();
+			fireEvent.change(within(card).getByLabelText('Item id'), { target: { value: 'diamond' } });
+			fireEvent.change(within(card).getByLabelText('Count'), { target: { value: '0' } });
+			expect(give).toBeDisabled();
+		});
+
+		it('suggests only the items that exist on the version', async () => {
+			mockInvoke('get_online_players', () => players());
+			renderTab(makeServer('online', '1.12.2'), '#players');
+			const card = await screen.findByRole('article', { name: 'Give an item' });
+			const list = card.querySelector('datalist');
+			const ids = Array.from(list?.querySelectorAll('option') ?? []).map((option) => option.getAttribute('value'));
+			expect(ids).toContain('diamond');
+			expect(ids).toContain('elytra');
+			expect(ids).not.toContain('netherite_ingot');
+			expect(ids).not.toContain('trident');
+		});
+
+		it('teleports to coordinates', async () => {
+			mockInvoke('get_online_players', () => players());
+			renderTab(makeServer('online'), '#players');
+			const card = await screen.findByRole('article', { name: 'Teleport to coordinates' });
+			fireEvent.change(within(card).getByLabelText('X'), { target: { value: '-12.5' } });
+			fireEvent.change(within(card).getByLabelText('Z'), { target: { value: '40' } });
+			fireEvent.click(within(card).getByRole('button', { name: 'Teleport' }));
+			await waitFor(() => expect(sent()).toContainEqual({ directory: DIR, command: 'tp Alex -12.5 100 40' }));
+		});
+
+		it('asks before clearing an inventory', async () => {
+			mockInvoke('get_online_players', () => players());
+			renderTab(makeServer('online'), '#players');
+			fireEvent.click(await screen.findByRole('button', { name: 'Clear inventory' }));
+			const dialog = await screen.findByRole('alertdialog');
+			expect(within(dialog).getByText("Clear Alex's inventory?")).toBeInTheDocument();
+			expect(sent()).not.toContainEqual({ directory: DIR, command: 'clear Alex' });
+			fireEvent.click(within(dialog).getByRole('button', { name: 'Clear inventory' }));
+			await waitFor(() => expect(sent()).toContainEqual({ directory: DIR, command: 'clear Alex' }));
+		});
+	});
+
+	describe('Everyone section', () => {
+		it('acts on all players, and teleports them to a picked player', async () => {
+			mockInvoke('get_online_players', () => twoPlayers());
+			renderTab(makeServer('online'), '#everyone');
+			fireEvent.click(await screen.findByRole('button', { name: 'Heal everyone' }));
+			await waitFor(() =>
+				expect(calls('send_server_command')).toContainEqual({
+					directory: DIR,
+					command: 'effect give @a instant_health 1 10',
+				}),
+			);
+
+			const card = screen.getByRole('article', { name: 'Teleport everyone to a player' });
+			await waitFor(() => expect(within(card).getByRole('combobox')).toHaveTextContent('Alex'));
+			fireEvent.click(within(card).getByRole('button', { name: 'Teleport everyone' }));
+			await waitFor(() =>
+				expect(calls('send_server_command')).toContainEqual({ directory: DIR, command: 'tp @a[name=!Alex] Alex' }),
+			);
+		});
+
+		it('disables the actions when no one is online', async () => {
+			mockInvoke('get_online_players', () => ({ ...players(), online: 0, players: [] }));
+			renderTab(makeServer('online'), '#everyone');
+			expect(await screen.findByText('No one is online')).toBeInTheDocument();
+			expect(screen.getByRole('button', { name: 'Heal everyone' })).toBeDisabled();
+		});
 	});
 });

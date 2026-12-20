@@ -26,7 +26,15 @@ import {
 	type ToyboxRunContext,
 	type ToyboxSectionId,
 } from '@/lib/toybox/actions';
-import { ToyboxTextForm, ToyboxToggle, getChoiceInput, getTextInput, type ToyboxRun, type ToyboxSetToggle } from './toybox-controls';
+import {
+	ToyboxTextForm,
+	ToyboxToggle,
+	getChoiceInput,
+	getTextInput,
+	isFormAction,
+	type ToyboxRun,
+	type ToyboxSetToggle,
+} from './toybox-controls';
 
 /** The small header link to a Toybox section. */
 export const OpenToyboxLink: React.FC<{ serverId: string; section: ToyboxSectionId }> = ({ serverId, section }) => (
@@ -62,7 +70,7 @@ export const ToyboxWorldPanel: React.FC<WorldPanelProps> = ({
 }) => {
 	const context: Omit<ToyboxRunContext, 'values'> = { player: null, live };
 	const buttons = actions.filter(
-		(action) => action.kind !== 'toggle' && !getTextInput(action),
+		(action) => action.kind !== 'toggle' && !getTextInput(action) && !isFormAction(action),
 	);
 	const toggles = actions.filter((action) => action.kind === 'toggle');
 	const forms = actions.filter((action) => getTextInput(action));
@@ -160,12 +168,14 @@ type PlayerMenuProps = {
 
 /**
  * A player's pinned actions, as menu items. Actions that don't apply to this
- * player (already whitelisted) are left out, and actions that take text are
- * only in the Toybox. Destructive ones come after a separator.
+ * player (already whitelisted) are left out, and actions that take text or
+ * several values are only in the Toybox. Destructive ones come after a separator.
  */
 export const ToyboxPlayerMenuItems: React.FC<PlayerMenuProps> = ({ serverId, player, actions, live, onRun }) => {
 	const context: ToyboxRunContext = { player, values: {}, live };
-	const shown = actions.filter((action) => !getTextInput(action) && !action.unavailableFor?.(player));
+	const shown = actions.filter(
+		(action) => !getTextInput(action) && !isFormAction(action) && !action.unavailableFor?.(player),
+	);
 	const firstDestructive = shown.findIndex((action) => action.destructive);
 
 	return (

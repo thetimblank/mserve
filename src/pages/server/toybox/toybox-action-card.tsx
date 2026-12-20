@@ -1,5 +1,6 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
+import type { OnlinePlayer } from '@/lib/player-actions';
 import { resolveToyboxRunLabel, type ToyboxAction, type ToyboxRunContext } from '@/lib/toybox/actions';
 import { cn } from '@/lib/utils';
 import {
@@ -9,13 +10,19 @@ import {
 	ToyboxToggle,
 	getChoiceInput,
 	getTextInput,
+	isFormAction,
 	type ToyboxRun,
 	type ToyboxSetToggle,
 } from './toybox-controls';
+import { ToyboxInputForm } from './toybox-input-form';
 
 type Props = {
 	action: ToyboxAction;
 	context: Omit<ToyboxRunContext, 'values'>;
+	/** The players online now, for actions that pick a second player. */
+	players: readonly OnlinePlayer[];
+	/** The server's Minecraft version. */
+	version: string | null;
 	/** The server can't take commands now (offline, busy, sending). */
 	disabled: boolean;
 	/** Why this action can't run here (old version, the picked player), shown on the card. */
@@ -32,6 +39,8 @@ type Props = {
 export const ToyboxActionCard: React.FC<Props> = ({
 	action,
 	context,
+	players,
+	version,
 	disabled,
 	unavailableReason,
 	pinned,
@@ -52,6 +61,18 @@ export const ToyboxActionCard: React.FC<Props> = ({
 					disabled={controlDisabled}
 					onSet={onSetToggle}
 					idPrefix='toybox'
+				/>
+			);
+		}
+		if (action.kind === 'command' && isFormAction(action)) {
+			return (
+				<ToyboxInputForm
+					action={action}
+					context={context}
+					players={players}
+					version={version}
+					disabled={controlDisabled}
+					onRun={onRun}
 				/>
 			);
 		}
