@@ -11,6 +11,7 @@ vi.mock('@/data/user', () => ({
 const plan = {
 	kind: 'plugin',
 	estimateGb: 5,
+	learned: false,
 	capGb: 3,
 	initialGb: 0.75,
 	minimumGb: 1,
@@ -36,5 +37,13 @@ describe('RamSelector', () => {
 
 		fireEvent.click(screen.getByText('Auto'));
 		expect(updateField).toHaveBeenLastCalledWith('ram_mode', 'auto');
+	});
+
+	it('says when the cap was learned from past runs', async () => {
+		mockInvoke('get_system_memory_gb', () => 16);
+		mockInvoke('get_auto_ram_plan', () => ({ ...plan, learned: true }));
+		render(<RamSelector provider={createProvider('paper')} ram={4} ramMode='auto' updateField={vi.fn()} />);
+
+		expect(await screen.findByText(/used in its recent runs/)).toBeInTheDocument();
 	});
 });

@@ -153,7 +153,10 @@ src/app/
     │                      interval); emits server-backups-changed
     ├── auto_ram.rs        auto RAM (`ram_mode: "auto"`): the one heap estimate, system
     │                      cap, elastic -Xms/-Xmx + G1 uncommit flags (get_auto_ram_plan
-    │                      in commands/runtime/heap.rs exposes it)
+    │                      in commands/runtime/heap.rs exposes it); auto_ram/learning.rs
+    │                      moves the cap from the last run's GC log (learning/gc_log.rs,
+    │                      `logs/mserve-gc.log`) and heap OOMs, kept in .mserve-auto-ram.json.
+    │                      Worked out before the start's claim, saved after it (commit_lesson)
     ├── jvm_options.rs     the JVM options a start really uses: typed flags, @argfiles and
     │                      Java's environment variables
     ├── scan.rs            enumerate worlds/plugins/datapacks
