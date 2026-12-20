@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { Server } from '@/data/servers';
@@ -26,8 +26,6 @@ const players = (): OnlinePlayers => ({
 	online: 1,
 	max: 20,
 	players: [{ name: 'Alex', isOp: false, isWhitelisted: true }],
-	keepInventory: false,
-	keepInventoryRule: 'keepInventory',
 	banned: [],
 	ipBans: [],
 });
@@ -50,9 +48,22 @@ const renderTab = (server: Server, hash = '') =>
 
 const calls = (name: string) => invokeMock.mock.calls.filter(([command]) => command === name).map(([, args]) => args);
 
+beforeEach(() => {
+	// Radix's slider (Time of day) measures with ResizeObserver, which jsdom lacks.
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		},
+	);
+});
+
 afterEach(() => {
 	resetToyboxStore();
 	vi.clearAllMocks();
+	vi.unstubAllGlobals();
 });
 
 describe('ServerToyboxTab', () => {
@@ -142,6 +153,90 @@ describe('ServerToyboxTab', () => {
 
 		expect(await screen.findByText('Alex left the server. Pick another player.')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Kick' })).toBeDisabled();
+	});
+
+	it('reads the game rules and sets them by the name the server understood', async () => {
+		mockInvoke('get_gamerules', () => ({
+			keep_inventory: { rule: 'keepInventory', value: false },
+			players_sleeping_percentage: { rule: 'playersSleepingPercentage', value: 100 },
+		}));
+		renderTab(makeServer('online'), '#game-rules');
+
+		const keep = await screen.findByRole('checkbox', { name: 'Keep items after dying' });
+		await waitFor(() => expect(keep).toBeEnabled());
+		const [{ names }] = calls('get_gamerules') as [{ names: string[] }];
+		expect(names).toEqual([...names].sort());
+		expect(names).toEqual(expect.arrayContaining(['keep_inventory', 'players_sleeping_percentage', 'advance_time']));
+		// A rule the server didn't answer can't be changed.
+		expect(screen.getByRole('checkbox', { name: 'Mob griefing' })).toBeDisabled();
+
+		fireEvent.click(keep);
+		await waitFor(() =>
+			expect(calls('send_server_command')).toContainEqual({ directory: DIR, command: 'gamerule keepInventory true' }),
+		);
+
+		const sleep = screen.getByRole('article', { name: 'Players needed to sleep' });
+		const field = within(sleep).getByRole('spinbutton', { name: 'Players needed to sleep' });
+		expect(field).toHaveValue(100);
+		expect(within(sleep).getByRole('button', { name: 'Set' })).toBeDisabled();
+		fireEvent.change(field, { target: { value: '50' } });
+		fireEvent.click(within(sleep).getByRole('button', { name: 'Set' }));
+		await waitFor(() =>
+			expect(calls('send_server_command')).toContainEqual({
+				directory: DIR,
+				command: 'gamerule playersSleepingPercentage 50',
+			}),
+		);
+		expect(field).toHaveValue(50);
+	});
+
+	it('sets the time from a preset or an exact value, and weather for a while', async () => {
+		renderTab(makeServer('online', '1.18.2'));
+		const time = await screen.findByRole('article', { name: 'Time of day' });
+		fireEvent.click(within(time).getByRole('button', { name: 'Time: Noon' }));
+		await waitFor(() => expect(calls('send_server_command')).toContainEqual({ directory: DIR, command: 'time set 6000' }));
+
+		fireEvent.change(within(time).getByRole('textbox', { name: 'Time' }), { target: { value: '24001' } });
+		expect(within(time).getByRole('button', { name: 'Set time' })).toBeDisabled();
+		fireEvent.change(within(time).getByRole('textbox', { name: 'Time' }), { target: { value: '18000' } });
+		fireEvent.click(within(time).getByRole('button', { name: 'Set time' }));
+		await waitFor(() => expect(calls('send_server_command')).toContainEqual({ directory: DIR, command: 'time set 18000' }));
+
+		const weather = screen.getByRole('article', { name: 'Weather' });
+		expect(within(weather).getByRole('combobox', { name: 'Weather' })).toHaveTextContent('Clear');
+		// A blank duration is fine (the game decides), and shows no error.
+		expect(within(weather).getByRole('button', { name: 'Set weather' })).toBeEnabled();
+		expect(within(weather).queryByText(/A whole number/)).toBeNull();
+		fireEvent.change(within(weather).getByRole('textbox', { name: 'Duration' }), { target: { value: '5' } });
+		fireEvent.click(within(weather).getByRole('button', { name: 'Set weather' }));
+		// 1.18.2 reads a bare number as seconds.
+		await waitFor(() => expect(calls('send_server_command')).toContainEqual({ directory: DIR, command: 'weather clear 300' }));
+
+		const center = screen.getByRole('article', { name: 'World border center' });
+		fireEvent.change(within(center).getByRole('textbox', { name: 'X' }), { target: { value: '-200' } });
+		fireEvent.click(within(center).getByRole('button', { name: 'Set center' }));
+		await waitFor(() =>
+			expect(calls('send_server_command')).toContainEqual({ directory: DIR, command: 'worldborder center -200 0' }),
+		);
+	});
+
+	it('says why the game rules could not be read', async () => {
+		mockInvoke('get_gamerules', () => {
+			throw 'It needs RCON, which is off for this server.';
+		});
+		renderTab(makeServer('online'), '#game-rules');
+		expect(
+			await screen.findByText('Could not read the game rules. It needs RCON, which is off for this server.'),
+		).toBeInTheDocument();
+		expect(screen.getByRole('checkbox', { name: 'Keep items after dying' })).toBeDisabled();
+	});
+
+	it('does not read game rules while offline', async () => {
+		renderTab(makeServer('offline'), '#game-rules');
+		expect(await screen.findByRole('checkbox', { name: 'Keep items after dying' })).toBeDisabled();
+		expect(screen.getByRole('spinbutton', { name: 'Players needed to sleep' })).toBeDisabled();
+		await waitFor(() => expect(calls('get_server_toybox')).toHaveLength(1));
+		expect(calls('get_gamerules')).toEqual([]);
 	});
 
 	describe('Players section forms', () => {

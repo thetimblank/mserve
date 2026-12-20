@@ -1,6 +1,5 @@
 //! Online player list for the beginner players panel, read over RCON: `list`
-//! for who is online, plus the `keepInventory` game rule so the panel's toggle
-//! shows the real value. `ops.json` / `whitelist.json` mark who is already an
+//! for who is online. `ops.json` / `whitelist.json` mark who is already an
 //! operator or whitelisted, so the panel only offers the actions that apply,
 //! and `banned-players.json` + `banned-ips.json` list who can be unbanned.
 
@@ -16,9 +15,6 @@ use std::path::Path;
 /// the last resort for servers that know neither.
 const LIST_COMMANDS: &[&str] = &["list uuids", "minecraft:list uuids", "list"];
 
-/// The game rule was renamed to snake_case in Minecraft 1.21.11.
-const KEEP_INVENTORY_RULES: &[&str] = &["keepInventory", "keep_inventory"];
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::app) struct OnlinePlayer {
@@ -33,11 +29,6 @@ pub(in crate::app) struct OnlinePlayers {
     pub online: u32,
     pub max: u32,
     pub players: Vec<OnlinePlayer>,
-    /// `None` when the server didn't answer the game rule query.
-    pub keep_inventory: Option<bool>,
-    /// The rule name the server understood (`keepInventory` or
-    /// `keep_inventory`), to build the matching `gamerule` command.
-    pub keep_inventory_rule: Option<String>,
     /// Banned player names, as `banned-players.json` spells them.
     pub banned: Vec<String>,
     /// The addresses in `banned-ips.json`, named where mserve made the ban.
@@ -61,7 +52,7 @@ pub(in crate::app) fn is_valid_player_name(name: &str) -> bool {
 }
 
 /// Removes `§x` formatting codes (servers and plugins color their replies).
-fn strip_formatting(text: &str) -> String {
+pub(super) fn strip_formatting(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(ch) = chars.next() {
@@ -120,23 +111,6 @@ pub(in crate::app) fn parse_player_list(response: &str) -> Option<PlayerList> {
     Some(PlayerList { online, max, names })
 }
 
-/// Parses a `gamerule <rule>` query reply: "Gamerule keepInventory is currently
-/// set to: false" (1.13+) or "keepInventory = false" (older). An error reply
-/// (unknown rule) yields `None`.
-pub(in crate::app) fn parse_gamerule_bool(response: &str) -> Option<bool> {
-    let text = strip_formatting(response);
-    let last = text
-        .split_whitespace()
-        .last()?
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
-    match last.as_str() {
-        "true" => Some(true),
-        "false" => Some(false),
-        _ => None,
-    }
-}
-
 /// Names from a server list file like `ops.json`, `whitelist.json` or
 /// `banned-players.json` (an array of `{ "name": … }`), in file order. Missing
 /// or unreadable files read as empty.
@@ -174,26 +148,13 @@ fn query_player_list(client: &mut RconClient) -> Result<PlayerList, String> {
     Err("The server didn't return a player list.".to_string())
 }
 
-fn query_keep_inventory(client: &mut RconClient) -> Option<(bool, String)> {
-    for rule in KEEP_INVENTORY_RULES {
-        let response = client.command(&format!("gamerule {rule}")).ok()?;
-        if let Some(value) = parse_gamerule_bool(&response) {
-            return Some((value, (*rule).to_string()));
-        }
-    }
-    None
-}
-
-/// Reads the online players and the keep inventory rule on the server's shared
-/// RCON session (the panel polls this, so it must not connect each time).
+/// Reads the online players on the server's shared RCON session (the panel
+/// polls this, so it must not connect each time).
 pub(in crate::app) fn query_online_players(
     session: &RconSession,
     directory: &Path,
 ) -> Result<OnlinePlayers, String> {
-    let (list, keep_inventory) = session.query(|client| {
-        let list = query_player_list(client)?;
-        Ok((list, query_keep_inventory(client)))
-    })?;
+    let list = session.query(query_player_list)?;
 
     let ops = read_listed_names(&directory.join("ops.json"));
     let whitelist = read_listed_names(&directory.join("whitelist.json"));
@@ -214,8 +175,6 @@ pub(in crate::app) fn query_online_players(
         online: list.online,
         max: list.max,
         players,
-        keep_inventory: keep_inventory.as_ref().map(|(value, _)| *value),
-        keep_inventory_rule: keep_inventory.map(|(_, rule)| rule),
         banned: read_listed_names_in_order(&directory.join("banned-players.json")),
         ip_bans: read_ip_bans(directory),
     })
@@ -308,23 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_gamerule_replies() {
-        assert_eq!(
-            parse_gamerule_bool("Gamerule keepInventory is currently set to: false"),
-            Some(false)
-        );
-        assert_eq!(parse_gamerule_bool("keepInventory = true"), Some(true));
-        assert_eq!(
-            parse_gamerule_bool(
-                "Incorrect argument for command\n...gamerule keepInventory<--[HERE]"
-            ),
-            None
-        );
-        assert_eq!(parse_gamerule_bool(""), None);
-    }
-
-    #[test]
-    fn queries_players_rules_and_list_files_over_rcon() {
+    fn queries_players_and_list_files_over_rcon() {
         let server = FakeMinecraftServer::start(FakeServerConfig {
             commands: vec![
                 // `list uuids` is unknown here, so the query falls through.
@@ -332,10 +275,6 @@ mod tests {
                     "minecraft:list uuids".to_string(),
                     "There are 2 of a max of 20 players online: Steve (uuid-1), Alex (uuid-2)"
                         .to_string(),
-                ),
-                (
-                    "gamerule keep_inventory".to_string(),
-                    "Gamerule minecraft:keep_inventory is currently set to: true".to_string(),
                 ),
             ],
             ..FakeServerConfig::default()
@@ -384,11 +323,6 @@ mod tests {
                     is_whitelisted: true,
                 },
             ]
-        );
-        assert_eq!(result.keep_inventory, Some(true));
-        assert_eq!(
-            result.keep_inventory_rule.as_deref(),
-            Some("keep_inventory")
         );
         assert_eq!(result.banned, vec!["Griefer_1".to_string()]);
         assert_eq!(

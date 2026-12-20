@@ -16,10 +16,6 @@ export type OnlinePlayers = {
 	online: number;
 	max: number;
 	players: OnlinePlayer[];
-	/** `null` when the server didn't answer the game rule query. */
-	keepInventory: boolean | null;
-	/** The rule name the server understood (`keepInventory` before 1.21.11). */
-	keepInventoryRule: string | null;
 	/** Banned player names, from `banned-players.json`. */
 	banned: string[];
 	/** The addresses in `banned-ips.json`, with the player's name when mserve made the ban. */

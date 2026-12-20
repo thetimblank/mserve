@@ -1,13 +1,16 @@
-//! Console commands, the whitelist reload and the players panel.
+//! Console commands, the whitelist reload, the players panel and the Toybox's
+//! game rule reads.
 
 use super::Processes;
 use super::reservation::is_start_reservation;
 use super::stop::{mark_stopping, mark_stopping_if_current};
 use crate::app::commands::run_blocking;
 use crate::app::support::{
-    OnlinePlayers, is_rcon_managed, query_online_players, server_key, state_event, write_stdin_line,
+    GameruleReading, OnlinePlayers, RconSession, is_rcon_managed, query_gamerules,
+    query_online_players, server_key, state_event, write_stdin_line,
 };
 use crate::app::{LifecycleState, RuntimeState};
+use std::collections::BTreeMap;
 use std::path::Path;
 use tauri::{Emitter, State};
 
@@ -228,10 +231,13 @@ fn list_command_was_refused(reply: &str) -> bool {
     .any(|refusal| reply.starts_with(refusal))
 }
 
-fn get_online_players_blocking(
+/// The RCON session of a running game server, for the reads the players panel
+/// and the Toybox make. `proxy_error` is the refusal for a proxy.
+fn game_server_rcon(
     directory: &str,
     processes: &Processes,
-) -> Result<OnlinePlayers, String> {
+    proxy_error: &str,
+) -> Result<RconSession, String> {
     let key = server_key(directory);
     let (rcon, is_proxy) = {
         let guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
@@ -241,27 +247,48 @@ fn get_online_players_blocking(
         (runtime.rcon.clone(), runtime.is_proxy)
     };
     if is_proxy {
-        return Err("Proxies don't have a player list.".to_string());
+        return Err(proxy_error.to_string());
     }
-    let rcon = rcon.ok_or_else(|| {
+    rcon.ok_or_else(|| {
         if is_rcon_managed(Path::new(directory)) {
             "RCON isn't set up for this server.".to_string()
         } else {
             "It needs RCON, which is off for this server. Turn on \"Let mserve use RCON\" in Settings > Telemetry & RCON.".to_string()
         }
-    })?;
-    query_online_players(&rcon, Path::new(directory))
+    })
 }
 
-/// Who is online (names, op and whitelist status) plus the keep inventory rule,
-/// read over RCON for the beginner players panel. Proxies are unsupported.
+/// Who is online (names, op and whitelist status), read over RCON for the
+/// beginner players panel. Proxies are unsupported.
 #[tauri::command]
 pub(in crate::app) async fn get_online_players(
     directory: String,
     state: State<'_, RuntimeState>,
 ) -> Result<OnlinePlayers, String> {
     let processes = state.processes.clone();
-    run_blocking(move || get_online_players_blocking(&directory, &processes)).await
+    run_blocking(move || {
+        let rcon = game_server_rcon(&directory, &processes, "Proxies don't have a player list.")?;
+        query_online_players(&rcon, Path::new(&directory))
+    })
+    .await
+}
+
+/// The values of the game rules in `names` for the Toybox, read over RCON.
+/// Each name may be the 1.21.11+ snake_case one or the older camelCase one;
+/// the result is keyed by the name as asked, and a rule the server doesn't
+/// have is left out. Proxies are unsupported.
+#[tauri::command]
+pub(in crate::app) async fn get_gamerules(
+    directory: String,
+    names: Vec<String>,
+    state: State<'_, RuntimeState>,
+) -> Result<BTreeMap<String, GameruleReading>, String> {
+    let processes = state.processes.clone();
+    run_blocking(move || {
+        let rcon = game_server_rcon(&directory, &processes, "Proxies don't have game rules.")?;
+        query_gamerules(&rcon, &names)
+    })
+    .await
 }
 
 #[cfg(test)]

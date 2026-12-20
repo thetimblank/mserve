@@ -13,7 +13,6 @@
  */
 import {
 	Ban,
-	CloudSun,
 	Drumstick,
 	Eraser,
 	FlaskConical,
@@ -24,13 +23,9 @@ import {
 	LogOut,
 	Megaphone,
 	MapPin,
-	Moon,
 	Navigation,
-	PackageCheck,
-	Save,
 	Shield,
 	Sparkles,
-	Sun,
 	Trash2,
 	UserPlus,
 	UsersRound,
@@ -66,7 +61,6 @@ import {
 	buildGiveCommand,
 	buildHealAllCommand,
 	buildHealCommand,
-	buildKeepInventoryCommand,
 	buildKickCommand,
 	buildLightningCommand,
 	buildOpCommand,
@@ -79,6 +73,7 @@ import {
 	type ItemSuggestion,
 	type NumberRule,
 } from './commands';
+import { GAME_RULE_ACTIONS, WORLD_ACTIONS } from './world-actions';
 
 export type ToyboxGroupId = 'world' | 'players' | 'events' | 'yours';
 
@@ -112,7 +107,7 @@ export const TOYBOX_GROUPS: readonly ToyboxGroup[] = [
 ];
 
 export const TOYBOX_SECTIONS: readonly ToyboxSection[] = [
-	{ id: 'world', group: 'world', title: 'World', description: 'Time, weather and saving the world.' },
+	{ id: 'world', group: 'world', title: 'World', description: 'Time, weather, difficulty and the world border.' },
 	{ id: 'game-rules', group: 'world', title: 'Game rules', description: 'Rules that change how the game plays.' },
 	{ id: 'players', group: 'players', title: 'Players', description: 'Pick an online player and act on them.' },
 	{ id: 'everyone', group: 'players', title: 'Everyone', description: 'Act on every online player at once.' },
@@ -122,15 +117,25 @@ export const TOYBOX_SECTIONS: readonly ToyboxSection[] = [
 	{ id: 'custom-buttons', group: 'yours', title: 'Custom buttons', description: 'Your own buttons that run commands.', hidden: true },
 ];
 
-/** What actions read from the running server (`get_online_players` today). */
-export type ToyboxLiveState = {
-	/** `null` when the server didn't answer the game rule query. */
-	keepInventory: boolean | null;
-	/** The rule name the server understood (`keepInventory` before 1.21.11). */
-	keepInventoryRule: string | null;
+/** A game rule's value, as `get_gamerules` reads it. */
+export type GameruleReading = {
+	/** The name the server understood (`keepInventory` before 1.21.11, `keep_inventory` after). */
+	rule: string;
+	value: boolean | number;
 };
 
-export const EMPTY_TOYBOX_LIVE_STATE: ToyboxLiveState = { keepInventory: null, keepInventoryRule: null };
+/** What actions read from the running server. */
+export type ToyboxLiveState = {
+	/** The server's Minecraft version, for builders whose syntax changed; `null` when unknown. */
+	version: string | null;
+	/**
+	 * Game rules by the name the actions ask for (`get_gamerules`). A rule the
+	 * server didn't answer (or that wasn't read yet) is missing.
+	 */
+	gamerules: Readonly<Record<string, GameruleReading>>;
+};
+
+export const EMPTY_TOYBOX_LIVE_STATE: ToyboxLiveState = { version: null, gamerules: {} };
 
 /** A value the user gives before an action runs. */
 export type ToyboxInput =
@@ -148,9 +153,20 @@ export type ToyboxInput =
 			kind: 'number';
 			id: string;
 			label: string;
-			/** The text the field starts with. */
-			defaultValue: string;
+			/** The range, and whether it is whole numbers; `parseToyboxNumber` checks a value against it. */
 			rule: NumberRule;
+			/** The text the field starts with; unset leaves it blank. */
+			defaultValue?: string;
+			/** A blank field is allowed: the builder gives it a meaning (the game decides). */
+			optional?: boolean;
+			/** For a blank field (what an empty value means). */
+			placeholder?: string;
+			/** Shown after the field (`min`, `blocks`). */
+			unit?: string;
+			/** Adds a slider with this step next to the field. */
+			sliderStep?: number;
+			/** One-click values: each runs the action with it at once. */
+			presets?: readonly { label: string; value: number }[];
 	  }
 	/** One of the online players, other than the target of the action. */
 	| { kind: 'player'; id: string; label: string };
@@ -175,6 +191,8 @@ type ToyboxActionBase = {
 	icon: LucideIcon;
 	/** Acts on one online player (the Players section, the Overview's player menus). */
 	needsPlayer: boolean;
+	/** Acts on everyone online (`@a`): disabled while no one is. */
+	needsPlayersOnline?: boolean;
 	/** The oldest Minecraft version the command works on; unset for every version. */
 	minVersion?: string;
 	/** Asks first (a dialog with this text) before it runs. */
@@ -208,10 +226,27 @@ export type ToyboxCommandAction = ToyboxActionBase & {
 /** An on/off value read live from the server (a game rule). */
 export type ToyboxToggleAction = ToyboxActionBase & {
 	kind: 'toggle';
+	/** The game rules `read` looks at, by the name `get_gamerules` is asked for. */
+	gamerules: readonly string[];
 	/** The current value, `null` while unknown. */
 	read: (live: ToyboxLiveState) => boolean | null;
 	build: (value: boolean, live: ToyboxLiveState) => string | null;
 	describe: (value: boolean) => string;
+};
+
+/** A whole number read live from the server (a game rule), with a field to change it. */
+export type ToyboxNumberAction = ToyboxActionBase & {
+	kind: 'number';
+	/** The game rules `read` looks at, by the name `get_gamerules` is asked for. */
+	gamerules: readonly string[];
+	/** The range the field takes (whole numbers). */
+	rule: NumberRule;
+	/** Shown after the field (`%`, `blocks`). */
+	unit?: string;
+	/** The current value, `null` while unknown. */
+	read: (live: ToyboxLiveState) => number | null;
+	build: (value: number, live: ToyboxLiveState) => string | null;
+	describe: (value: number) => string;
 };
 
 /**
@@ -220,7 +255,7 @@ export type ToyboxToggleAction = ToyboxActionBase & {
  */
 export type ToyboxBanIpAction = ToyboxActionBase & { kind: 'ban-ip' };
 
-export type ToyboxAction = ToyboxCommandAction | ToyboxToggleAction | ToyboxBanIpAction;
+export type ToyboxAction = ToyboxCommandAction | ToyboxToggleAction | ToyboxNumberAction | ToyboxBanIpAction;
 
 const playerName = (context: ToyboxRunContext) => context.player?.name;
 
@@ -244,80 +279,9 @@ const describeGameMode = (mode: string | undefined) => (isGameMode(mode) ? GAME_
 const UNBAN_HINT = 'Banned players are listed in the Overview players panel with an Unban button.';
 
 export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
-	// World
-	{
-		id: 'time-day',
-		section: 'world',
-		kind: 'command',
-		label: 'Day',
-		description: 'Sets the time to morning.',
-		icon: Sun,
-		needsPlayer: false,
-		pinnable: true,
-		defaultPinned: true,
-		inputs: [],
-		build: () => 'time set day',
-		describe: () => 'It is now day.',
-	},
-	{
-		id: 'time-night',
-		section: 'world',
-		kind: 'command',
-		label: 'Night',
-		description: 'Sets the time to nightfall.',
-		icon: Moon,
-		needsPlayer: false,
-		pinnable: true,
-		defaultPinned: true,
-		inputs: [],
-		build: () => 'time set night',
-		describe: () => 'It is now night.',
-	},
-	{
-		id: 'weather-clear',
-		section: 'world',
-		kind: 'command',
-		label: 'Clear weather',
-		description: 'Stops rain and thunder.',
-		icon: CloudSun,
-		needsPlayer: false,
-		pinnable: true,
-		defaultPinned: true,
-		inputs: [],
-		build: () => 'weather clear',
-		describe: () => 'The weather is clear.',
-	},
-	{
-		id: 'save-world',
-		section: 'world',
-		kind: 'command',
-		label: 'Save world',
-		description: 'Writes the world to disk now.',
-		icon: Save,
-		needsPlayer: false,
-		pinnable: true,
-		defaultPinned: true,
-		inputs: [],
-		build: () => 'save-all',
-		describe: () => 'World saved.',
-	},
-
-	// Game rules
-	{
-		id: 'keep-inventory',
-		section: 'game-rules',
-		kind: 'toggle',
-		label: 'Keep items after dying',
-		description: 'Players keep their items and experience when they die.',
-		icon: PackageCheck,
-		needsPlayer: false,
-		pinnable: true,
-		defaultPinned: true,
-		read: (live) => (live.keepInventoryRule ? live.keepInventory : null),
-		build: (value, live) => buildKeepInventoryCommand(live.keepInventoryRule, value),
-		describe: (value) =>
-			value ? 'Players keep their items when they die.' : 'Players drop their items when they die.',
-	},
+	// World and Game rules (`./world-actions.ts`)
+	...WORLD_ACTIONS,
+	...GAME_RULE_ACTIONS,
 
 	// Messages
 	{
@@ -636,6 +600,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		description: "Fills every online player's health.",
 		icon: Heart,
 		needsPlayer: false,
+		needsPlayersOnline: true,
 		minVersion: MODERN_COMMANDS_VERSION,
 		pinnable: true,
 		defaultPinned: false,
@@ -651,6 +616,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		description: "Fills every online player's hunger and saturation.",
 		icon: Drumstick,
 		needsPlayer: false,
+		needsPlayersOnline: true,
 		minVersion: MODERN_COMMANDS_VERSION,
 		pinnable: true,
 		defaultPinned: false,
@@ -666,6 +632,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		description: 'Switches every online player to one game mode.',
 		icon: Gamepad2,
 		needsPlayer: false,
+		needsPlayersOnline: true,
 		pinnable: true,
 		defaultPinned: false,
 		inputs: [gameModeInput],
@@ -680,6 +647,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		description: 'Brings every other online player to one player.',
 		icon: UsersRound,
 		needsPlayer: false,
+		needsPlayersOnline: true,
 		pinnable: false,
 		defaultPinned: false,
 		inputs: [{ kind: 'player', id: 'target', label: 'Teleport everyone to' }],
@@ -695,6 +663,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		description: 'Removes every potion effect from every online player.',
 		icon: Eraser,
 		needsPlayer: false,
+		needsPlayersOnline: true,
 		minVersion: MODERN_COMMANDS_VERSION,
 		pinnable: true,
 		defaultPinned: false,
@@ -714,6 +683,26 @@ export const getVisibleToyboxSections = (): ToyboxSection[] =>
 
 export const getToyboxSectionActions = (section: ToyboxSectionId): ToyboxAction[] =>
 	TOYBOX_ACTIONS.filter((action) => action.section === section);
+
+/**
+ * True when the action takes a form: several inputs, or one that is not a
+ * single text field (Broadcast) or a single choice (game mode), such as
+ * coordinates, a number or a second player. The form is on its Toybox card
+ * only: the Overview has room for a button, a menu of choices or one text
+ * field, so these actions aren't pinnable.
+ */
+export const isToyboxFormAction = (action: ToyboxAction): boolean => {
+	if (action.kind !== 'command' || action.inputs.length === 0) return false;
+	const [only] = action.inputs;
+	return action.inputs.length > 1 || (only.kind !== 'text' && only.kind !== 'choice');
+};
+
+/** The game rules these actions read, each once, to ask `get_gamerules` for. */
+export const getToyboxGamerules = (actions: readonly ToyboxAction[]): string[] => [
+	...new Set(
+		actions.flatMap((action) => (action.kind === 'toggle' || action.kind === 'number' ? action.gamerules : [])),
+	),
+];
 
 /** False when the server's Minecraft version is older than the action's `minVersion`. */
 export const isToyboxActionSupported = (action: ToyboxAction, version: string | null | undefined): boolean =>
