@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { SERVER_TABS, getAvailableServerContentTabs, isServerContentTab } from './server-content-tabs';
 
 describe('server content tab order', () => {
-	it('puts Settings before Statistics', () => {
+	it('puts Settings before Statistics, and the Toybox after it', () => {
 		expect(SERVER_TABS).toEqual([
 			'overview',
 			'network',
 			'settings',
 			'statistics',
+			'toybox',
 			'plugins',
 			'mods',
 			'worlds',
@@ -21,6 +22,7 @@ describe('server content tab order', () => {
 			'overview',
 			'settings',
 			'statistics',
+			'toybox',
 			'plugins',
 			'worlds',
 			'datapacks',
@@ -33,6 +35,7 @@ describe('server content tab order', () => {
 			'overview',
 			'settings',
 			'statistics',
+			'toybox',
 			'mods',
 			'worlds',
 			'datapacks',
@@ -45,13 +48,14 @@ describe('server content tab order', () => {
 			'overview',
 			'settings',
 			'statistics',
+			'toybox',
 			'worlds',
 			'datapacks',
 			'backups',
 		]);
 	});
 
-	it('gives a proxy the Network tab after Overview, and hides Worlds, Datapacks and Backups', () => {
+	it('gives a proxy the Network tab after Overview, and hides the Toybox, Worlds, Datapacks and Backups', () => {
 		expect(getAvailableServerContentTabs('proxy')).toEqual([
 			'overview',
 			'network',

@@ -23,6 +23,7 @@ import { useServerActivity } from './server/hooks/use-server-activity';
 import CrashDetailsPanel from './server/crash-details-panel';
 import ServerStatisticsTab from './server/server-statistics-tab';
 import ServerNetworkTab from './server/server-network-tab';
+import ServerToyboxTab from './server/toybox/server-toybox-tab';
 import { getServerProviderCapabilities } from '@/lib/server-provider-capabilities';
 import type { ServerContentTab } from './server/server-types';
 import ServerContentTabs, {
@@ -323,6 +324,12 @@ const Server: React.FC = () => {
 				)}
 
 				{activeTab === 'statistics' && <ServerStatisticsTab server={server} />}
+
+				{activeTab === 'toybox' && providerCapabilities.kind !== 'proxy' && (
+					<div className='h-[calc(100vh-200px)] flex min-h-0 flex-col'>
+						<ServerToyboxTab server={server} isBusy={isBusy} />
+					</div>
+				)}
 
 				{activeTab === 'plugins' && providerCapabilities.kind !== 'vanilla' && (
 					<ServerItemList
