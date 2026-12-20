@@ -29,6 +29,8 @@ export const setServerToybox = (directory: string, patch: ServerToyboxPatch) =>
 const pinsByDirectory = new Map<string, readonly string[]>();
 const loads = new Map<string, Promise<void>>();
 const saves = new Map<string, { dirty: boolean }>();
+/** Why the last read of a server's pins failed. Cleared by the next read that works. */
+const loadErrors = new Map<string, string>();
 const listeners = new Set<() => void>();
 /** Bumped by a reset, so a load still running from before it is dropped. */
 let generation = 0;
@@ -42,17 +44,28 @@ const setPins = (directory: string, pins: readonly string[]) => {
 	emit();
 };
 
-/** Reads the server's pins once (an unreadable sidecar reads as the defaults). */
+/**
+ * Reads the server's pins once. A sidecar that can't be read (in use, no
+ * permission) leaves them unloaded, so a pin toggle can't save the defaults
+ * over the stored pins; the next mount of a reader tries again.
+ */
 export const loadToyboxPins = (directory: string): Promise<void> => {
 	const running = loads.get(directory);
 	if (running) return running;
 	const started = generation;
-	const load = getServerToybox(directory)
-		.then((toybox) => resolveToyboxPins(toybox?.pins))
-		.catch(() => resolveToyboxPins(null))
-		.then((pins) => {
-			if (started === generation && !pinsByDirectory.has(directory)) setPins(directory, pins);
-		});
+	const load = getServerToybox(directory).then(
+		(toybox) => {
+			if (started !== generation) return;
+			loadErrors.delete(directory);
+			if (!pinsByDirectory.has(directory)) setPins(directory, resolveToyboxPins(toybox?.pins));
+		},
+		(err) => {
+			if (started !== generation) return;
+			loads.delete(directory);
+			loadErrors.set(directory, getErrorMessage(err, 'Could not read the Toybox pins.'));
+			emit();
+		},
+	);
 	loads.set(directory, load);
 	return load;
 };
@@ -84,9 +97,12 @@ const save = async (directory: string) => {
 	}
 };
 
-/** The server's pins, or `null` while they load. */
+/** The server's pins, or `null` while they load (or after a failed read). */
 export const getToyboxPins = (directory: string): readonly string[] | null =>
 	pinsByDirectory.get(directory) ?? null;
+
+/** Why the server's pins couldn't be read, else `null`. */
+export const getToyboxPinsError = (directory: string): string | null => loadErrors.get(directory) ?? null;
 
 /** Pins or unpins one action and saves the change. Ignored until the pins have loaded. */
 export const setToyboxActionPinned = (directory: string, id: string, pinned: boolean): void => {
@@ -104,6 +120,7 @@ export const resetToyboxStore = (): void => {
 	pinsByDirectory.clear();
 	loads.clear();
 	saves.clear();
+	loadErrors.clear();
 };
 
 const subscribe = (listener: () => void) => {
@@ -113,9 +130,14 @@ const subscribe = (listener: () => void) => {
 	};
 };
 
-/** The server's pins (`null` while loading) and a setter that saves. */
+/**
+ * The server's pins (`null` until they have loaded), why they couldn't be
+ * read (`error`), and a setter that saves. Pin toggles stay off while `pins`
+ * is `null`.
+ */
 export const useToyboxPins = (directory: string) => {
 	const pins = React.useSyncExternalStore(subscribe, () => getToyboxPins(directory));
+	const error = React.useSyncExternalStore(subscribe, () => getToyboxPinsError(directory));
 
 	React.useEffect(() => {
 		void loadToyboxPins(directory);
@@ -125,5 +147,5 @@ export const useToyboxPins = (directory: string) => {
 		(id: string, pinned: boolean) => setToyboxActionPinned(directory, id, pinned),
 		[directory],
 	);
-	return { pins, setPinned };
+	return { pins, error, setPinned };
 };

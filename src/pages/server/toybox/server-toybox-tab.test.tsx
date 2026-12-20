@@ -351,4 +351,23 @@ describe('ServerToyboxTab', () => {
 			expect(screen.getByRole('button', { name: 'Heal everyone' })).toBeDisabled();
 		});
 	});
+
+	it('keeps pins off after a failed read, and reads again on the next visit', async () => {
+		mockInvoke('get_server_toybox', () => {
+			throw 'Could not read .mserve-toybox.json. Access is denied.';
+		});
+		const first = renderTab(makeServer('offline'));
+
+		expect(await screen.findByRole('alert')).toHaveTextContent('Could not read .mserve-toybox.json');
+		const pin = screen.getByRole('button', { name: 'Unpin Day from the Overview' });
+		expect(pin).toBeDisabled();
+		fireEvent.click(pin);
+		expect(calls('set_server_toybox')).toEqual([]);
+
+		first.unmount();
+		mockInvoke('get_server_toybox', () => ({ pins: ['time-night'] }));
+		renderTab(makeServer('offline'));
+		expect(await screen.findByRole('button', { name: 'Pin Day to the Overview' })).toBeEnabled();
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
 });
