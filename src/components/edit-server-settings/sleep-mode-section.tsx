@@ -14,6 +14,7 @@ import { AutoSaveIndicator } from '@/components/auto-save/auto-save-indicator';
 import { useAutoSave } from '@/hooks/use-auto-save';
 import { SettingsRow, SettingsRows } from '../settings/settings-row';
 import { useEditServerSettings } from './context';
+import { SeamlessWakeRow } from './seamless-wake-row';
 
 type SleepSettings = { sleep_enabled: boolean; sleep_idle_minutes: number; sleep_motd: string };
 
@@ -131,6 +132,8 @@ export const SleepModeSettingsSection: React.FC = () => {
 						/>
 					}
 				/>
+
+				<SeamlessWakeRow server={server} disabled={isBusy} />
 
 				<SettingsRow
 					title={<span id='sleep-idle-label'>Idle time before sleeping</span>}
