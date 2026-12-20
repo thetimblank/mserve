@@ -28,3 +28,7 @@
 mod app;
 
 pub use app::run;
+
+/// For the gated real-server E2E only (`tests/e2e`).
+#[doc(hidden)]
+pub use app::e2e_support;
