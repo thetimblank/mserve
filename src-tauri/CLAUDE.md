@@ -73,7 +73,9 @@ src/app/
 │   │                     server's directory (+ the installer/fresh-directory helpers
 │   │                     modpack.rs shares)
 │   ├── telemetry.rs      get_server_telemetry_history
-│   ├── toybox.rs         get/set_server_toybox: the Toybox data (pins) in .mserve-toybox.json
+│   ├── toybox.rs         get/set_server_toybox: the Toybox data (pins) in .mserve-toybox.json;
+│   │                     get/set_server_toybox_schedules (announcements, timers, schedules),
+│   │                     start_toybox_timer / cancel_toybox_countdown / get_toybox_countdowns
 │   ├── playit.rs         playit.gg account: get_playit_status, start_playit_claim, disconnect
 │   ├── upnp.rs           UPnP router forwarding: set/get_server_upnp, check_upnp (setup
 │   │                     guide), and the per-run map/renew/remove task the start path launches
@@ -111,7 +113,13 @@ src/app/
     │                      and runtime_glue.rs (hooks into the supervisor and sleep listener)
     ├── content_meta.rs    .mserve-content.json provenance sidecar for installed content
     ├── toybox.rs          .mserve-toybox.json sidecar (versioned, unknown keys kept on rewrite): the
-    │                      Toybox's pinned actions today, timers and custom buttons in later units
+    │                      Toybox's pinned actions; toybox/schedules.rs holds the announcements, countdown
+    │                      timers and schedules (each entry read alone: one a newer mserve wrote is kept,
+    │                      not run), custom buttons in a later unit
+    ├── toybox_scheduler.rs  runs those while the server is online: one thread per run, started by the
+    │                      supervisor; timing.rs is the pure clock logic (repeats, daily times, DST, no
+    │                      backlog, countdown displays), text.rs the tellraw/title/bossbar builders.
+    │                      Emits toybox-timer-state
     ├── pending_settings.rs  .mserve-pending.json: settings saved while a JVM runs (mserve.json
     │                      keys, server.properties keys, a staged jar in .mserve-pending-jar),
     │                      applied before the next start reads its config; pending_settings/
@@ -211,6 +219,7 @@ struct RuntimeState { processes: Arc<Mutex<HashMap<String, ServerRuntime>>> }
   before force-kill. It also triggers the automatic backups: on start (starting →
   online), on close (after a graceful stop, crash or sleep, never a force-kill)
   and on an interval while online, reading the modes from mserve.json each time.
+  Once a run is online it starts the run's Toybox scheduler (`toybox_scheduler.rs`).
   The loop is in `supervisor.rs`; `supervisor/run_end.rs` handles an exit or sleep,
   `decisions.rs` the pure state choices, `auto_restart.rs` the relaunch.
 - **telemetry** (`support/telemetry.rs`): builds a `TelemetrySample` from three

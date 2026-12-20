@@ -33,7 +33,7 @@ await invoke('start_server', { directory, javaExecutable });
 const unlisten = await listen('server-runtime-state', (e) => { /* e.payload */ });
 ```
 
-The eleven backend → frontend events and where they're consumed:
+The twelve backend → frontend events and where they're consumed:
 
 | Event | Payload (camelCase) | Primary consumer |
 | --- | --- | --- |
@@ -48,6 +48,7 @@ The eleven backend → frontend events and where they're consumed:
 | `server-upnp-state` | `{ directory, status, address, error }` | `pages/server/hooks/use-server-upnp.ts` |
 | `app-close-requested` | `{ runningServerDirectories }` | `components/close-warning-dialog.tsx` |
 | `server-backups-changed` | `{ directory, reason, deletedBackupsCount, error }` | `components/server-runtime-monitor.tsx` (rescans the server's backups) |
+| `toybox-timer-state` | `{ directory, countdowns: [{ id, name, timerId, display, color, totalSeconds, remainingSeconds, endsAt }] }` | `pages/server/toybox/use-toybox-schedules.ts` (`useToyboxCountdowns`) |
 
 `state` is the authoritative lifecycle string (`offline|starting|online|stopping|crashed|running-external|sleeping`).
 
@@ -93,8 +94,15 @@ Game rule values come from `get_gamerules` through `pages/server/toybox/use-toyb
 through `pages/server/toybox/toybox-input-form.tsx` and isn't pinnable; values are parsed with
 `parseToyboxNumber`. An action on everyone online sets `needsPlayersOnline`, so the tab and the
 Overview disable it while no one is. Pins live in `.mserve-toybox.json`, read and saved through
-`lib/toybox/toybox-store.ts`; actions run through `pages/server/toybox/use-toybox-runner.tsx`.
-Add an action to the registry rather than a button in a panel.
+`lib/toybox/toybox-store.ts`; actions run through `pages/server/toybox/use-toybox-runner.tsx`
+(a `build` may return several commands, sent in order: a title and its subtitle).
+Add an action to the registry rather than a button in a panel. The announcements, countdown
+timers and schedules (`lib/toybox/schedules.ts`) are saved data in the same sidecar
+(`get/set_server_toybox_schedules`), edited in the Messages and Timers & schedules sections
+(`editors: true` on the section) through auto-saving drafts (`use-toybox-draft.ts`, fields in
+`toybox-schedule-fields.tsx`), and run by the backend scheduler. Their actions are one tagged
+union (`ToyboxScheduledAction`): a new kind of scheduled action is a new `type` there and in
+`support/toybox/schedules.rs`.
 
 Larger features keep their parts next to the main file: a folder named after the
 component (`components/motd-editor/`, `components/server-item-list/`) or sibling files

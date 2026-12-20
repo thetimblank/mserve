@@ -17,11 +17,20 @@ import { resolveToyboxPins } from '@/lib/toybox/pins';
 import { useToyboxPins } from '@/lib/toybox/toybox-store';
 import { useOnlinePlayers } from '../hooks/use-online-players';
 import { ToyboxActionCard } from './toybox-action-card';
+import { ToyboxAnnouncementsEditor } from './toybox-announcements-editor';
 import { ToyboxPlayerPicker, useDefaultPickedPlayer } from './toybox-player-picker';
+import { ToyboxTimersSection } from './toybox-timers-section';
 import { useToyboxLiveState } from './use-toybox-live-state';
 import { useToyboxRunner } from './use-toybox-runner';
+import { useToyboxCountdowns, useToyboxSchedules } from './use-toybox-schedules';
 
 export const TOYBOX_OFFLINE_MESSAGE = 'Start the server to use the Toybox.';
+
+/** Search terms for what a section's editors hold. */
+const EDITOR_KEYWORDS: Partial<Record<ToyboxSection['id'], string[]>> = {
+	messages: ['announcement', 'repeat', 'recurring'],
+	timers: ['countdown', 'timer', 'schedule', 'daily', 'restart', 'backup', 'boss bar'],
+};
 
 const GROUPS: SettingsGroup[] = TOYBOX_GROUPS.map((group) => ({ id: group.id, title: group.title }));
 
@@ -44,7 +53,9 @@ const OfflineNotice: React.FC = () => (
 		<CirclePause className='size-5 shrink-0 text-muted-foreground' />
 		<p>
 			{TOYBOX_OFFLINE_MESSAGE}{' '}
-			<span className='text-muted-foreground'>You can still pin actions to the Overview.</span>
+			<span className='text-muted-foreground'>
+				You can still pin actions to the Overview and edit announcements, timers and schedules.
+			</span>
 		</p>
 	</div>
 );
@@ -94,6 +105,9 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 	// picked (with a note), so an action never lands on someone else.
 	useDefaultPickedPlayer(players, pickedName, setPickedName);
 	const player = players.find((entry) => entry.name === pickedName) ?? null;
+
+	const schedules = useToyboxSchedules(server.directory);
+	const { countdowns, setCountdowns } = useToyboxCountdowns(server.directory, isOnline);
 
 	const disabled = !isOnline || isBusy || runner.isSending;
 
@@ -152,6 +166,48 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 		</div>
 	);
 
+	/** The editors of the saved announcements, timers and schedules, once they have loaded. */
+	const renderEditors = (render: (data: NonNullable<typeof schedules.data>) => React.ReactNode) => {
+		if (schedules.error) {
+			return <p className='text-sm text-muted-foreground'>{schedules.error}</p>;
+		}
+		if (!schedules.data) return <p className='text-sm text-muted-foreground'>Loading…</p>;
+		return (
+			<>
+				{schedules.data.unsupported > 0 && (
+					<p className='text-sm text-muted-foreground'>
+						{schedules.data.unsupported} saved {schedules.data.unsupported === 1 ? 'entry was' : 'entries were'} made
+						by a newer mserve and {schedules.data.unsupported === 1 ? 'is' : 'are'} kept but not shown or run.
+					</p>
+				)}
+				{render(schedules.data)}
+			</>
+		);
+	};
+
+	const renderTimersSection = () =>
+		renderEditors((data) => (
+			<ToyboxTimersSection
+				directory={server.directory}
+				timers={data.timers}
+				schedules={data.schedules}
+				save={schedules.save}
+				countdowns={countdowns}
+				onCountdownsChange={setCountdowns}
+				canStart={isOnline && !isBusy}
+				version={version}
+			/>
+		));
+
+	const renderMessagesSection = (actions: ToyboxAction[]) => (
+		<div className='flex flex-col gap-8'>
+			{renderCards(actions, null, false)}
+			{renderEditors((data) => (
+				<ToyboxAnnouncementsEditor announcements={data.announcements} save={schedules.save} version={version} />
+			))}
+		</div>
+	);
+
 	const toSettingsSection = (section: ToyboxSection): SettingsSection => {
 		const actions = getToyboxSectionActions(section.id);
 		return {
@@ -159,10 +215,15 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 			group: section.group,
 			title: section.title,
 			description: section.description,
-			keywords: actions.flatMap((action) => [action.label, action.description]),
+			keywords: [
+				...actions.flatMap((action) => [action.label, action.description]),
+				...(EDITOR_KEYWORDS[section.id] ?? []),
+			],
 			render: () => {
 				if (section.id === 'players') return renderPlayersSection(actions);
 				if (section.id === 'everyone') return renderEveryoneSection(actions);
+				if (section.id === 'messages') return renderMessagesSection(actions);
+				if (section.id === 'timers') return renderTimersSection();
 				const readsRules = getToyboxGamerules(actions).length > 0;
 				return (
 					<div className='flex flex-col gap-4'>
