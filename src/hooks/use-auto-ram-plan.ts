@@ -6,6 +6,8 @@ export type AutoRamPlan = {
 	kind: 'proxy' | 'vanilla' | 'plugin' | 'modded' | 'modpack';
 	/** What the server would like before the machine caps it. */
 	estimateGb: number;
+	/** `estimateGb` was learned from the server's past runs (its GC log), not its footprint. */
+	learned: boolean;
 	/** The max heap (`-Xmx`) auto mode uses. */
 	capGb: number;
 	/** The starting heap (`-Xms`). */

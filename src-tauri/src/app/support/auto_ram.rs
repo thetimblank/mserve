@@ -8,8 +8,11 @@
 //! `-Xms` and grows inside that cap; on Java 12+ G1's periodic GC hands idle
 //! memory back to the OS. This module is the one canonical home for the
 //! estimate: the start path and the `get_auto_ram_plan` command both use it.
+//! Once a server has run, what its runs taught (`learning.rs`, from the GC log)
+//! takes the estimate's place.
 
 mod heap_settings;
+mod learning;
 #[cfg(test)]
 mod test_support;
 
@@ -21,6 +24,7 @@ use std::fs;
 use std::path::Path;
 
 pub(in crate::app) use heap_settings::*;
+pub(in crate::app) use learning::*;
 
 pub(in crate::app) const RAM_MODE_AUTO: &str = "auto";
 pub(in crate::app) const RAM_MODE_MANUAL: &str = "manual";
@@ -158,8 +162,11 @@ pub(in crate::app) fn system_cap_gb(total_gb: f64, other_servers_gb: f64) -> f64
 pub(in crate::app) struct AutoRamPlan {
     /// "proxy" | "vanilla" | "plugin" | "modded" | "modpack"
     pub kind: String,
-    /// What the server would like before the machine caps it.
+    /// What the server would like before the machine caps it: the estimate, or
+    /// what its past runs taught (`learned`).
     pub estimate_gb: f64,
+    /// `estimate_gb` comes from the server's past runs, not its footprint.
+    pub learned: bool,
     /// The `-Xmx` auto mode uses: the estimate, capped by `system_cap_gb`, never
     /// below `minimum_gb`.
     pub cap_gb: f64,
@@ -174,12 +181,26 @@ pub(in crate::app) struct AutoRamPlan {
     pub exceeds_system_cap: bool,
 }
 
+/// The plan for a server with nothing learned yet.
+#[cfg(test)]
 pub(in crate::app) fn plan_auto_ram(
     footprint: &ServerFootprint,
     total_gb: f64,
     other_servers_gb: f64,
 ) -> AutoRamPlan {
-    let estimate = estimate_gb(footprint);
+    plan_auto_ram_for(footprint, None, total_gb, other_servers_gb)
+}
+
+/// [`plan_auto_ram`] aiming for `learned_gb` (see `learning.rs`) instead of the
+/// footprint estimate when the server has one.
+pub(in crate::app) fn plan_auto_ram_for(
+    footprint: &ServerFootprint,
+    learned_gb: Option<f64>,
+    total_gb: f64,
+    other_servers_gb: f64,
+) -> AutoRamPlan {
+    let learned_gb = learned_gb.filter(|gb| gb.is_finite() && *gb > 0.0);
+    let estimate = learned_gb.unwrap_or_else(|| estimate_gb(footprint));
     let minimum = footprint.kind.minimum_gb();
     let system_cap = system_cap_gb(total_gb, other_servers_gb);
     // 256 MB steps so the heap token stays a clean `…M`/`…G`.
@@ -190,6 +211,7 @@ pub(in crate::app) fn plan_auto_ram(
     AutoRamPlan {
         kind: footprint.kind.as_str().to_string(),
         estimate_gb: estimate,
+        learned: learned_gb.is_some(),
         cap_gb: cap,
         initial_gb: initial,
         minimum_gb: minimum,
@@ -393,6 +415,23 @@ mod tests {
         let proxy = plan_auto_ram(&footprint(ServerKind::Proxy), 2.0, 0.0);
         assert_eq!(proxy.cap_gb, 0.5);
         assert_eq!(proxy.initial_gb, 0.25);
+    }
+
+    #[test]
+    fn a_learned_cap_replaces_the_estimate_within_the_machine() {
+        let plan = plan_auto_ram_for(&footprint(ServerKind::Plugin), Some(5.0), 32.0, 0.0);
+        assert_eq!(plan.estimate_gb, 5.0);
+        assert_eq!(plan.cap_gb, 5.0);
+        assert!(plan.learned);
+        assert!(!plan_auto_ram(&footprint(ServerKind::Plugin), 32.0, 0.0).learned);
+
+        // 7 GB: 7 − 3 = 4 GB spare.
+        let squeezed = plan_auto_ram_for(&footprint(ServerKind::Plugin), Some(5.0), 7.0, 0.0);
+        assert_eq!(squeezed.cap_gb, 4.0);
+        assert!(squeezed.exceeds_system_cap);
+        // Never below the kind minimum.
+        let low = plan_auto_ram_for(&footprint(ServerKind::Modded), Some(1.0), 32.0, 0.0);
+        assert_eq!(low.cap_gb, 2.0);
     }
 
     #[test]
