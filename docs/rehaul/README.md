@@ -89,7 +89,7 @@ Tunneling stays visible to beginners: it is the easiest way for them to host.
 Java cannot raise its max heap while running, so Auto means: a smart starting cap,
 a low `-Xms` with a capped `-Xmx` so the JVM grows/shrinks inside the cap, periodic
 G1 uncommit on Java 12+, a system-wide cap that accounts for other running servers,
-then (later unit) learning from GC logs and adjusting on the next start.
+then learning from GC logs and adjusting on the next start (unit I2).
 
 ### Backup storage limit
 Auto-detected from the server folder's drive (backups live in `<server>/.backups`),

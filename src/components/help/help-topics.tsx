@@ -30,6 +30,7 @@ import {
 	ShieldCheck,
 	ThumbsUp,
 	Timer,
+	TrendingUp,
 	UploadCloud,
 	Wifi,
 	type LucideIcon,
@@ -183,6 +184,16 @@ export const HELP_TOPICS: Record<HelpTopicId, HelpTopic> = {
 					'Starts small and grows up to the limit only when needed',
 					'Idle memory goes back to your PC (Java 12+)',
 					'Leaves room for your system and other running servers',
+				],
+			},
+			{
+				icon: TrendingUp,
+				title: 'It learns from each run',
+				body: 'On Java 9+, mserve logs how much memory the server keeps after each cleanup (logs/mserve-gc.log) and adjusts the limit at the next start:',
+				bullets: [
+					'Raised after it ran out of memory or stayed above ~80% of the limit',
+					'Lowered a step after 30+ minutes under ~30%',
+					'Each change is explained in the console',
 				],
 			},
 			{

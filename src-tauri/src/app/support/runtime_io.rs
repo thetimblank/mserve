@@ -1,6 +1,8 @@
 use super::super::{ServerOutputEvent, ServerRuntime};
+use super::auto_ram::{is_heap_oom_line, note_heap_oom};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::ChildStdin;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -72,7 +74,13 @@ pub(in crate::app) fn emit_output_reader<R: std::io::Read + Send + 'static>(
     thread::spawn(move || {
         let mut buffered = BufReader::new(reader);
         let mut bytes = Vec::new();
+        let mut heap_oom_noted = false;
         while let Some(line) = next_lossy_line(&mut buffered, &mut bytes) {
+            // Auto RAM raises the cap at the next start after a heap OOM.
+            if !heap_oom_noted && is_heap_oom_line(&line) {
+                heap_oom_noted = true;
+                note_heap_oom(Path::new(directory.trim()));
+            }
             if stream == "stderr"
                 && let Ok(mut guard) = processes.lock()
                 && let Some(runtime) = guard.get_mut(&key)

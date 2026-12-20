@@ -42,6 +42,7 @@ fn plugin_inputs(total_gb: f64, java_major: Option<u32>) -> AutoRamInputs {
         },
         total_gb,
         java_major,
+        lesson: Default::default(),
     }
 }
 

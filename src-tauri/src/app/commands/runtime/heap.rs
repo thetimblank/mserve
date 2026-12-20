@@ -2,9 +2,9 @@
 
 use crate::app::commands::{inspect_java_executable, run_blocking};
 use crate::app::support::{
-    AutoRamPlan, HeapSettings, ServerFootprint, format_ram_label, get_runtime_config,
-    is_auto_ram_mode, other_servers_heap_gb, plan_auto_ram, read_footprint, server_key,
-    total_memory_gb,
+    AutoRamPlan, HeapSettings, Lesson, ServerFootprint, estimate_gb, format_ram_label,
+    get_runtime_config, is_auto_ram_mode, learned_target_gb, other_servers_heap_gb,
+    plan_auto_ram_for, prepare_lesson, read_footprint, server_key, total_memory_gb,
 };
 use crate::app::{RuntimeServerConfig, RuntimeState, ServerRuntime};
 use std::collections::HashMap;
@@ -16,6 +16,9 @@ pub(super) struct AutoRamInputs {
     pub(super) footprint: ServerFootprint,
     pub(super) total_gb: f64,
     pub(super) java_major: Option<u32>,
+    /// What the last run taught. Only read here: the start saves it with
+    /// `commit_lesson` once it has claimed the server.
+    pub(super) lesson: Lesson,
 }
 
 /// `None` for manual servers (and when total memory can't be read: then the
@@ -34,8 +37,10 @@ pub(super) fn read_auto_ram_inputs(
         .map(|provider| provider.name.as_str())
         .unwrap_or_default();
     let total_gb = total_memory_gb()?;
+    let footprint = read_footprint(Some(directory), provider_name, false);
     Some(AutoRamInputs {
-        footprint: read_footprint(Some(directory), provider_name, false),
+        lesson: prepare_lesson(directory, &footprint),
+        footprint,
         total_gb,
         java_major: inspect_java_executable(Path::new(java_executable), "server")
             .ok()
@@ -56,7 +61,12 @@ pub(super) fn resolve_heap(
     match auto {
         Some(inputs) => {
             let others = other_servers_heap_gb(processes, key);
-            let plan = plan_auto_ram(&inputs.footprint, inputs.total_gb, others);
+            let plan = plan_auto_ram_for(
+                &inputs.footprint,
+                inputs.lesson.target_gb(),
+                inputs.total_gb,
+                others,
+            );
             (HeapSettings::auto(&plan, inputs.java_major), Some(plan))
         }
         None => (
@@ -118,6 +128,10 @@ pub(in crate::app) async fn get_auto_ram_plan(
             &provider_name,
             modpack.unwrap_or(false),
         );
+        // What past runs taught, as saved (the next start may still move it).
+        let learned = directory_path
+            .as_deref()
+            .and_then(|path| learned_target_gb(path, estimate_gb(&footprint)));
         let total_gb =
             total_memory_gb().ok_or_else(|| "Failed to query system memory.".to_string())?;
         let others = {
@@ -127,7 +141,7 @@ pub(in crate::app) async fn get_auto_ram_plan(
                 &server_key(directory.as_deref().unwrap_or_default()),
             )
         };
-        Ok(plan_auto_ram(&footprint, total_gb, others))
+        Ok(plan_auto_ram_for(&footprint, learned, total_gb, others))
     })
     .await
 }
@@ -139,7 +153,7 @@ mod tests {
     };
     use super::super::test_support::config;
     use super::*;
-    use crate::app::support::ServerKind;
+    use crate::app::support::{GC_LOG_FLAG, ServerKind};
 
     fn plugin_inputs(total_gb: f64) -> AutoRamInputs {
         AutoRamInputs {
@@ -151,6 +165,7 @@ mod tests {
             },
             total_gb,
             java_major: Some(21),
+            lesson: Lesson::default(),
         }
     }
 
@@ -178,11 +193,24 @@ mod tests {
                 "-Xms768M",
                 "-XX:+UseG1GC",
                 "-XX:G1PeriodicGCInterval=60000",
+                GC_LOG_FLAG,
                 "-jar",
                 "paper.jar",
                 "--nogui"
             ]
         );
+    }
+
+    #[test]
+    fn auto_servers_aim_for_what_past_runs_taught() {
+        let config = config(Some("auto"));
+        let mut inputs = plugin_inputs(32.0);
+        inputs.lesson = Lesson::with_target(5.5);
+        let (heap, plan) = resolve_heap(&config, Some(&inputs), &HashMap::new(), "a");
+        let plan = plan.unwrap();
+        assert!(plan.learned);
+        assert_eq!(heap.max_gb, 5.5);
+        assert!(!plan.exceeds_system_cap);
     }
 
     #[test]
@@ -199,6 +227,7 @@ mod tests {
                 vec![
                     "-Xmx3G",
                     "-Xms768M",
+                    GC_LOG_FLAG,
                     collector,
                     "-jar",
                     "paper.jar",

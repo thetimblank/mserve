@@ -157,8 +157,10 @@ export default function RamSelector({
 							</span>
 						</CardTitle>
 						<CardDescription>
-							Sized from the server type, its plugins or mods and player slots. Starts small, grows
-							when needed and leaves room for your PC and other running servers.
+							{plan?.learned
+								? 'Sized from how much memory this server used in its recent runs.'
+								: 'Sized from the server type, its plugins or mods and player slots.'}{' '}
+							Starts small, grows when needed and leaves room for your PC and other running servers.
 						</CardDescription>
 						{plan?.exceedsSystemCap && (
 							<p className='flex items-center gap-2 text-sm text-muted-foreground'>
