@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SettingsRow, SettingsRows } from '@/components/settings/settings-row';
+import { isWindows } from '@/lib/platform';
 
 type SettingsUpdateSectionProps = {
 	currentVersion: string;
@@ -24,7 +25,7 @@ type SettingsUpdateSectionProps = {
 	availableUpdateVersion: string | null;
 	onCheckForUpdates: () => Promise<void> | void;
 	onInstallUpdate: () => Promise<void> | void;
-	/** Servers whose process is running: installing closes mserve and kills them. */
+	/** Servers whose process is running: installing on Windows closes mserve and kills them. */
 	liveServerNames: string[];
 };
 
@@ -47,6 +48,9 @@ const SettingsUpdateSection: React.FC<SettingsUpdateSectionProps> = ({
 			: 'Install update';
 	const installDisabled = !availableUpdateVersion || isCheckingUpdate || isInstallingUpdate;
 	const installIcon = <Download className={isInstallingUpdate ? 'animate-bounce size-4' : 'size-4'} />;
+	// Only the Windows installer closes mserve. On Linux the new version waits for the next launch,
+	// and the close warning covers running servers then.
+	const serversToWarnAbout = isWindows ? liveServerNames : [];
 
 	return (
 		<SettingsRows>
@@ -63,7 +67,7 @@ const SettingsUpdateSection: React.FC<SettingsUpdateSectionProps> = ({
 						<RefreshCcw className={isCheckingUpdate ? 'animate-spin size-4' : 'size-4'} />
 						{isCheckingUpdate ? 'Checking...' : 'Check for updates'}
 					</Button>
-					{liveServerNames.length > 0 ? (
+					{serversToWarnAbout.length > 0 ? (
 						<AlertDialog>
 							<AlertDialogTrigger asChild>
 								<Button disabled={installDisabled}>
@@ -76,7 +80,7 @@ const SettingsUpdateSection: React.FC<SettingsUpdateSectionProps> = ({
 									<AlertDialogTitle>Stop your servers first?</AlertDialogTitle>
 									<AlertDialogDescription>
 										Installing the update closes MSERVE, which force shuts down{' '}
-										{liveServerNames.join(', ')}. Anything not saved yet may be lost. Stop them
+										{serversToWarnAbout.join(', ')}. Anything not saved yet may be lost. Stop them
 										first to shut them down safely.
 									</AlertDialogDescription>
 								</AlertDialogHeader>

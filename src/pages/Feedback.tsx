@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label';
 import { SegmentedControl, type SegmentedControlOption } from '@/components/ui/segmented-control';
 
 const DISCORD_INVITE_URL = 'https://discord.gg/v9dA5B5qX4';
-const GITHUB_REPO_URL = 'https://github.com/thetimblank/mserve3';
+const GITHUB_REPO_URL = 'https://github.com/thetimblank/mserve';
 
 type FeedbackMode = 'bug' | 'feedback';
 

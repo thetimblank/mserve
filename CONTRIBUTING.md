@@ -20,8 +20,8 @@ Thanks for your interest. This doc covers everything you need to contribute a bu
 Prerequisites: **Node 22**, **Rust stable**, **VS Code** (recommended).
 
 ```bash
-git clone https://github.com/thetimblank/mserve3.git
-cd mserve3
+git clone https://github.com/thetimblank/mserve.git
+cd mserve
 npm install
 npm run tauri dev    # Vite + Tauri window with HMR (`npm run dev` alone is just Vite)
 ```

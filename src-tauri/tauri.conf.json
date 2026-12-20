@@ -65,7 +65,7 @@
 	"plugins": {
 		"updater": {
 			"pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI3NTA0QTcyMUE4RkU0QUEKUldTcTVJOGFja3BRdDhHOFZCTGNuQ3drcWtGRFR1d2pMRmh5UkxvVEwrMnNPazM4RzkzbFVTUS8K",
-			"endpoints": ["https://github.com/thetimblank/mserve3/releases/latest/download/latest.json"],
+			"endpoints": ["https://github.com/thetimblank/mserve/releases/latest/download/latest.json"],
 			"windows": {
 				"installMode": "passive"
 			}

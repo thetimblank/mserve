@@ -4,6 +4,7 @@ mod content_types;
 mod provider_types;
 mod runtime_types;
 mod support;
+mod update_rescue;
 mod window;
 
 use serde::{Deserialize, Serialize};
@@ -47,6 +48,9 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(err) = setup_tray(app.handle()) {
         eprintln!("[Tray] Failed to create tray icon: {err}");
     }
+
+    // Updates itself if this release's frontend never boots (release builds only).
+    update_rescue::spawn(app.handle().clone());
 
     let app_handle = app.handle().clone();
     tauri::async_runtime::spawn(async move {
