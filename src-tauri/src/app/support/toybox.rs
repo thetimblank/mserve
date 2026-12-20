@@ -92,14 +92,16 @@ fn to_view(file: &ToyboxFile) -> ServerToybox {
     }
 }
 
-/// The server's Toybox data. A missing or unreadable sidecar reads as the defaults.
-pub(in crate::app) fn read_server_toybox(directory: &Path) -> ServerToybox {
-    read_file(directory)
-        .ok()
-        .flatten()
-        .as_ref()
-        .map(to_view)
-        .unwrap_or_default()
+/// The server's Toybox data. A missing sidecar, or one that isn't valid JSON
+/// (set aside on the next save), reads as the defaults. A sidecar that can't
+/// be read at all (in use, no permission) is an error: reading it as the
+/// defaults would let the next save overwrite the stored pins.
+pub(in crate::app) fn read_server_toybox(directory: &Path) -> Result<ServerToybox, String> {
+    match read_file(directory) {
+        Ok(file) => Ok(file.as_ref().map(to_view).unwrap_or_default()),
+        Err(ReadError::Corrupt) => Ok(ServerToybox::default()),
+        Err(ReadError::Io(err)) => Err(format!("Could not read {TOYBOX_FILE}. {err}")),
+    }
 }
 
 fn is_valid_action_id(id: &str) -> bool {
@@ -181,7 +183,10 @@ mod tests {
     #[test]
     fn a_missing_sidecar_reads_as_the_defaults() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(read_server_toybox(dir.path()), ServerToybox { pins: None });
+        assert_eq!(
+            read_server_toybox(dir.path()),
+            Ok(ServerToybox { pins: None })
+        );
     }
 
     #[test]
@@ -195,7 +200,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(saved.pins, pins(&["time-day", "kick"]));
-        assert_eq!(read_server_toybox(dir.path()), saved);
+        assert_eq!(read_server_toybox(dir.path()), Ok(saved));
         assert_eq!(
             stored(dir.path()),
             json!({ "version": TOYBOX_SCHEMA_VERSION, "pins": ["time-day", "kick"] })
@@ -206,7 +211,10 @@ mod tests {
     fn an_empty_pin_list_is_kept_apart_from_no_pins() {
         let dir = tempfile::tempdir().unwrap();
         update_server_toybox(dir.path(), ServerToyboxPatch { pins: pins(&[]) }).unwrap();
-        assert_eq!(read_server_toybox(dir.path()).pins, Some(Vec::new()));
+        assert_eq!(
+            read_server_toybox(dir.path()).unwrap().pins,
+            Some(Vec::new())
+        );
     }
 
     #[test]
@@ -262,14 +270,28 @@ mod tests {
     fn an_unreadable_sidecar_reads_as_defaults_and_is_kept_aside_on_save() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(sidecar_path(dir.path()), "{ not json").unwrap();
-        assert_eq!(read_server_toybox(dir.path()), ServerToybox::default());
+        assert_eq!(read_server_toybox(dir.path()), Ok(ServerToybox::default()));
 
         update_server_toybox(dir.path(), ServerToyboxPatch { pins: pins(&["a"]) }).unwrap();
 
-        assert_eq!(read_server_toybox(dir.path()).pins, pins(&["a"]));
+        assert_eq!(read_server_toybox(dir.path()).unwrap().pins, pins(&["a"]));
         assert_eq!(
             fs::read_to_string(dir.path().join(TOYBOX_BACKUP_FILE)).unwrap(),
             "{ not json"
         );
+    }
+
+    #[test]
+    fn a_sidecar_that_cannot_be_read_is_an_error_and_is_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        // A directory where the file should be: reading it fails on every OS.
+        fs::create_dir(sidecar_path(dir.path())).unwrap();
+
+        assert!(read_server_toybox(dir.path()).is_err());
+        assert!(
+            update_server_toybox(dir.path(), ServerToyboxPatch { pins: pins(&["a"]) }).is_err()
+        );
+        assert!(sidecar_path(dir.path()).is_dir());
+        assert!(!dir.path().join(TOYBOX_BACKUP_FILE).exists());
     }
 }
