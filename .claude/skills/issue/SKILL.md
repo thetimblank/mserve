@@ -1,6 +1,6 @@
 ---
 name: issue
-description: File a GitHub issue on mserve3 for a bug, feature, or chore — drafts a concrete title and body (Bug/Root cause/Fix or Problem/Proposal structure) and opens it with gh, without touching any code. Use when the user says "open an issue", "file a bug", "create an issue for", or wants to track work before someone picks it up.
+description: File a GitHub issue on mserve for a bug, feature, or chore — drafts a concrete title and body (Bug/Root cause/Fix or Problem/Proposal structure) and opens it with gh, without touching any code. Use when the user says "open an issue", "file a bug", "create an issue for", or wants to track work before someone picks it up.
 ---
 
 # File a GitHub issue
