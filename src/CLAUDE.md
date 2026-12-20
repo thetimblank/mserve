@@ -85,7 +85,14 @@ frontend logic: the backend supervisor runs them.
 
 **Toybox:** every action (World panel, player menus, the Toybox tab) is one entry in
 the registry `lib/toybox/actions.ts` (sections, inputs, command builder, `minVersion`,
-confirm, pinnable). Pins live in `.mserve-toybox.json`, read and saved through
+confirm, pinnable), with the World and Game rules entries in `lib/toybox/world-actions.ts`.
+Game rule values come from `get_gamerules` through `pages/server/toybox/use-toybox-live-state.ts`
+(`ToyboxLiveState`: the server version, and the rules the shown actions list in
+`gamerules`). An action whose inputs need a form (`isToyboxFormAction`: several inputs, or a
+`number` with a `NumberRule` and optional unit, slider or presets, or a `player`) renders
+through `pages/server/toybox/toybox-input-form.tsx` and isn't pinnable; values are parsed with
+`parseToyboxNumber`. An action on everyone online sets `needsPlayersOnline`, so the tab and the
+Overview disable it while no one is. Pins live in `.mserve-toybox.json`, read and saved through
 `lib/toybox/toybox-store.ts`; actions run through `pages/server/toybox/use-toybox-runner.tsx`.
 Add an action to the registry rather than a button in a panel.
 

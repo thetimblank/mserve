@@ -15,6 +15,7 @@ import { isValidPlayerName } from '@/lib/console-events';
 import type {
 	ToyboxAction,
 	ToyboxLiveState,
+	ToyboxNumberAction,
 	ToyboxRunContext,
 	ToyboxToggleAction,
 } from '@/lib/toybox/actions';
@@ -122,7 +123,8 @@ export const useToyboxRunner = ({ directory, onSent }: Args) => {
 				case 'ban-ip':
 					return banIp(context.player?.name);
 				case 'toggle':
-					// A toggle has a value: it runs through `setToggle`.
+				case 'number':
+					// A live value has a value: it runs through `setToggle` / `setNumber`.
 					return Promise.resolve(false);
 			}
 		},
@@ -145,6 +147,12 @@ export const useToyboxRunner = ({ directory, onSent }: Args) => {
 
 	const setToggle = React.useCallback(
 		(action: ToyboxToggleAction, value: boolean, live: ToyboxLiveState) =>
+			sendCommand(action.build(value, live), action.describe(value)),
+		[sendCommand],
+	);
+
+	const setNumber = React.useCallback(
+		(action: ToyboxNumberAction, value: number, live: ToyboxLiveState) =>
 			sendCommand(action.build(value, live), action.describe(value)),
 		[sendCommand],
 	);
@@ -186,5 +194,5 @@ export const useToyboxRunner = ({ directory, onSent }: Args) => {
 		</AlertDialog>
 	);
 
-	return { isSending, run, setToggle, sendCommand, runInvoke, confirmDialog };
+	return { isSending, run, setToggle, setNumber, sendCommand, runInvoke, confirmDialog };
 };

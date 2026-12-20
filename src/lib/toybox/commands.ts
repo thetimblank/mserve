@@ -23,8 +23,6 @@ export const isGameMode = (value: string | undefined): value is GameMode =>
 /** Chat messages longer than this are cut (the client's chat limit). */
 export const BROADCAST_MAX_LENGTH = 256;
 
-const KEEP_INVENTORY_RULES = new Set(['keepInventory', 'keep_inventory']);
-
 /**
  * True when `version` is `minVersion` or newer, compared on the Minecraft
  * version in it ("Paper 1.20.4" reads as 1.20.4). An unknown version passes:
@@ -83,11 +81,19 @@ export const buildBroadcastCommand = (text: string | undefined): string | null =
 	return clean ? `say ${clean}` : null;
 };
 
-/** The `gamerule` command that sets keep inventory, or `null` for an unknown rule name. */
-export const buildKeepInventoryCommand = (rule: string | null | undefined, value: boolean): string | null =>
-	rule && KEEP_INVENTORY_RULES.has(rule) ? `gamerule ${rule} ${value}` : null;
+/** A game rule name as the server spells it (`keepInventory`, `keep_inventory`). */
+const GAMERULE_NAME = /^[A-Za-z0-9_]{1,64}$/;
 
-// ---- Players + Everyone ----
+/**
+ * The `gamerule` command that sets `rule` (the name the server understood,
+ * from `get_gamerules`), or `null` for an unsafe name or a number that isn't
+ * a whole number.
+ */
+export const buildGameruleCommand = (rule: string | null | undefined, value: boolean | number): string | null => {
+	if (!rule || !GAMERULE_NAME.test(rule)) return null;
+	if (typeof value === 'number' && !Number.isSafeInteger(value)) return null;
+	return `gamerule ${rule} ${value}`;
+};
 
 export type NumberRule = { min: number; max: number; integer: boolean };
 
@@ -103,6 +109,82 @@ export const parseToyboxNumber = (value: string | undefined, rule: NumberRule): 
 	if (!Number.isFinite(number) || number < rule.min || number > rule.max) return null;
 	return number === 0 ? 0 : number;
 };
+
+/** Ticks in a Minecraft day; `time set` takes 0 up to this. */
+export const DAY_TICKS = 24000;
+export const TIME_TICKS_RULE: NumberRule = { min: 0, max: DAY_TICKS, integer: true };
+
+export const buildTimeSetCommand = (ticks: string | undefined): string | null => {
+	const value = parseToyboxNumber(ticks, TIME_TICKS_RULE);
+	return value === null ? null : `time set ${value}`;
+};
+
+export const WEATHERS = ['clear', 'rain', 'thunder'] as const;
+export type Weather = (typeof WEATHERS)[number];
+
+export const WEATHER_LABELS: Record<Weather, string> = { clear: 'Clear', rain: 'Rain', thunder: 'Thunder' };
+
+export const isWeather = (value: string | undefined): value is Weather => WEATHERS.includes(value as Weather);
+
+/** A weather duration in minutes, up to a day. */
+export const WEATHER_MINUTES_RULE: NumberRule = { min: 1, max: 1440, integer: true };
+
+/** 1.19.4 made `/weather`'s duration a time (ticks unless it has a unit); before, a bare number was seconds. */
+export const WEATHER_TIME_UNITS_VERSION = '1.19.4';
+
+/**
+ * The `weather` command. A blank duration leaves it to the game; a duration is
+ * in minutes, sent as seconds in the syntax the server's version reads.
+ */
+export const buildWeatherCommand = (
+	weather: string | undefined,
+	minutes: string | undefined,
+	version: string | null | undefined,
+): string | null => {
+	if (!isWeather(weather)) return null;
+	if (!minutes?.trim()) return `weather ${weather}`;
+	const value = parseToyboxNumber(minutes, WEATHER_MINUTES_RULE);
+	if (value === null) return null;
+	const seconds = value * 60;
+	return `weather ${weather} ${meetsMinVersion(version, WEATHER_TIME_UNITS_VERSION) ? `${seconds}s` : seconds}`;
+};
+
+export const DIFFICULTIES = ['peaceful', 'easy', 'normal', 'hard'] as const;
+export type Difficulty = (typeof DIFFICULTIES)[number];
+
+export const DIFFICULTY_LABELS: Record<Difficulty, string> = {
+	peaceful: 'Peaceful',
+	easy: 'Easy',
+	normal: 'Normal',
+	hard: 'Hard',
+};
+
+export const buildDifficultyCommand = (difficulty: string | undefined): string | null =>
+	DIFFICULTIES.includes(difficulty as Difficulty) ? `difficulty ${difficulty}` : null;
+
+/** The widest world border the game takes, in blocks. */
+export const WORLD_BORDER_SIZE_RULE: NumberRule = { min: 1, max: 59_999_968, integer: true };
+/** How far from 0 the world border's center can be, on either axis. */
+export const WORLD_BORDER_CENTER_RULE: NumberRule = { min: -29_999_984, max: 29_999_984, integer: true };
+export const WORLD_BORDER_WARNING_RULE: NumberRule = { min: 0, max: 59_999_968, integer: true };
+
+export const buildWorldBorderSizeCommand = (size: string | undefined): string | null => {
+	const value = parseToyboxNumber(size, WORLD_BORDER_SIZE_RULE);
+	return value === null ? null : `worldborder set ${value}`;
+};
+
+export const buildWorldBorderCenterCommand = (x: string | undefined, z: string | undefined): string | null => {
+	const centerX = parseToyboxNumber(x, WORLD_BORDER_CENTER_RULE);
+	const centerZ = parseToyboxNumber(z, WORLD_BORDER_CENTER_RULE);
+	return centerX === null || centerZ === null ? null : `worldborder center ${centerX} ${centerZ}`;
+};
+
+export const buildWorldBorderWarningCommand = (blocks: string | undefined): string | null => {
+	const value = parseToyboxNumber(blocks, WORLD_BORDER_WARNING_RULE);
+	return value === null ? null : `worldborder warning distance ${value}`;
+};
+
+// ---- Players + Everyone ----
 
 /** Teleport coordinates: the world border's reach sideways, a generous range up and down. */
 export const COORDINATE_RULE: NumberRule = { min: -30_000_000, max: 30_000_000, integer: false };

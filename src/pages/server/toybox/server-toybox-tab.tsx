@@ -5,13 +5,12 @@ import { type SettingsGroup, type SettingsSection, SettingsLayout } from '@/comp
 import type { Server } from '@/data/servers';
 import type { OnlinePlayer } from '@/lib/player-actions';
 import {
-	EMPTY_TOYBOX_LIVE_STATE,
 	TOYBOX_GROUPS,
+	getToyboxGamerules,
 	getToyboxSectionActions,
 	getVisibleToyboxSections,
 	isToyboxActionSupported,
 	type ToyboxAction,
-	type ToyboxLiveState,
 	type ToyboxSection,
 } from '@/lib/toybox/actions';
 import { resolveToyboxPins } from '@/lib/toybox/pins';
@@ -19,11 +18,15 @@ import { useToyboxPins } from '@/lib/toybox/toybox-store';
 import { useOnlinePlayers } from '../hooks/use-online-players';
 import { ToyboxActionCard } from './toybox-action-card';
 import { ToyboxPlayerPicker, useDefaultPickedPlayer } from './toybox-player-picker';
+import { useToyboxLiveState } from './use-toybox-live-state';
 import { useToyboxRunner } from './use-toybox-runner';
 
 export const TOYBOX_OFFLINE_MESSAGE = 'Start the server to use the Toybox.';
 
 const GROUPS: SettingsGroup[] = TOYBOX_GROUPS.map((group) => ({ id: group.id, title: group.title }));
+
+/** Every action the tab shows, for the game rules it reads. */
+const TOYBOX_TAB_ACTIONS = getVisibleToyboxSections().flatMap((section) => getToyboxSectionActions(section.id));
 
 /** Why an action can't run on this server or player, else `null`. */
 export const resolveToyboxUnavailableReason = (
@@ -65,14 +68,25 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 		enabled: isOnline,
 		playersOnline: server.stats.players_online ?? null,
 	});
-	const runner = useToyboxRunner({ directory: server.directory, onSent: refresh });
+	const {
+		live,
+		error: liveError,
+		refresh: refreshLive,
+	} = useToyboxLiveState({
+		directory: server.directory,
+		enabled: isOnline,
+		version,
+		actions: TOYBOX_TAB_ACTIONS,
+	});
+	const runner = useToyboxRunner({
+		directory: server.directory,
+		onSent: () => {
+			refresh();
+			refreshLive();
+		},
+	});
 	const { pins: loadedPins, setPinned } = useToyboxPins(server.directory);
 	const pins = React.useMemo(() => new Set(resolveToyboxPins(loadedPins)), [loadedPins]);
-	const live = React.useMemo<ToyboxLiveState>(
-		() =>
-			data ? { keepInventory: data.keepInventory, keepInventoryRule: data.keepInventoryRule } : EMPTY_TOYBOX_LIVE_STATE,
-		[data],
-	);
 
 	const players = React.useMemo(() => data?.players ?? [], [data]);
 	const [pickedName, setPickedName] = React.useState<string | null>(null);
@@ -83,12 +97,10 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 
 	const disabled = !isOnline || isBusy || runner.isSending;
 
-	const renderCards = (
-		actions: ToyboxAction[],
-		target: OnlinePlayer | null,
-		needsTarget: boolean,
-		nobodyToAct = false,
-	) => (
+	// Only a list that was read counts: without RCON the list is unknown, and @a commands still go out over stdin.
+	const nobodyOnline = data?.players.length === 0;
+
+	const renderCards = (actions: ToyboxAction[], target: OnlinePlayer | null, needsTarget: boolean) => (
 		<div className='grid gap-3 @lg:grid-cols-2'>
 			{actions.map((action) => (
 				<ToyboxActionCard
@@ -96,14 +108,16 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 					action={action}
 					context={{ player: target, live }}
 					players={players}
-					version={version}
-					disabled={disabled || nobodyToAct || (needsTarget && !target)}
+					disabled={
+						disabled || (action.needsPlayersOnline === true && nobodyOnline) || (needsTarget && !target)
+					}
 					unavailableReason={resolveToyboxUnavailableReason(action, version, target)}
 					pinned={pins.has(action.id)}
 					pinsLoading={loadedPins === null}
 					onPinnedChange={(pinned) => setPinned(action.id, pinned)}
 					onRun={runner.run}
 					onSetToggle={runner.setToggle}
+					onSetNumber={runner.setNumber}
 				/>
 			))}
 		</div>
@@ -131,10 +145,10 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 
 	const renderEveryoneSection = (actions: ToyboxAction[]) => (
 		<div className='flex flex-col gap-4'>
-			{isOnline && data && players.length === 0 && (
+			{isOnline && data && nobodyOnline && (
 				<EmptyState icon={<Users />} title='No one is online' description='These actions work once someone joins.' />
 			)}
-			{renderCards(actions, null, false, players.length === 0)}
+			{renderCards(actions, null, false)}
 		</div>
 	);
 
@@ -149,7 +163,15 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 			render: () => {
 				if (section.id === 'players') return renderPlayersSection(actions);
 				if (section.id === 'everyone') return renderEveryoneSection(actions);
-				return renderCards(actions, null, false);
+				const readsRules = getToyboxGamerules(actions).length > 0;
+				return (
+					<div className='flex flex-col gap-4'>
+						{isOnline && readsRules && liveError && (
+							<p className='text-sm text-muted-foreground'>Could not read the game rules. {liveError}</p>
+						)}
+						{renderCards(actions, null, false)}
+					</div>
+				);
 			},
 		};
 	};

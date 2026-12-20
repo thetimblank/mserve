@@ -9,12 +9,7 @@ import { buildBannedEntries, type BannedEntry, type OnlinePlayer } from '@/lib/p
 import { buildWhitelistAddCommand } from '@/lib/console-events';
 import { dismissJoinPrompt, useJoinPrompts } from '@/lib/join-prompt-store';
 import { normalizeWhitelistJoinPrompt, type WhitelistJoinPrompt } from '@/lib/join-prompts';
-import {
-	EMPTY_TOYBOX_LIVE_STATE,
-	isToyboxActionSupported,
-	type ToyboxAction,
-	type ToyboxLiveState,
-} from '@/lib/toybox/actions';
+import { isToyboxActionSupported, type ToyboxAction, type ToyboxLiveState } from '@/lib/toybox/actions';
 import { buildPardonCommand } from '@/lib/toybox/commands';
 import { getPinnedToyboxActions } from '@/lib/toybox/pins';
 import { useToyboxPins } from '@/lib/toybox/toybox-store';
@@ -25,6 +20,7 @@ import { JoinPromptList } from './join-prompt-list';
 import { getServerContentTabUrl } from './server-content-tabs';
 import type { ToyboxRun } from './toybox/toybox-controls';
 import { OpenToyboxLink, ToyboxPlayerMenuItems, ToyboxWorldPanel } from './toybox/toybox-overview';
+import { useToyboxLiveState } from './toybox/use-toybox-live-state';
 import { useToyboxRunner } from './toybox/use-toybox-runner';
 
 type PlayerRowProps = {
@@ -98,15 +94,8 @@ const ServerPlayersPanel: React.FC<Props> = ({
 }) => {
 	const { data, error, refresh } = useOnlinePlayers({ directory, enabled: true, playersOnline });
 	const joinPrompts = useJoinPrompts(directory, normalizeWhitelistJoinPrompt(whitelistJoinPrompt));
-	const runner = useToyboxRunner({ directory, onSent: refresh });
 	const { pins } = useToyboxPins(directory);
-	const disabled = isBusy || runner.isSending;
 
-	const live = React.useMemo<ToyboxLiveState>(
-		() =>
-			data ? { keepInventory: data.keepInventory, keepInventoryRule: data.keepInventoryRule } : EMPTY_TOYBOX_LIVE_STATE,
-		[data],
-	);
 	// Nothing pinned shows until the pins have loaded, so a server without the
 	// defaults never flashes them.
 	const pinnedFor = React.useCallback(
@@ -118,6 +107,21 @@ const ServerPlayersPanel: React.FC<Props> = ({
 	);
 	const playerActions = React.useMemo(() => pinnedFor(true), [pinnedFor]);
 	const worldActions = React.useMemo(() => pinnedFor(false), [pinnedFor]);
+	// Only the pinned rules are read (none: no call at all).
+	const { live, refresh: refreshLive } = useToyboxLiveState({
+		directory,
+		enabled: true,
+		version: minecraftVersion,
+		actions: worldActions,
+	});
+	const runner = useToyboxRunner({
+		directory,
+		onSent: () => {
+			refresh();
+			refreshLive();
+		},
+	});
+	const disabled = isBusy || runner.isSending;
 
 	const handleUnban = (entry: BannedEntry) => {
 		if (entry.kind === 'player') {
@@ -210,6 +214,7 @@ const ServerPlayersPanel: React.FC<Props> = ({
 					actions={worldActions}
 					live={live}
 					disabled={disabled}
+					nobodyOnline={data?.players.length === 0}
 					onRun={runner.run}
 					onSetToggle={runner.setToggle}
 				/>

@@ -1,7 +1,8 @@
 /**
  * The controls that run a Toybox action, shared by the Toybox cards and the
  * Overview's Toybox - World panel: a run button, one button per choice, a text
- * field with Send, or a checkbox bound to a live value.
+ * field with Send, or a checkbox or number field bound to a live value. The
+ * form of an action with several inputs is `./toybox-input-form.tsx`.
  */
 import React from 'react';
 import { Pin } from 'lucide-react';
@@ -15,13 +16,16 @@ import {
 	type ToyboxAction,
 	type ToyboxCommandAction,
 	type ToyboxLiveState,
+	type ToyboxNumberAction,
 	type ToyboxRunContext,
 	type ToyboxToggleAction,
 } from '@/lib/toybox/actions';
+import { parseToyboxNumber } from '@/lib/toybox/commands';
 import { cn } from '@/lib/utils';
 
 export type ToyboxRun = (action: ToyboxAction, context: ToyboxRunContext) => Promise<boolean>;
 export type ToyboxSetToggle = (action: ToyboxToggleAction, value: boolean, live: ToyboxLiveState) => Promise<boolean>;
+export type ToyboxSetNumber = (action: ToyboxNumberAction, value: number, live: ToyboxLiveState) => Promise<boolean>;
 
 /** The only input of an action, when it has exactly one. */
 const getOnlyInput = (action: ToyboxAction) =>
@@ -38,14 +42,6 @@ export const getChoiceInput = (action: ToyboxAction) => {
 	const input = getOnlyInput(action);
 	return input?.kind === 'choice' ? input : undefined;
 };
-
-/**
- * An action with several inputs, or one that isn't a single text or choice
- * (coordinates, give item). It has a form on its Toybox card and no place in
- * the Overview, which only has room for a button, a menu of choices or a text field.
- */
-export const isFormAction = (action: ToyboxAction): boolean =>
-	action.kind === 'command' && action.inputs.length > 0 && !getTextInput(action) && !getChoiceInput(action);
 
 type ToggleProps = {
 	action: ToyboxToggleAction;
@@ -152,6 +148,61 @@ export const ToyboxChoiceButtons: React.FC<ChoiceProps> = ({ action, context, di
 				</Button>
 			))}
 		</div>
+	);
+};
+
+type NumberRuleProps = {
+	action: ToyboxNumberAction;
+	live: ToyboxLiveState;
+	disabled: boolean;
+	onSet: ToyboxSetNumber;
+	idPrefix: string;
+};
+
+/**
+ * A field for a live whole number with Set. What you type stays until you
+ * send it (a fresh reading from the server never overwrites it); a sent value
+ * shows until the server's next answer replaces it.
+ */
+export const ToyboxNumberRule: React.FC<NumberRuleProps> = ({ action, live, disabled, onSet, idPrefix }) => {
+	const value = action.read(live);
+	const [draft, setDraft] = React.useState<string | null>(null);
+	const [sent, setSent] = React.useState<number | null>(null);
+	React.useEffect(() => setSent(null), [live]);
+	const shown = draft ?? String(sent ?? value ?? '');
+	const parsed = draft === null ? null : parseToyboxNumber(draft, action.rule);
+	const canSet = parsed !== null && parsed !== (sent ?? value);
+	const id = `${idPrefix}-${action.id}`;
+
+	const handleSubmit = async (event: React.FormEvent) => {
+		event.preventDefault();
+		if (!canSet || parsed === null) return;
+		if (await onSet(action, parsed, live)) {
+			setSent(parsed);
+			setDraft(null);
+		}
+	};
+
+	return (
+		<form className='flex items-center gap-2' onSubmit={(event) => void handleSubmit(event)}>
+			<Input
+				id={id}
+				type='number'
+				inputMode='numeric'
+				min={action.rule.min}
+				max={action.rule.max}
+				value={shown}
+				placeholder={value === null ? 'Unknown' : undefined}
+				onChange={(event) => setDraft(event.target.value)}
+				aria-label={action.label}
+				disabled={disabled || value === null}
+				className='w-28'
+			/>
+			{action.unit && <span className='text-xs text-muted-foreground'>{action.unit}</span>}
+			<Button type='submit' variant='secondary' size='sm' disabled={disabled || !canSet}>
+				Set
+			</Button>
+		</form>
 	);
 };
 
