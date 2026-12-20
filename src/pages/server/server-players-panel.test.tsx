@@ -17,8 +17,6 @@ const players = (overrides: Partial<OnlinePlayers> = {}): OnlinePlayers => ({
 	online: 1,
 	max: 20,
 	players: [{ name: 'Alex', isOp: false, isWhitelisted: true }],
-	keepInventory: false,
-	keepInventoryRule: 'keepInventory',
 	banned: [],
 	ipBans: [],
 	...overrides,
@@ -213,6 +211,32 @@ describe('ServerPlayersPanel pinned Toybox actions', () => {
 		);
 	});
 
+	it('disables a pinned action for everyone while no one is online', async () => {
+		mockInvoke('get_server_toybox', () => ({ pins: ['heal-all', 'time-day'] }));
+		mockInvoke('get_online_players', () => players({ online: 0, players: [] }));
+		renderPanel();
+
+		expect(await screen.findByRole('button', { name: 'Heal everyone' })).toBeDisabled();
+		expect(screen.getByText('Actions for everyone work once someone is online.')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Day' })).toBeEnabled();
+	});
+
+	it('runs a pinned action for everyone once someone is online', async () => {
+		mockInvoke('get_server_toybox', () => ({ pins: ['heal-all'] }));
+		mockInvoke('get_online_players', () => players());
+		renderPanel();
+
+		await screen.findByText('Alex');
+		fireEvent.click(screen.getByRole('button', { name: 'Heal everyone' }));
+		await waitFor(() =>
+			expect(commandsSent('send_server_command').map(([, args]) => args)).toContainEqual({
+				directory: DIR,
+				command: 'effect give @a instant_health 1 10',
+			}),
+		);
+		expect(screen.queryByText('Actions for everyone work once someone is online.')).toBeNull();
+	});
+
 	it('says so when nothing is pinned, with links into the Toybox', async () => {
 		mockInvoke('get_server_toybox', () => ({ pins: [] }));
 		mockInvoke('get_online_players', () => players());
@@ -227,6 +251,7 @@ describe('ServerPlayersPanel pinned Toybox actions', () => {
 
 	it('runs a pinned world action and sets keep inventory', async () => {
 		mockInvoke('get_online_players', () => players());
+		mockInvoke('get_gamerules', () => ({ keep_inventory: { rule: 'keepInventory', value: false } }));
 		renderPanel();
 
 		fireEvent.click(await screen.findByRole('button', { name: 'Clear weather' }));
@@ -237,6 +262,12 @@ describe('ServerPlayersPanel pinned Toybox actions', () => {
 			}),
 		);
 
+		// Only the pinned rules are read.
+		expect(commandsSent('get_gamerules').map(([, args]) => args)).toContainEqual({
+			directory: DIR,
+			names: ['keep_inventory'],
+		});
+		await waitFor(() => expect(screen.getByLabelText('Keep items after dying')).toBeEnabled());
 		fireEvent.click(screen.getByLabelText('Keep items after dying'));
 		await waitFor(() =>
 			expect(commandsSent('send_server_command').map(([, args]) => args)).toContainEqual({

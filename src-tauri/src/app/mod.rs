@@ -174,6 +174,7 @@ pub fn run() {
             run_in_background,
             send_server_command,
             get_online_players,
+            get_gamerules,
             ban_player_ip,
             pardon_player_ip,
             get_server_runtime,

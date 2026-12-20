@@ -12,18 +12,28 @@ import {
 	isToyboxActionSupported,
 	resolveToyboxRunLabel,
 	type ToyboxCommandAction,
+	type ToyboxLiveState,
+	type ToyboxNumberAction,
 	type ToyboxRunContext,
 	type ToyboxToggleAction,
+	getToyboxGamerules,
+	isToyboxFormAction,
 } from './actions';
 import {
 	BROADCAST_MAX_LENGTH,
+	buildDifficultyCommand,
 	buildEffectGiveCommand,
 	buildExperienceCommand,
+	buildGameruleCommand,
 	buildGiveCommand,
-	buildKeepInventoryCommand,
 	buildTeleportAllCommand,
 	buildTeleportToCoordsCommand,
 	buildTeleportToPlayerCommand,
+	buildTimeSetCommand,
+	buildWeatherCommand,
+	buildWorldBorderCenterCommand,
+	buildWorldBorderSizeCommand,
+	buildWorldBorderWarningCommand,
 	meetsMinVersion,
 	normalizeItemId,
 	parseToyboxNumber,
@@ -41,6 +51,11 @@ const context = (over: Partial<ToyboxRunContext> = {}): ToyboxRunContext => ({
 });
 
 const command = (id: string) => getToyboxAction(id) as ToyboxCommandAction;
+
+const withRules = (gamerules: ToyboxLiveState['gamerules'], version: string | null = null): ToyboxLiveState => ({
+	version,
+	gamerules,
+});
 
 describe('toybox registry', () => {
 	it('gives every action a unique id in a known section', () => {
@@ -156,10 +171,11 @@ describe('toybox action commands', () => {
 
 	it('toggles keep inventory with the rule name the server understood', () => {
 		const keep = getToyboxAction('keep-inventory') as ToyboxToggleAction;
-		const live = { keepInventory: false, keepInventoryRule: 'keep_inventory' };
+		const live = withRules({ keep_inventory: { rule: 'keepInventory', value: false } });
+		expect(keep.gamerules).toEqual(['keep_inventory']);
 		expect(keep.read(live)).toBe(false);
 		expect(keep.read(EMPTY_TOYBOX_LIVE_STATE)).toBeNull();
-		expect(keep.build(true, live)).toBe('gamerule keep_inventory true');
+		expect(keep.build(true, live)).toBe('gamerule keepInventory true');
 		expect(keep.build(true, EMPTY_TOYBOX_LIVE_STATE)).toBeNull();
 	});
 });
@@ -280,7 +296,71 @@ describe('everyone commands', () => {
 	it('only offers Everyone actions that need no player', () => {
 		const everyone = getToyboxSectionActions('everyone');
 		expect(everyone.length).toBeGreaterThan(0);
-		for (const action of everyone) expect(action.needsPlayer).toBe(false);
+		for (const action of everyone) {
+			expect(action.needsPlayer).toBe(false);
+			expect(action.needsPlayersOnline, action.id).toBe(true);
+		}
+	});
+});
+
+describe('world and game rule actions', () => {
+	it('builds the world commands from their inputs', () => {
+		expect(command('time-of-day').build(context({ player: null, values: { ticks: '6000' } }))).toBe('time set 6000');
+		expect(command('time-of-day').describe(context({ values: { ticks: '18000' } }))).toBe('It is now midnight.');
+		expect(command('difficulty').build(context({ values: { difficulty: 'peaceful' } }))).toBe('difficulty peaceful');
+		const weather = context({ values: { weather: 'thunder', minutes: '3' }, live: withRules({}, '1.12.2') });
+		expect(command('weather').build(weather)).toBe('weather thunder 180');
+		expect(command('weather').describe(weather)).toBe('The weather is thunder for 3 min.');
+		expect(command('world-border-center').build(context({ values: { x: '0', z: '-64' } }))).toBe(
+			'worldborder center 0 -64',
+		);
+	});
+
+	it('freezes time by turning the daylight cycle off', () => {
+		const freeze = getToyboxAction('freeze-time') as ToyboxToggleAction;
+		const live = withRules({ advance_time: { rule: 'doDaylightCycle', value: true } });
+		expect(freeze.read(live)).toBe(false);
+		expect(freeze.build(true, live)).toBe('gamerule doDaylightCycle false');
+		expect(freeze.build(false, live)).toBe('gamerule doDaylightCycle true');
+	});
+
+	it('reads fire spread from the old rule or the 1.21.11 radius', () => {
+		const fire = getToyboxAction('fire-spread') as ToyboxToggleAction;
+		const old = withRules({ doFireTick: { rule: 'doFireTick', value: false } });
+		expect(fire.read(old)).toBe(false);
+		expect(fire.build(true, old)).toBe('gamerule doFireTick true');
+
+		const radius = withRules({
+			fire_spread_radius_around_player: { rule: 'fire_spread_radius_around_player', value: -1 },
+		});
+		expect(fire.read(radius)).toBe(true);
+		expect(fire.build(false, radius)).toBe('gamerule fire_spread_radius_around_player 0');
+		expect(fire.build(true, radius)).toBe('gamerule fire_spread_radius_around_player 128');
+		expect(fire.read(EMPTY_TOYBOX_LIVE_STATE)).toBeNull();
+		expect(fire.build(true, EMPTY_TOYBOX_LIVE_STATE)).toBeNull();
+	});
+
+	it('sets a number rule within its range', () => {
+		const sleep = getToyboxAction('sleep-percentage') as ToyboxNumberAction;
+		const live = withRules({ players_sleeping_percentage: { rule: 'players_sleeping_percentage', value: 100 } });
+		expect(sleep.read(live)).toBe(100);
+		expect(sleep.read(withRules({ players_sleeping_percentage: { rule: 'x', value: true } }))).toBeNull();
+		expect(sleep.build(50, live)).toBe('gamerule players_sleeping_percentage 50');
+		expect(sleep.build(101, live)).toBeNull();
+		expect(sleep.build(50, EMPTY_TOYBOX_LIVE_STATE)).toBeNull();
+	});
+
+	it('lists each game rule the actions read once', () => {
+		const rules = getToyboxGamerules(TOYBOX_ACTIONS);
+		expect(new Set(rules).size).toBe(rules.length);
+		expect(rules).toEqual(expect.arrayContaining(['keep_inventory', 'advance_time', 'doFireTick', 'random_tick_speed']));
+		expect(getToyboxGamerules([getToyboxAction('time-day')!])).toEqual([]);
+	});
+
+	it('only pins actions the Overview can show', () => {
+		for (const action of TOYBOX_ACTIONS.filter((entry) => entry.pinnable)) {
+			expect(action.kind === 'number' || isToyboxFormAction(action), action.id).toBe(false);
+		}
 	});
 });
 
@@ -325,10 +405,48 @@ describe('command builders', () => {
 		expect(sanitizeBroadcastText('x'.repeat(400))).toHaveLength(BROADCAST_MAX_LENGTH);
 	});
 
-	it('refuses an unknown keep inventory rule', () => {
-		expect(buildKeepInventoryCommand('keepInventory', true)).toBe('gamerule keepInventory true');
-		expect(buildKeepInventoryCommand('keepInventory true\nstop', true)).toBeNull();
-		expect(buildKeepInventoryCommand(null, true)).toBeNull();
+	it('sets a game rule only by a safe name and a whole number', () => {
+		expect(buildGameruleCommand('keepInventory', true)).toBe('gamerule keepInventory true');
+		expect(buildGameruleCommand('players_sleeping_percentage', 50)).toBe('gamerule players_sleeping_percentage 50');
+		expect(buildGameruleCommand('keepInventory true\nstop', true)).toBeNull();
+		expect(buildGameruleCommand('minecraft:keep_inventory', true)).toBeNull();
+		expect(buildGameruleCommand(null, true)).toBeNull();
+		expect(buildGameruleCommand('randomTickSpeed', 1.5)).toBeNull();
+		expect(buildGameruleCommand('randomTickSpeed', Number.NaN)).toBeNull();
+	});
+
+	it('reads whole numbers in range only', () => {
+		const rule = { min: -10, max: 100, integer: true };
+		expect(parseToyboxNumber(' 42 ', rule)).toBe(42);
+		expect(parseToyboxNumber('-5', rule)).toBe(-5);
+		for (const text of ['', '4.5', '1e3', '101', '12 say hi', undefined]) {
+			expect(parseToyboxNumber(text, rule)).toBeNull();
+		}
+	});
+
+	it('builds the time, difficulty and world border commands', () => {
+		expect(buildTimeSetCommand('18000')).toBe('time set 18000');
+		expect(buildTimeSetCommand('24001')).toBeNull();
+		expect(buildTimeSetCommand('-1')).toBeNull();
+		expect(buildDifficultyCommand('hard')).toBe('difficulty hard');
+		expect(buildDifficultyCommand('hardcore')).toBeNull();
+		expect(buildWorldBorderSizeCommand('2000')).toBe('worldborder set 2000');
+		expect(buildWorldBorderSizeCommand('0')).toBeNull();
+		expect(buildWorldBorderCenterCommand('-100', '250')).toBe('worldborder center -100 250');
+		expect(buildWorldBorderCenterCommand('1', '')).toBeNull();
+		expect(buildWorldBorderCenterCommand('1', '30000000')).toBeNull();
+		expect(buildWorldBorderWarningCommand('8')).toBe('worldborder warning distance 8');
+	});
+
+	it('sends a weather duration in the syntax of the server version', () => {
+		expect(buildWeatherCommand('rain', '', '1.21.4')).toBe('weather rain');
+		expect(buildWeatherCommand('rain', '10', '1.21.4')).toBe('weather rain 600s');
+		expect(buildWeatherCommand('thunder', '2', '1.19.4')).toBe('weather thunder 120s');
+		expect(buildWeatherCommand('thunder', '2', '1.19.3')).toBe('weather thunder 120');
+		expect(buildWeatherCommand('clear', '5', null)).toBe('weather clear 300s');
+		expect(buildWeatherCommand('snow', '5', null)).toBeNull();
+		expect(buildWeatherCommand('rain', '0', null)).toBeNull();
+		expect(buildWeatherCommand('rain', '5 stop', null)).toBeNull();
 	});
 });
 

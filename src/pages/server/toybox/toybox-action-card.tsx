@@ -1,17 +1,23 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import type { OnlinePlayer } from '@/lib/player-actions';
-import { resolveToyboxRunLabel, type ToyboxAction, type ToyboxRunContext } from '@/lib/toybox/actions';
+import {
+	isToyboxFormAction,
+	resolveToyboxRunLabel,
+	type ToyboxAction,
+	type ToyboxRunContext,
+} from '@/lib/toybox/actions';
 import { cn } from '@/lib/utils';
 import {
 	ToyboxChoiceButtons,
+	ToyboxNumberRule,
 	ToyboxPinButton,
 	ToyboxTextForm,
 	ToyboxToggle,
 	getChoiceInput,
 	getTextInput,
-	isFormAction,
 	type ToyboxRun,
+	type ToyboxSetNumber,
 	type ToyboxSetToggle,
 } from './toybox-controls';
 import { ToyboxInputForm } from './toybox-input-form';
@@ -21,8 +27,6 @@ type Props = {
 	context: Omit<ToyboxRunContext, 'values'>;
 	/** The players online now, for actions that pick a second player. */
 	players: readonly OnlinePlayer[];
-	/** The server's Minecraft version. */
-	version: string | null;
 	/** The server can't take commands now (offline, busy, sending). */
 	disabled: boolean;
 	/** Why this action can't run here (old version, the picked player), shown on the card. */
@@ -33,6 +37,7 @@ type Props = {
 	onPinnedChange: (pinned: boolean) => void;
 	onRun: ToyboxRun;
 	onSetToggle: ToyboxSetToggle;
+	onSetNumber: ToyboxSetNumber;
 };
 
 /** One action in the Toybox tab: what it does, its control, and its pin. */
@@ -40,7 +45,6 @@ export const ToyboxActionCard: React.FC<Props> = ({
 	action,
 	context,
 	players,
-	version,
 	disabled,
 	unavailableReason,
 	pinned,
@@ -48,6 +52,7 @@ export const ToyboxActionCard: React.FC<Props> = ({
 	onPinnedChange,
 	onRun,
 	onSetToggle,
+	onSetNumber,
 }) => {
 	const Icon = action.icon;
 	const controlDisabled = disabled || unavailableReason !== null;
@@ -64,13 +69,23 @@ export const ToyboxActionCard: React.FC<Props> = ({
 				/>
 			);
 		}
-		if (action.kind === 'command' && isFormAction(action)) {
+		if (action.kind === 'number') {
+			return (
+				<ToyboxNumberRule
+					action={action}
+					live={context.live}
+					disabled={controlDisabled}
+					onSet={onSetNumber}
+					idPrefix='toybox'
+				/>
+			);
+		}
+		if (action.kind === 'command' && isToyboxFormAction(action)) {
 			return (
 				<ToyboxInputForm
 					action={action}
 					context={context}
 					players={players}
-					version={version}
 					disabled={controlDisabled}
 					onRun={onRun}
 				/>

@@ -33,7 +33,8 @@ src/app/
 ├── commands/         # #[tauri::command] IPC handlers — the frontend-facing API
 │   ├── runtime.rs        background mode, delete_server, shared helpers; runtime/ has start.rs,
 │   │                     stop.rs (stop/sleep/restart), force_kill.rs, console.rs (send
-│   │                     command, get_online_players for the players panel), ip_bans.rs
+│   │                     command, get_online_players for the players panel,
+│   │                     get_gamerules for the Toybox), ip_bans.rs
 │   │                     (the panel's ban_player_ip / pardon_player_ip), snapshot.rs,
 │   │                     tunnel.rs, launch_args.rs, heap.rs (auto RAM), start_ports.rs,
 │   │                     reservation.rs (claiming a directory for a start, and the
@@ -91,7 +92,9 @@ src/app/
     ├── file_errors.rs     plain-language read/write errors (permission denied, file in use)
     ├── rcon.rs            hand-rolled Source RCON client; rcon/session.rs is the one
     │                      shared connection per run (RconSession, on ServerRuntime::rcon)
-    ├── players.rs         `list` + keepInventory over RCON, ops/whitelist lookup (players panel)
+    ├── players.rs         `list` over RCON, ops/whitelist lookup (players panel)
+    ├── gamerules.rs       game rule values over RCON for the Toybox (get_gamerules), by either
+    │                      name (1.21.11+ snake_case or older camelCase), the one that answers first
     ├── ip_bans.rs         .mserve-ip-bans.json sidecar: who an IP ban mserve made was for, merged
     │                      with banned-ips.json for the players panel's Banned list
     ├── player_profiles.rs  name → canonical name + UUID for the player-list editors: usercache,
