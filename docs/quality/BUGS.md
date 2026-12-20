@@ -856,6 +856,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: any server-list refresh while a server is sleeping.
 - How to confirm: the server side follows from the code. What the client shows (ping "?" or an error, possibly a flaky entry) was not run. Found by reading while implementing U24 (#145).
 - Suggested test: a fake client sends handshake(1) + Status Request + Ping (8-byte payload) and gets exactly one Status Response, then a Pong (id 0x01) with the same payload, then a clean close.
+- Also reported by the U25 agent while implementing #182 (seamless wake off, the old listener's path).
 - Status: open
 
 ## BUG-106 [low] [likely] Turning Auto-restart off in the Backups tab doesn't apply to the run in progress
@@ -864,4 +865,20 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: start a server with Auto-restart on, turn it off in the Backups tab, then crash the server (or kill the JVM).
 - How to confirm: follows from the code; not run. Reported by the U15a agent while implementing #169.
 - Suggested test: start a fake-server run with `auto_restart: true`, call `update_server_backup_settings` with `auto_restart: false`, end the run unrequested after it was online, and assert no restart is scheduled. The fix is either updating the live runtime's `auto_restart` on save, or routing the field through pending settings like the main form.
+- Status: open
+
+## BUG-107 [low] [likely] The network canvas numbers "try #n" by position, counting backends left out of the try list
+- Where: src/pages/network/nodes.tsx:157 (`try #{member.tryIndex + 1}`)
+- What happens: `tryIndex` is a member's position among all members, including members with `inTry: false`. A backend that follows one left out of the try list shows a number one too high (two members in the try list can read "try #1" and "try #3"). The proxy's Network tab (U18, #177) ranks only the members in the try list, so the two views can disagree.
+- Trigger: a network with three backends where the middle one is not in the try list.
+- How to confirm: follows from the code; not run. Reported by the U18 agent while implementing #177.
+- Suggested test: render the canvas node for the third member of `[inTry, !inTry, inTry]` and assert it reads "try #2". Reusing the Network tab's numbering from `src/pages/server/network-members.ts` would keep the two views in step.
+- Status: open
+
+## BUG-108 [low] [likely] Sleep mode can't bind when server-ip is an IPv6 address
+- Where: src-tauri/src/app/support/sleep_listener.rs:141 (`format!("{bind_host}:{}", params.server_port)`), resolve_bind_host and probe_host_for_bind
+- What happens: the bind address is built as `host:port` without brackets, so a `server-ip` such as `::1` or `2001:db8::5` gives `::1:25565`, which does not parse as a socket address. The sleep listener fails to bind and the server can't sleep. `wait_for_port_release` probes the same unbracketed host.
+- Trigger: set `server-ip` to an IPv6 address, turn on sleep mode, and let the server go idle.
+- How to confirm: follows from the code; not run. Reported by the U25 agent while implementing #182.
+- Suggested test: `resolve_bind_host` + the bind formatting with `server-ip=::1` produce `[::1]:<port>`, and a listener binds on it. Building a `SocketAddr` from the parsed `IpAddr` avoids the string formatting.
 - Status: open
