@@ -81,13 +81,14 @@ describe('resolvePendingSectionIds', () => {
 				mserve: {
 					ram: 6,
 					rcon_enabled: false,
+					seamless_wake: true,
 					provider: { ...saved.provider, supported_telemetry: [] },
 				},
 				properties: { motd: 'Hi', 'max-players': '40' },
 			},
 			saved,
 		);
-		expect([...ids].sort()).toEqual(['general', 'server-list', 'server-properties', 'telemetry-rcon']);
+		expect([...ids].sort()).toEqual(['general', 'server-list', 'server-properties', 'sleep', 'telemetry-rcon']);
 	});
 
 	it('puts a jar update, with its new version, under General', () => {

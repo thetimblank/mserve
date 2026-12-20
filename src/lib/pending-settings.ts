@@ -175,6 +175,7 @@ export const resolvePendingSectionIds = (pending: PendingSettings, server: Serve
 	if (has('ram') || has('ram_mode') || has('auto_restart') || pending.jar) sections.add('general');
 	if (has('java_installation') || has('custom_flags')) sections.add('java-provider');
 	if (has('telemetry_host') || has('telemetry_port') || has('rcon_enabled')) sections.add('telemetry-rcon');
+	if (has('seamless_wake')) sections.add('sleep');
 	const providerFields = resolvePendingProviderFields(pending, server.provider);
 	if (providerFields.has('supported_telemetry')) sections.add('telemetry-rcon');
 	if ([...providerFields].some((field) => field !== 'supported_telemetry')) {
