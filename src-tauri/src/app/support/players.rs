@@ -148,6 +148,14 @@ fn query_player_list(client: &mut RconClient) -> Result<PlayerList, String> {
     Err("The server didn't return a player list.".to_string())
 }
 
+/// The names of the players online, on the server's shared RCON session (a
+/// Toybox custom button run for each player by a schedule).
+pub(in crate::app) fn query_online_player_names(
+    session: &RconSession,
+) -> Result<Vec<String>, String> {
+    session.query(query_player_list).map(|list| list.names)
+}
+
 /// Reads the online players on the server's shared RCON session (the panel
 /// polls this, so it must not connect each time).
 pub(in crate::app) fn query_online_players(

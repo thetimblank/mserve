@@ -30,6 +30,7 @@ import {
 	startToyboxTimer,
 	type ServerToyboxSchedulesPatch,
 	type ToyboxCountdown,
+	type ToyboxCustomButton,
 	type ToyboxSchedule,
 	type ToyboxScheduleWhen,
 	type ToyboxTimer,
@@ -76,6 +77,8 @@ type Props = {
 	directory: string;
 	timers: readonly ToyboxTimer[];
 	schedules: readonly ToyboxSchedule[];
+	/** For the "Run a custom button" action (edited in the Custom buttons section). */
+	customButtons: readonly ToyboxCustomButton[];
 	save: (patch: ServerToyboxSchedulesPatch) => Promise<void>;
 	countdowns: readonly ToyboxCountdown[];
 	onCountdownsChange: (countdowns: ToyboxCountdown[]) => void;
@@ -88,6 +91,7 @@ export const ToyboxTimersSection: React.FC<Props> = ({
 	directory,
 	timers,
 	schedules,
+	customButtons,
 	save,
 	countdowns,
 	onCountdownsChange,
@@ -212,6 +216,7 @@ export const ToyboxTimersSection: React.FC<Props> = ({
 								label='When it ends'
 								action={timer.end}
 								onChange={(end) => updateTimer(timer.id, { end })}
+								customButtons={customButtons}
 								version={version}
 							/>
 							<div className='flex flex-wrap items-center gap-2'>
@@ -285,11 +290,30 @@ export const ToyboxTimersSection: React.FC<Props> = ({
 								idPrefix={`${prefix}-action`}
 								label='Then'
 								action={entry.action}
-								onChange={(action) => updateSchedule(entry.id, { action })}
+								onChange={(action) =>
+									// A fun event with no one online is pointless: switching to one turns the condition on.
+									updateSchedule(entry.id, {
+										action,
+										...(action.type === 'random-fun-event' && entry.action.type !== 'random-fun-event'
+											? { onlyWhenPlayersOnline: true }
+											: {}),
+									})
+								}
 								timers={draft.timers}
+								customButtons={customButtons}
 								version={version}
 							/>
-							<div className='flex flex-wrap items-center gap-2'>
+							<div className='flex flex-wrap items-center gap-x-6 gap-y-2'>
+								<Label htmlFor={`${prefix}-players`} className='font-normal'>
+									<Checkbox
+										id={`${prefix}-players`}
+										checked={entry.onlyWhenPlayersOnline === true}
+										onCheckedChange={(checked) =>
+											updateSchedule(entry.id, { onlyWhenPlayersOnline: checked === true })
+										}
+									/>
+									Only when players are online
+								</Label>
 								<Label htmlFor={`${prefix}-enabled`} className='font-normal'>
 									<Checkbox
 										id={`${prefix}-enabled`}

@@ -1,7 +1,8 @@
 /**
  * Which Toybox actions are pinned to the Overview. Stored per server in
  * `.mserve-toybox.json` (`pins`); a server whose pins were never changed has
- * none stored and uses {@link DEFAULT_TOYBOX_PINS}.
+ * none stored and uses {@link DEFAULT_TOYBOX_PINS}. A custom button's pin is
+ * `custom:<button id>` (`./custom-buttons.ts`).
  */
 import { TOYBOX_ACTIONS, type ToyboxAction } from './actions';
 
@@ -23,13 +24,18 @@ export const setToyboxPin = (pins: readonly string[], id: string, pinned: boolea
 	return pins.includes(id) ? pins.filter((pin) => pin !== id) : pins;
 };
 
-/** The pinned actions for one Overview panel, in registry order. */
+/**
+ * The pinned actions for one Overview panel: the registry's in registry
+ * order, then the custom buttons' (`custom`, from `buildCustomButtonAction`)
+ * in the order they are listed.
+ */
 export const getPinnedToyboxActions = (
 	pins: readonly string[],
 	{ needsPlayer }: { needsPlayer: boolean },
+	custom: readonly ToyboxAction[] = [],
 ): ToyboxAction[] => {
 	const pinned = new Set(pins);
-	return TOYBOX_ACTIONS.filter(
+	return [...TOYBOX_ACTIONS, ...custom].filter(
 		(action) => action.pinnable && action.needsPlayer === needsPlayer && pinned.has(action.id),
 	);
 };
