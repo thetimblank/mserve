@@ -15,6 +15,7 @@ mod runtime;
 mod settings;
 mod setup;
 mod telemetry;
+mod toybox;
 mod upnp;
 
 pub(super) use backups::*;
@@ -34,6 +35,7 @@ pub(super) use runtime::*;
 pub(super) use settings::*;
 pub(super) use setup::*;
 pub(super) use telemetry::*;
+pub(super) use toybox::*;
 pub(super) use upnp::*;
 
 /// Runs blocking command work (downloads, spawns, port probes, RCON, bulk file

@@ -34,6 +34,7 @@ mod telemetry;
 mod telemetry_store;
 #[cfg(test)]
 pub(in crate::app) mod testkit;
+mod toybox;
 pub(in crate::app) mod upnp;
 mod wake_relay;
 #[cfg(windows)]
@@ -74,6 +75,9 @@ pub(super) use start_times::estimated_start_secs;
 pub(super) use supervisor::*;
 pub(super) use telemetry::*;
 pub(super) use telemetry_store::*;
+pub(super) use toybox::{
+    ServerToybox, ServerToyboxPatch, read_server_toybox, update_server_toybox,
+};
 pub(super) use wake_relay::{
     AppRelayHooks, BACKEND_HOST, HOLD_TIMEOUT, ProxyProtocolKey, RelayOptions, RelayPhase,
     WakeRelay, pick_internal_port, plan_server_files, restore_leftover_server_files,

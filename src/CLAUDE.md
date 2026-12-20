@@ -83,6 +83,12 @@ console/telemetry listeners in `use-server-runtime-feeds.ts` and start/stop/rest
 Prefer extending these over inlining logic in JSX. Automatic backups aren't
 frontend logic: the backend supervisor runs them.
 
+**Toybox:** every action (World panel, player menus, the Toybox tab) is one entry in
+the registry `lib/toybox/actions.ts` (sections, inputs, command builder, `minVersion`,
+confirm, pinnable). Pins live in `.mserve-toybox.json`, read and saved through
+`lib/toybox/toybox-store.ts`; actions run through `pages/server/toybox/use-toybox-runner.tsx`.
+Add an action to the registry rather than a button in a panel.
+
 Larger features keep their parts next to the main file: a folder named after the
 component (`components/motd-editor/`, `components/server-item-list/`) or sibling files
 (`pages/server/backup-settings-drawer.tsx`). `data/servers.tsx` holds the provider and
@@ -104,10 +110,10 @@ their split-out parts the same way, so keep importing from those.
 /settings                  app settings
 ```
 
-Server-detail tabs (`overview`, `statistics`, `plugins`, `mods`, `worlds`,
-`datapacks`, `backups`, `settings`) are **gated by provider capability**: modded
-servers get Mods instead of Plugins, vanilla gets neither, and a proxy hides
-Worlds, Datapacks and Backups. The gate lives in
+Server-detail tabs (`overview`, `network`, `settings`, `statistics`, `toybox`, `plugins`,
+`mods`, `worlds`, `datapacks`, `backups`) are **gated by provider capability**: modded
+servers get Mods instead of Plugins, vanilla gets neither, only a proxy gets Network,
+and a proxy hides the Toybox, Worlds, Datapacks and Backups. The gate lives in
 `lib/server-provider-capabilities.ts`; tab routing in `pages/server/`.
 
 ## Conventions

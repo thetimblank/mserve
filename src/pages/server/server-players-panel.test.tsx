@@ -5,6 +5,7 @@ import { invokeMock, mockInvoke } from '@/test/tauri-mock';
 import { openMenu } from '@/test/radix-menu';
 import { getJoinPrompts, noteJoinPromptLine, resetJoinPrompts } from '@/lib/join-prompt-store';
 import type { OnlinePlayers } from '@/lib/player-actions';
+import { resetToyboxStore } from '@/lib/toybox/toybox-store';
 import { toast } from 'sonner';
 import ServerPlayersPanel from './server-players-panel';
 
@@ -41,6 +42,7 @@ const commandsSent = (name: string) => invokeMock.mock.calls.filter(([command]) 
 
 afterEach(() => {
 	resetJoinPrompts();
+	resetToyboxStore();
 	vi.clearAllMocks();
 });
 
@@ -170,5 +172,77 @@ describe('ServerPlayersPanel join prompt', () => {
 		renderPanel('off');
 		await screen.findByText('Alex');
 		expect(screen.queryByText(/tried to join/)).toBeNull();
+	});
+});
+
+describe('ServerPlayersPanel pinned Toybox actions', () => {
+	it('shows the default pins when none are stored', async () => {
+		mockInvoke('get_online_players', () => players());
+		renderPanel();
+
+		expect(await screen.findByText('Toybox - World')).toBeInTheDocument();
+		for (const label of ['Day', 'Night', 'Clear weather', 'Save world']) {
+			expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
+		}
+		expect(screen.getByLabelText('Keep items after dying')).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Message to broadcast' })).toBeInTheDocument();
+
+		const menu = openMenu(screen.getByRole('button', { name: 'Actions for Alex' }));
+		for (const label of ['Make operator', 'Game mode', 'Heal', 'Strike with lightning', 'Kick', 'Ban', 'Ban IP']) {
+			expect(within(menu).getByRole('menuitem', { name: label })).toBeInTheDocument();
+		}
+		// Alex is already whitelisted.
+		expect(within(menu).queryByRole('menuitem', { name: 'Add to whitelist' })).toBeNull();
+	});
+
+	it('renders only the stored pins', async () => {
+		mockInvoke('get_server_toybox', () => ({ pins: ['time-night', 'kick'] }));
+		mockInvoke('get_online_players', () => players());
+		renderPanel();
+
+		expect(await screen.findByRole('button', { name: 'Night' })).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Day' })).toBeNull();
+		expect(screen.queryByRole('textbox', { name: 'Message to broadcast' })).toBeNull();
+
+		const menu = openMenu(screen.getByRole('button', { name: 'Actions for Alex' }));
+		expect(within(menu).getByRole('menuitem', { name: 'Kick' })).toBeInTheDocument();
+		expect(within(menu).queryByRole('menuitem', { name: 'Ban' })).toBeNull();
+		expect(within(menu).getByRole('menuitem', { name: 'More in the Toybox' })).toHaveAttribute(
+			'href',
+			'/servers/srv-a/toybox#players',
+		);
+	});
+
+	it('says so when nothing is pinned, with links into the Toybox', async () => {
+		mockInvoke('get_server_toybox', () => ({ pins: [] }));
+		mockInvoke('get_online_players', () => players());
+		renderPanel();
+
+		expect(await screen.findByText(/Nothing pinned/)).toBeInTheDocument();
+		expect(screen.getAllByRole('link', { name: 'Open Toybox' }).map((link) => link.getAttribute('href'))).toEqual([
+			'/servers/srv-a/toybox#players',
+			'/servers/srv-a/toybox#world',
+		]);
+	});
+
+	it('runs a pinned world action and sets keep inventory', async () => {
+		mockInvoke('get_online_players', () => players());
+		renderPanel();
+
+		fireEvent.click(await screen.findByRole('button', { name: 'Clear weather' }));
+		await waitFor(() =>
+			expect(commandsSent('send_server_command').map(([, args]) => args)).toContainEqual({
+				directory: DIR,
+				command: 'weather clear',
+			}),
+		);
+
+		fireEvent.click(screen.getByLabelText('Keep items after dying'));
+		await waitFor(() =>
+			expect(commandsSent('send_server_command').map(([, args]) => args)).toContainEqual({
+				directory: DIR,
+				command: 'gamerule keepInventory true',
+			}),
+		);
 	});
 });
