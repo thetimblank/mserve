@@ -26,6 +26,8 @@ import Setup from './pages/Setup';
 import MserveRepairDialog from '@/components/mserve-repair-dialog';
 import { OnboardingOverlay } from '@/components/onboarding/onboarding-overlay';
 import { CloseWarningDialog } from '@/components/close-warning-dialog';
+import { AppUpdateNotifier } from '@/components/app-update-notifier';
+import { UpdateRescueButton } from '@/components/update-rescue-button';
 import { NativeContextMenu } from '@/components/native-context-menu';
 import CreateServerPage from './pages/CreateServer';
 import { CreateServerProvider } from './pages/create-server/CreateServerContext';
@@ -65,7 +67,7 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 						A rendering error occurred before the interface could open. This is usually caused by a
 						browser-side module issue or incompatible local data.
 						<br />
-						If this issue persists, please create an issue at https://github.com/thetimblank/mserve3
+						If this issue persists, please create an issue at https://github.com/thetimblank/mserve
 					</p>
 					<pre className='mt-4 max-h-56 overflow-auto rounded-md border bg-muted/50 p-4 text-xs text-destructive'>
 						{this.state.error.message}
@@ -86,6 +88,7 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 							}}>
 							Clear app data and reload [THIS CANNOT BE UNDONE]
 						</button>
+						<UpdateRescueButton />
 					</div>
 				</div>
 			</div>
@@ -111,6 +114,7 @@ const RootLayout: React.FC = () => {
 													<ServerRuntimeMonitor />
 													<MserveRepairDialog />
 													<CloseWarningDialog />
+													<AppUpdateNotifier />
 													<Nav />
 													<AppSidebar />
 													<OnboardingOverlay />

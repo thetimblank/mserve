@@ -28,7 +28,7 @@ from the latest GitHub release.
 
 The [release workflow](.github/workflows/release-tauri.yml) checks the tag matches the
 three files, builds and signs the Windows and Linux installers, uploads them to the
-[Releases page](https://github.com/thetimblank/mserve3/releases), and publishes
+[Releases page](https://github.com/thetimblank/mserve/releases), and publishes
 `latest.json`. Don't upload assets by hand: a release without `latest.json` is
 invisible to the updater.
 

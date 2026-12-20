@@ -14,7 +14,7 @@ use std::time::Duration;
 const USER_AGENT: &str = concat!(
     "mserve/",
     env!("CARGO_PKG_VERSION"),
-    " (github.com/thetimblank/mserve3)"
+    " (github.com/thetimblank/mserve)"
 );
 
 /// Blocking HTTP client with the mserve User-Agent and a whole-request timeout.
