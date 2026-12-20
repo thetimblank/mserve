@@ -18,10 +18,11 @@ use super::{
 };
 use crate::app::commands::{apply_pending_before_launch, launch_upnp, run_blocking};
 use crate::app::support::{
-    RconSession, can_bind_port, emit_output_reader, emit_system_line, ensure_rcon_enabled,
-    estimated_start_secs, get_runtime_config, is_restoring, isolate_in_own_process_group,
-    kill_child_process_group, next_generation, no_window_command, patch_mserve_json,
-    plan_server_files, release_child_from_app_lifetime, resolve_bind_host, resolve_listen_ip,
+    AutoRun, GC_LOG_DIR, RconSession, can_bind_port, commit_lesson, emit_output_reader,
+    emit_system_line, ensure_rcon_enabled, estimated_start_secs, forget_auto_run,
+    get_runtime_config, is_restoring, isolate_in_own_process_group, kill_child_process_group,
+    next_generation, no_window_command, patch_mserve_json, plan_server_files,
+    release_child_from_app_lifetime, resolve_bind_host, resolve_listen_ip,
     resolve_telemetry_target, restore_leftover_server_files, server_key, set_server_port,
     spawn_supervisor, tie_child_to_app_lifetime, wait_for_auto_backup, wait_for_port_release,
     wants_wake_relay,
@@ -156,6 +157,25 @@ pub(in crate::app) fn start_server_internal(
     // and build the command line. Work that changes those files before a start
     // belongs here, ahead of the RCON provisioning.
     let prepare = || -> Result<(_, _, _), String> {
+        let mut heap = heap;
+        // Auto RAM: save what the last run taught and record this one; it
+        // removes the last run's GC log so the JVM starts a fresh one. The JVM
+        // won't start if it can't open the log, so its folder must exist.
+        match &auto_ram {
+            Some(inputs) => {
+                if heap.gc_log
+                    && let Err(err) = std::fs::create_dir_all(directory_path.join(GC_LOG_DIR))
+                {
+                    eprintln!("[Server] No GC log this run, logs folder unavailable: {err}");
+                    heap.gc_log = false;
+                }
+                let this_run = AutoRun::new(heap.max_gb, heap.gc_log);
+                if let Some(line) = commit_lesson(&directory_path, &inputs.lesson, this_run) {
+                    emit_system_line(&app, &directory, line);
+                }
+            }
+            None => forget_auto_run(&directory_path),
+        }
         let args = resolve_server_start_args(&directory_path, &config, &heap);
         let command_str =
             build_server_start_command(&directory_path, &config, &java_executable, &heap);

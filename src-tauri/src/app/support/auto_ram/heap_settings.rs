@@ -1,6 +1,6 @@
 //! The heap flags of a launch, and how heap sizes are written.
 
-use super::AutoRamPlan;
+use super::{AutoRamPlan, GC_LOG_FLAG, GC_LOG_MIN_JAVA};
 
 /// First Java release with `-XX:G1PeriodicGCInterval` (JEP 346).
 const PERIODIC_GC_MIN_JAVA: u32 = 12;
@@ -14,6 +14,9 @@ pub(in crate::app) struct HeapSettings {
     pub max_gb: f64,
     /// Add G1 periodic GC so an idle server returns memory (auto + Java 12+).
     pub periodic_uncommit: bool,
+    /// Log collections to `logs/mserve-gc.log`, which the next start learns
+    /// from (auto + Java 9+).
+    pub gc_log: bool,
 }
 
 impl HeapSettings {
@@ -23,6 +26,7 @@ impl HeapSettings {
             initial_gb: ram_gb,
             max_gb: ram_gb,
             periodic_uncommit: false,
+            gc_log: false,
         }
     }
 
@@ -31,6 +35,7 @@ impl HeapSettings {
             initial_gb: plan.initial_gb,
             max_gb: plan.cap_gb,
             periodic_uncommit: java_major.is_some_and(|major| major >= PERIODIC_GC_MIN_JAVA),
+            gc_log: java_major.is_some_and(|major| major >= GC_LOG_MIN_JAVA),
         }
     }
 
@@ -45,6 +50,9 @@ impl HeapSettings {
             args.push(format!(
                 "-XX:G1PeriodicGCInterval={PERIODIC_GC_INTERVAL_MS}"
             ));
+        }
+        if self.gc_log {
+            args.push(GC_LOG_FLAG.to_string());
         }
         args
     }
@@ -106,12 +114,18 @@ mod tests {
                 "-Xmx3G",
                 "-Xms768M",
                 "-XX:+UseG1GC",
-                "-XX:G1PeriodicGCInterval=60000"
+                "-XX:G1PeriodicGCInterval=60000",
+                GC_LOG_FLAG,
             ]
         );
-        // Java 8/11 (or unknown) don't have periodic GC: just the elastic heap.
+        // Java 11 has no periodic GC but does log; Java 8 (or unknown) gets
+        // just the elastic heap.
         assert_eq!(
             HeapSettings::auto(&plan, Some(11)).jvm_args(),
+            vec!["-Xmx3G", "-Xms768M", GC_LOG_FLAG]
+        );
+        assert_eq!(
+            HeapSettings::auto(&plan, Some(8)).jvm_args(),
             vec!["-Xmx3G", "-Xms768M"]
         );
         assert_eq!(

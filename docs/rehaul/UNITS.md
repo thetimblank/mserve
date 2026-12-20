@@ -36,7 +36,7 @@ Wave 2 (after their deps):         D1 · D2 · O · A · C3 · F2 · J1 · J2 ·
 | J1 | `feat/beginner-activity-feed` | M | O | [x] #54 |
 | J2 | `feat/beginner-player-actions` | L | J1 | [x] #61 |
 | I1 | `feat/auto-ram` | L | C3, D1 | [x] #60 |
-| I2 | `feat/auto-ram-learning` | L | I1 | [ ] |
+| I2 | `feat/auto-ram-learning` | L | I1 | [~] |
 | S | `feat/auto-storage-limit` | M | C3, E | [x] #59 |
 
 ---
@@ -406,6 +406,11 @@ Facts to fix in the current copy:
   heap stays above ~80% of it (or after an OOM); lower it when it stays under ~30%.
   Always within the system cap. Emit a `system` `server-output` line explaining any
   change. Tests for the parser and the decision rule.
+- *As built:* the learned value lives in the `.mserve-auto-ram.json` sidecar, not
+  mserve.json (it is bookkeeping, like `.mserve-start-times.json`, so it stays out
+  of the synced config and its staging). The next start parses the log rather than
+  the supervisor, so a run the app never saw end still counts. Only heap OOMs
+  (`Java heap space`, `GC overhead limit exceeded`) count, not Metaspace or native ones.
 
 ### S · Auto storage limit (M)
 - Backend `get_disk_space { path }` via `sysinfo` Disks: pick the disk whose mount
