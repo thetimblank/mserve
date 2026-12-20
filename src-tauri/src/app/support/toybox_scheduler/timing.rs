@@ -14,16 +14,22 @@
 //!   two close ticks (a DST change, a clock fix) a time it skipped forward over
 //!   still runs once, and a time it falls back over doesn't run again that day.
 //!   A gap longer than [`MAX_TICK_GAP`] (the machine slept) runs nothing.
+//! - "Only when players are online" (announcements, schedules) skips a turn
+//!   only when the status ping says no one is on; an unknown count still runs.
 
+use super::buttons::custom_button_lines;
+use super::fun::{FUN_VERSION, pick_random_fun_event};
 use super::text::{
     BOSSBAR_VERSION, actionbar_command, bossbar_color, bossbar_id, chat_command, clock_text,
     custom_command, describe_seconds, meets_version, message_commands, text_component,
 };
 use crate::app::support::{
-    ServerToyboxSchedules, ToyboxScheduleWhen, ToyboxScheduledAction, ToyboxTimer,
-    ToyboxTimerDisplay, parse_time_of_day,
+    ServerToyboxSchedules, ToyboxButtonTarget, ToyboxScheduleWhen, ToyboxScheduledAction,
+    ToyboxTimer, ToyboxTimerDisplay, parse_time_of_day,
 };
 use chrono::{Duration as ChronoDuration, NaiveDate, NaiveDateTime, NaiveTime};
+use rand::SeedableRng;
+use rand::rngs::StdRng;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -65,6 +71,12 @@ pub(super) enum Effect {
     /// A display line sent every second or so (boss bar, action bar): over
     /// RCON when there is a session, so the console isn't flooded.
     SendQuiet(String),
+    /// A custom button's commands for each online player in turn (the runner
+    /// reads who is online over RCON). `button` names it in console notes.
+    SendForEachPlayer {
+        button: String,
+        commands: Vec<String>,
+    },
     /// A graceful restart through the restart path.
     Restart,
     /// A backup through the automatic backup path.
@@ -133,6 +145,16 @@ impl Countdown {
     }
 }
 
+/// Picks a random fun event's event (and mob). Seeded from the OS; the tests seed it.
+#[derive(Debug)]
+struct FunRng(StdRng);
+
+impl Default for FunRng {
+    fn default() -> Self {
+        Self(StdRng::from_entropy())
+    }
+}
+
 /// One server's scheduler state for one run.
 #[derive(Debug, Default)]
 pub(super) struct SchedulerCore {
@@ -145,6 +167,7 @@ pub(super) struct SchedulerCore {
     daily_fired: HashMap<String, NaiveDate>,
     countdowns: Vec<Countdown>,
     next_countdown: u64,
+    rng: FunRng,
 }
 
 fn announcement_key(id: &str) -> String {
@@ -212,6 +235,12 @@ impl SchedulerCore {
             .collect();
         self.anchors.retain(|key, _| keep.contains(key));
         self.config = config;
+    }
+
+    /// A fixed seed for the random fun events (tests).
+    #[cfg(test)]
+    pub(super) fn seed_rng(&mut self, seed: u64) {
+        self.rng = FunRng(StdRng::seed_from_u64(seed));
     }
 
     pub(super) fn countdowns(&self, mono: Duration) -> Vec<ToyboxCountdownView> {
@@ -364,7 +393,8 @@ impl SchedulerCore {
                     }
                 }
             };
-            if fire {
+            // The turn is taken either way: an empty server skips it, it doesn't wait.
+            if fire && !(entry.only_when_players_online && players_known_empty) {
                 due.push(entry.action.clone());
             }
         }
@@ -436,6 +466,76 @@ impl SchedulerCore {
                         "A Toybox schedule was skipped: the timer it starts was deleted."
                             .to_string(),
                     )),
+                }
+            }
+            ToyboxScheduledAction::RandomFunEvent { events } => {
+                let version = input.version.as_deref();
+                match pick_random_fun_event(events, version, &mut self.rng.0) {
+                    Some(pick) => {
+                        effects.push(Effect::Note(format!(
+                            "Toybox random fun event: {}.",
+                            pick.label
+                        )));
+                        effects.extend(pick.commands.into_iter().map(Effect::Send));
+                    }
+                    None if !meets_version(version, FUN_VERSION) => effects.push(Effect::Note(
+                        "A Toybox random fun event was skipped: fun events need Minecraft 1.13 or newer."
+                            .to_string(),
+                    )),
+                    None => effects.push(Effect::Note(
+                        "A Toybox random fun event was skipped: none of its events can run here."
+                            .to_string(),
+                    )),
+                }
+            }
+            ToyboxScheduledAction::CustomButton { button_id } => {
+                self.run_custom_button(button_id, effects);
+            }
+        }
+    }
+
+    fn run_custom_button(&self, button_id: &str, effects: &mut Vec<Effect>) {
+        let Some(button) = self
+            .config
+            .custom_buttons
+            .iter()
+            .find(|button| button.id == button_id)
+        else {
+            effects.push(Effect::Note(
+                "A Toybox schedule was skipped: the custom button it runs was deleted.".to_string(),
+            ));
+            return;
+        };
+        let name = match button.name.trim() {
+            "" => "Custom button".to_string(),
+            name => name.to_string(),
+        };
+        match button.target {
+            ToyboxButtonTarget::Player => effects.push(Effect::Note(format!(
+                "A Toybox schedule was skipped: \"{name}\" runs for a player you pick, which a schedule can't do."
+            ))),
+            ToyboxButtonTarget::Each => {
+                if button
+                    .commands
+                    .iter()
+                    .any(|command| custom_command(command).is_some())
+                {
+                    effects.push(Effect::SendForEachPlayer {
+                        button: name,
+                        commands: button.commands.clone(),
+                    });
+                } else {
+                    effects.push(Effect::Note(format!(
+                        "A Toybox schedule was skipped: \"{name}\" has no command."
+                    )));
+                }
+            }
+            ToyboxButtonTarget::None => {
+                match custom_button_lines(&button.commands, ToyboxButtonTarget::None, None, None) {
+                    Some(lines) => effects.extend(lines.into_iter().map(Effect::Send)),
+                    None => effects.push(Effect::Note(format!(
+                        "A Toybox schedule was skipped: \"{name}\" has no command, or uses {{player}} without a player."
+                    ))),
                 }
             }
         }
@@ -578,7 +678,7 @@ fn show_countdown(
 mod tests {
     use super::*;
     use crate::app::support::{
-        ToyboxAnnouncement, ToyboxMessage, ToyboxMessageDisplay, ToyboxSchedule,
+        ToyboxAnnouncement, ToyboxCustomButton, ToyboxMessage, ToyboxMessageDisplay, ToyboxSchedule,
     };
 
     /// A made-up clock: monotonic seconds and a local wall-clock time.
@@ -664,6 +764,7 @@ mod tests {
             enabled: true,
             when,
             action,
+            only_when_players_online: false,
         }
     }
 
@@ -1146,5 +1247,236 @@ mod tests {
         assert_eq!(view.remaining_seconds, 29);
         assert_eq!(view.total_seconds, 30);
         assert_eq!(view.ends_at, 35_000);
+    }
+
+    fn every_minute(
+        action: ToyboxScheduledAction,
+        only_when_players_online: bool,
+    ) -> ToyboxSchedule {
+        ToyboxSchedule {
+            only_when_players_online,
+            ..schedule(ToyboxScheduleWhen::Interval { every_minutes: 1 }, action)
+        }
+    }
+
+    fn backup_every_minute(only_when_players_online: bool) -> SchedulerCore {
+        SchedulerCore::new(ServerToyboxSchedules {
+            schedules: vec![every_minute(
+                ToyboxScheduledAction::Backup,
+                only_when_players_online,
+            )],
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn a_schedule_for_players_skips_a_turn_on_an_empty_server() {
+        let mut core = backup_every_minute(true);
+        let mut clock = Clock::at("2026-12-20 12:00:00");
+        clock.players = Some(0);
+        core.tick(&clock.input());
+        assert!(clock.run(&mut core, 60).is_empty());
+        // The skipped turn isn't made up when someone joins: the next one is a minute later.
+        clock.players = Some(2);
+        assert!(clock.run(&mut core, 59).is_empty());
+        assert_eq!(clock.run(&mut core, 1), vec![Effect::Backup]);
+        // An unknown count can't prove the server is empty.
+        clock.players = None;
+        assert_eq!(clock.run(&mut core, 60), vec![Effect::Backup]);
+    }
+
+    #[test]
+    fn a_schedule_without_the_condition_runs_on_an_empty_server() {
+        let mut core = backup_every_minute(false);
+        let mut clock = Clock::at("2026-12-20 12:00:00");
+        clock.players = Some(0);
+        core.tick(&clock.input());
+        assert_eq!(clock.run(&mut core, 60), vec![Effect::Backup]);
+    }
+
+    #[test]
+    fn a_daily_schedule_for_players_is_skipped_for_the_day_on_an_empty_server() {
+        let mut core = SchedulerCore::new(ServerToyboxSchedules {
+            schedules: vec![ToyboxSchedule {
+                only_when_players_online: true,
+                ..schedule(
+                    ToyboxScheduleWhen::Daily {
+                        time: "04:00".to_string(),
+                    },
+                    ToyboxScheduledAction::Backup,
+                )
+            }],
+            ..Default::default()
+        });
+        let mut clock = Clock::at("2026-12-20 03:59:59");
+        clock.players = Some(0);
+        core.tick(&clock.input());
+        assert!(clock.run(&mut core, 1).is_empty());
+        clock.players = Some(1);
+        assert!(clock.run(&mut core, 3600).is_empty());
+    }
+
+    fn random_events(events: &[&str]) -> ToyboxScheduledAction {
+        ToyboxScheduledAction::RandomFunEvent {
+            events: events.iter().map(|event| event.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_random_fun_event_runs_one_of_its_events_with_a_note() {
+        let mut core = SchedulerCore::new(ServerToyboxSchedules {
+            schedules: vec![every_minute(random_events(&["launch"]), true)],
+            ..Default::default()
+        });
+        core.seed_rng(3);
+        let mut clock = Clock::at("2026-12-20 12:00:00");
+        core.tick(&clock.input());
+        let effects = clock.run(&mut core, 60);
+        assert_eq!(
+            effects,
+            vec![
+                Effect::Note("Toybox random fun event: Launch.".to_string()),
+                Effect::Send("effect give @a levitation 1 10 true".to_string()),
+                Effect::Send("effect give @a slow_falling 8 0 true".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn random_fun_events_pick_only_from_the_enabled_events() {
+        let mut core = SchedulerCore::new(ServerToyboxSchedules {
+            schedules: vec![every_minute(
+                random_events(&["fireworks", "mob-drop"]),
+                false,
+            )],
+            ..Default::default()
+        });
+        core.seed_rng(11);
+        let mut clock = Clock::at("2026-12-20 12:00:00");
+        core.tick(&clock.input());
+        let mut labels = std::collections::HashSet::new();
+        for _ in 0..40 {
+            for effect in clock.run(&mut core, 60) {
+                match effect {
+                    Effect::Note(note) => {
+                        labels.insert(note);
+                    }
+                    Effect::Send(line) => assert!(
+                        line.contains("summon firework_rocket") || line.contains("~5 "),
+                        "{line}"
+                    ),
+                    other => panic!("{other:?}"),
+                }
+            }
+        }
+        let expected: std::collections::HashSet<String> = [
+            "Toybox random fun event: Fireworks.".to_string(),
+            "Toybox random fun event: Mob drop.".to_string(),
+        ]
+        .into();
+        assert_eq!(labels, expected);
+    }
+
+    #[test]
+    fn a_random_fun_event_on_an_old_server_runs_nothing_and_says_why() {
+        let mut core = SchedulerCore::new(ServerToyboxSchedules {
+            schedules: vec![every_minute(random_events(&["fireworks"]), false)],
+            ..Default::default()
+        });
+        let mut clock = Clock::at("2026-12-20 12:00:00");
+        clock.version = Some("1.12.2".to_string());
+        core.tick(&clock.input());
+        let effects = clock.run(&mut core, 60);
+        assert_eq!(effects.len(), 1);
+        assert!(matches!(&effects[0], Effect::Note(note) if note.contains("1.13")));
+    }
+
+    fn custom_button(
+        id: &str,
+        target: ToyboxButtonTarget,
+        commands: &[&str],
+    ) -> ToyboxCustomButton {
+        ToyboxCustomButton {
+            id: id.to_string(),
+            name: format!("Button {id}"),
+            color: "aqua".to_string(),
+            commands: commands.iter().map(|command| command.to_string()).collect(),
+            target,
+            confirm: false,
+        }
+    }
+
+    fn run_button(buttons: Vec<ToyboxCustomButton>, button_id: &str) -> Vec<Effect> {
+        let mut core = SchedulerCore::new(ServerToyboxSchedules {
+            schedules: vec![every_minute(
+                ToyboxScheduledAction::CustomButton {
+                    button_id: button_id.to_string(),
+                },
+                false,
+            )],
+            custom_buttons: buttons,
+            ..Default::default()
+        });
+        let mut clock = Clock::at("2026-12-20 12:00:00");
+        core.tick(&clock.input());
+        clock.run(&mut core, 60)
+    }
+
+    #[test]
+    fn a_schedule_runs_a_custom_button() {
+        let buttons = vec![
+            custom_button(
+                "none",
+                ToyboxButtonTarget::None,
+                &["/time set day", "", "weather clear"],
+            ),
+            custom_button("each", ToyboxButtonTarget::Each, &["give {player} cake"]),
+            custom_button("pick", ToyboxButtonTarget::Player, &["give {player} cake"]),
+            custom_button("bad", ToyboxButtonTarget::None, &["give {player} cake"]),
+        ];
+        assert_eq!(
+            run_button(buttons.clone(), "none"),
+            vec![
+                Effect::Send("time set day".to_string()),
+                Effect::Send("weather clear".to_string()),
+            ]
+        );
+        assert_eq!(
+            run_button(buttons.clone(), "each"),
+            vec![Effect::SendForEachPlayer {
+                button: "Button each".to_string(),
+                commands: vec!["give {player} cake".to_string()],
+            }]
+        );
+        for skipped in ["pick", "bad", "deleted"] {
+            let effects = run_button(buttons.clone(), skipped);
+            assert_eq!(effects.len(), 1, "{skipped}");
+            assert!(matches!(&effects[0], Effect::Note(_)), "{skipped}");
+        }
+    }
+
+    #[test]
+    fn a_countdown_can_end_with_a_custom_button() {
+        let mut core = SchedulerCore::new(ServerToyboxSchedules {
+            custom_buttons: vec![custom_button("b1", ToyboxButtonTarget::None, &["say done"])],
+            ..Default::default()
+        });
+        let mut clock = Clock::at("2026-12-20 12:00:00");
+        core.tick(&clock.input());
+        core.start_countdown(
+            &timer(
+                5,
+                ToyboxTimerDisplay::Actionbar,
+                ToyboxScheduledAction::CustomButton {
+                    button_id: "b1".to_string(),
+                },
+            ),
+            true,
+            clock.mono,
+            0,
+        )
+        .unwrap();
+        let effects = clock.run(&mut core, 6);
+        assert_eq!(sends(&effects), vec!["say done"]);
     }
 }

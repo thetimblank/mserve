@@ -4,6 +4,7 @@
  * a unit, a message (text, color, where it shows) and a scheduled action.
  */
 import React from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -19,12 +20,16 @@ import {
 	type NumberRule,
 	type TextColor,
 } from '@/lib/toybox/commands';
+import { resolveCustomButtonLabel } from '@/lib/toybox/custom-buttons';
+import { FUN_EVENTS, FUN_EVENT_LABELS, FUN_VERSION, type FunEvent } from '@/lib/toybox/fun';
 import {
 	ACTION_TYPE_LABELS,
 	MAX_CUSTOM_COMMAND_LENGTH,
 	MESSAGE_DISPLAY_OPTIONS,
 	RESTART_WARNING_RULE,
+	isSchedulableButton,
 	switchToyboxActionType,
+	type ToyboxCustomButton,
 	type ToyboxMessage,
 	type ToyboxMessageDisplay,
 	type ToyboxScheduledAction,
@@ -238,15 +243,27 @@ type ActionFieldsProps = {
 	onChange: (action: ToyboxScheduledAction) => void;
 	/** The saved timers, for "Start a timer" (schedules only; a timer's end can't start one). */
 	timers?: readonly ToyboxTimer[];
+	/** The saved custom buttons, for "Run a custom button" (the ones that need no picked player). */
+	customButtons?: readonly ToyboxCustomButton[];
 	version: string | null;
 };
 
 /** What a schedule runs or a countdown does at zero, and the fields that action takes. */
-export const ToyboxActionFields: React.FC<ActionFieldsProps> = ({ idPrefix, label, action, onChange, timers, version }) => {
+export const ToyboxActionFields: React.FC<ActionFieldsProps> = ({
+	idPrefix,
+	label,
+	action,
+	onChange,
+	timers,
+	customButtons = [],
+	version,
+}) => {
 	// "Start a timer" is for schedules, once there is a timer to start.
 	const canStartTimer = timers !== undefined && (timers.length > 0 || action.type === 'start-timer');
+	const runnable = customButtons.filter(isSchedulableButton);
+	const canRunButton = runnable.length > 0 || action.type === 'custom-button';
 	const types = (Object.keys(ACTION_TYPE_LABELS) as ToyboxScheduledActionType[]).filter(
-		(type) => type !== 'start-timer' || canStartTimer,
+		(type) => (type !== 'start-timer' || canStartTimer) && (type !== 'custom-button' || canRunButton),
 	);
 	return (
 		<div className='flex flex-col gap-3'>
@@ -254,7 +271,7 @@ export const ToyboxActionFields: React.FC<ActionFieldsProps> = ({ idPrefix, labe
 				<Select
 					value={action.type}
 					onValueChange={(type) =>
-						onChange(switchToyboxActionType(action, type as ToyboxScheduledActionType, timers ?? []))
+						onChange(switchToyboxActionType(action, type as ToyboxScheduledActionType, timers ?? [], customButtons))
 					}>
 					<SelectTrigger id={`${idPrefix}-type`} aria-label={label} className='w-full'>
 						<SelectValue />
@@ -332,6 +349,92 @@ export const ToyboxActionFields: React.FC<ActionFieldsProps> = ({ idPrefix, labe
 					)}
 				</ToyboxField>
 			)}
+			{action.type === 'random-fun-event' && (
+				<FunEventFields
+					idPrefix={idPrefix}
+					events={action.events}
+					onChange={(events) => onChange({ ...action, events })}
+					version={version}
+				/>
+			)}
+			{action.type === 'custom-button' && (
+				<CustomButtonField
+					idPrefix={idPrefix}
+					buttonId={action.buttonId}
+					buttons={runnable}
+					onChange={(buttonId) => onChange({ ...action, buttonId })}
+				/>
+			)}
 		</div>
+	);
+};
+
+/** The fun events a random fun event picks from; at least one stays on. */
+const FunEventFields: React.FC<{
+	idPrefix: string;
+	events: readonly FunEvent[];
+	onChange: (events: FunEvent[]) => void;
+	version: string | null;
+}> = ({ idPrefix, events, onChange, version }) => (
+	<fieldset className='flex flex-col gap-2'>
+		<legend className='mb-1.5 text-xs text-muted-foreground'>Picks one at random from</legend>
+		<div className='flex flex-wrap gap-x-5 gap-y-2'>
+			{FUN_EVENTS.map((event) => {
+				const checked = events.includes(event);
+				return (
+					<Label key={event} htmlFor={`${idPrefix}-fun-${event}`} className='font-normal'>
+						<Checkbox
+							id={`${idPrefix}-fun-${event}`}
+							checked={checked}
+							disabled={checked && events.length === 1}
+							onCheckedChange={(next) =>
+								onChange(next === true ? FUN_EVENTS.filter((other) => other === event || events.includes(other)) : events.filter((other) => other !== event))
+							}
+						/>
+						{FUN_EVENT_LABELS[event]}
+					</Label>
+				);
+			})}
+		</div>
+		<p className='text-xs text-muted-foreground'>
+			{meetsMinVersion(version, FUN_VERSION)
+				? 'A lightning storm can start fires, and a random teleport moves everyone far from where they were.'
+				: `Fun events need Minecraft ${FUN_VERSION} or newer, so nothing runs on this server.`}
+		</p>
+	</fieldset>
+);
+
+/** The custom button to run: one that needs no picked player. */
+const CustomButtonField: React.FC<{
+	idPrefix: string;
+	buttonId: string;
+	buttons: readonly ToyboxCustomButton[];
+	onChange: (buttonId: string) => void;
+}> = ({ idPrefix, buttonId, buttons, onChange }) => {
+	const known = buttons.some((button) => button.id === buttonId);
+	return (
+		<ToyboxField label='Button' htmlFor={`${idPrefix}-button`} className='max-w-64'>
+			{buttons.length > 0 ? (
+				<Select value={known ? buttonId : ''} onValueChange={onChange}>
+					<SelectTrigger id={`${idPrefix}-button`} aria-label='Button to run' className='w-full'>
+						<SelectValue placeholder='Pick a button' />
+					</SelectTrigger>
+					<SelectContent>
+						{buttons.map((button) => (
+							<SelectItem key={button.id} value={button.id}>
+								{resolveCustomButtonLabel(button)}
+							</SelectItem>
+						))}
+					</SelectContent>
+				</Select>
+			) : null}
+			{!known && (
+				<p id={buttons.length > 0 ? undefined : `${idPrefix}-button`} className='text-xs text-muted-foreground'>
+					{buttons.length > 0
+						? 'Pick a button. Buttons for a player you pick need someone to pick, so they are not listed.'
+						: 'Add a custom button that runs with no player, or for each online player, first.'}
+				</p>
+			)}
+		</ToyboxField>
 	);
 };

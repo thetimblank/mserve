@@ -14,22 +14,28 @@ pub(super) const TITLE_VERSION: (u32, u32) = (1, 8);
 pub(super) const ACTIONBAR_VERSION: (u32, u32) = (1, 11);
 pub(super) const BOSSBAR_VERSION: (u32, u32) = (1, 13);
 
-/// The first `major.minor` in a version text ("Paper 1.20.4" → (1, 20); a
-/// year-based "26.1" → (26, 1)).
-fn primary_version(version: &str) -> Option<(u32, u32)> {
+/// The first `major.minor[.patch]` in a version text ("Paper 1.20.4" → (1,
+/// 20, 4); a year-based "26.1" → (26, 1, 0)).
+fn primary_version(version: &str) -> Option<(u32, u32, u32)> {
     version
         .split(|c: char| !(c.is_ascii_digit() || c == '.'))
         .find_map(|token| {
             let mut parts = token.split('.');
             let major = parts.next()?.parse().ok()?;
             let minor = parts.next()?.parse().ok()?;
-            Some((major, minor))
+            let patch = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+            Some((major, minor, patch))
         })
 }
 
 /// True when `version` is `min` or newer. An unknown version passes, like the
 /// frontend's `meetsMinVersion`: every version mserve can download is recent.
 pub(super) fn meets_version(version: Option<&str>, min: (u32, u32)) -> bool {
+    meets_patch_version(version, (min.0, min.1, 0))
+}
+
+/// [`meets_version`] down to the patch release (1.20.5).
+pub(super) fn meets_patch_version(version: Option<&str>, min: (u32, u32, u32)) -> bool {
     version
         .and_then(primary_version)
         .is_none_or(|have| have >= min)
@@ -231,6 +237,16 @@ mod tests {
         assert!(message_commands(&bar, Some("26.1"))[0].starts_with("title @a actionbar "));
         assert!(meets_version(Some("1.13"), BOSSBAR_VERSION));
         assert!(!meets_version(Some("1.12.2"), BOSSBAR_VERSION));
+    }
+
+    #[test]
+    fn patch_releases_are_compared_too() {
+        assert!(meets_patch_version(Some("1.20.5"), (1, 20, 5)));
+        assert!(meets_patch_version(Some("Paper 1.21"), (1, 20, 5)));
+        assert!(!meets_patch_version(Some("1.20.4"), (1, 20, 5)));
+        assert!(!meets_patch_version(Some("1.20"), (1, 20, 5)));
+        assert!(meets_patch_version(Some("26.1"), (1, 20, 5)));
+        assert!(meets_patch_version(None, (1, 20, 5)));
     }
 
     #[test]

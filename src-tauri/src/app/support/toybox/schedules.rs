@@ -4,7 +4,10 @@
 //!   players are online.
 //! - `timers`: saved countdowns (name, length, how they show, an end action),
 //!   started from the Toybox or by a schedule.
-//! - `schedules`: an action at a time of day or every N minutes.
+//! - `schedules`: an action at a time of day or every N minutes, optionally
+//!   only while players are online.
+//! - `custom_buttons`: the user's own buttons (`custom_buttons.rs`), which a
+//!   schedule can run too.
 //!
 //! Every entry has a stable `id`. The actions a schedule (or a timer's end)
 //! runs are one tagged type, [`ToyboxScheduledAction`] (`{"type": "backup"}`,
@@ -17,6 +20,7 @@
 //! they are camelCase. One set of types serves both: the disk form is the IPC
 //! form with its object keys renamed ([`keys_to_snake_case`]).
 
+use super::custom_buttons::{ToyboxCustomButton, check_custom_button};
 use super::{ReadError, ToyboxFile, edit_toybox_file, read_file};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -60,7 +64,16 @@ pub(in crate::app) const TEXT_COLORS: [&str; 16] = [
     "black",
 ];
 
-fn default_color() -> String {
+/// The events a random fun event can pick (`toybox_scheduler/fun.rs` builds them).
+pub(in crate::app) const FUN_EVENTS: [&str; 5] = [
+    "fireworks",
+    "lightning-storm",
+    "mob-drop",
+    "launch",
+    "random-teleport",
+];
+
+pub(super) fn default_color() -> String {
     "white".to_string()
 }
 
@@ -119,6 +132,15 @@ pub(in crate::app) enum ToyboxScheduledAction {
     #[serde(rename_all = "camelCase")]
     StartTimer {
         timer_id: String,
+    },
+    /// One of `events` ([`FUN_EVENTS`]), picked at random each time.
+    RandomFunEvent {
+        events: Vec<String>,
+    },
+    /// Runs a custom button that needs no picked player.
+    #[serde(rename_all = "camelCase")]
+    CustomButton {
+        button_id: String,
     },
 }
 
@@ -183,6 +205,10 @@ pub(in crate::app) struct ToyboxSchedule {
     pub enabled: bool,
     pub when: ToyboxScheduleWhen,
     pub action: ToyboxScheduledAction,
+    /// Skips a turn that falls while the server is known to be empty (off for
+    /// schedules saved before it existed).
+    #[serde(default)]
+    pub only_when_players_online: bool,
 }
 
 /// `get_server_toybox_schedules`: the entries this build can run.
@@ -192,6 +218,7 @@ pub(in crate::app) struct ServerToyboxSchedules {
     pub announcements: Vec<ToyboxAnnouncement>,
     pub timers: Vec<ToyboxTimer>,
     pub schedules: Vec<ToyboxSchedule>,
+    pub custom_buttons: Vec<ToyboxCustomButton>,
     /// Entries this build can't read (a newer mserve's), kept on every save.
     pub unsupported: usize,
 }
@@ -207,6 +234,8 @@ pub(in crate::app) struct ServerToyboxSchedulesPatch {
     pub timers: Option<Vec<ToyboxTimer>>,
     #[serde(default)]
     pub schedules: Option<Vec<ToyboxSchedule>>,
+    #[serde(default)]
+    pub custom_buttons: Option<Vec<ToyboxCustomButton>>,
 }
 
 // ---- Key case ----
@@ -268,7 +297,7 @@ fn keys_to_camel_case(value: Value) -> Value {
 
 // ---- Validation ----
 
-fn is_valid_id(id: &str) -> bool {
+pub(super) fn is_valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID_LEN
         && id
@@ -317,6 +346,16 @@ pub(in crate::app) fn parse_time_of_day(time: &str) -> Option<(u32, u32)> {
     (hours < 24 && minutes < 60).then_some((hours, minutes))
 }
 
+pub(super) fn check_command_len(command: &str) -> Result<(), String> {
+    if command.chars().count() > MAX_COMMAND_LEN {
+        Err(format!(
+            "A command can be at most {MAX_COMMAND_LEN} characters."
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 fn check_action(action: &ToyboxScheduledAction, in_timer: bool) -> Result<(), String> {
     match action {
         ToyboxScheduledAction::Message { message } => check_message(message),
@@ -324,15 +363,7 @@ fn check_action(action: &ToyboxScheduledAction, in_timer: bool) -> Result<(), St
             check_range(*warning_minutes, 0, MAX_WARNING_MINUTES, "The warning")
         }
         ToyboxScheduledAction::Backup => Ok(()),
-        ToyboxScheduledAction::Command { command } => {
-            if command.chars().count() > MAX_COMMAND_LEN {
-                Err(format!(
-                    "A command can be at most {MAX_COMMAND_LEN} characters."
-                ))
-            } else {
-                Ok(())
-            }
-        }
+        ToyboxScheduledAction::Command { command } => check_command_len(command),
         ToyboxScheduledAction::StartTimer { timer_id } => {
             if in_timer {
                 Err("A timer can't start another timer when it ends.".to_string())
@@ -340,6 +371,23 @@ fn check_action(action: &ToyboxScheduledAction, in_timer: bool) -> Result<(), St
                 Ok(())
             } else {
                 Err("Pick a timer to start.".to_string())
+            }
+        }
+        ToyboxScheduledAction::RandomFunEvent { events } => {
+            if events.is_empty() {
+                Err("Pick at least one fun event.".to_string())
+            } else if let Some(unknown) = events.iter().find(|e| !FUN_EVENTS.contains(&e.as_str()))
+            {
+                Err(format!("\"{unknown}\" is not a fun event."))
+            } else {
+                Ok(())
+            }
+        }
+        ToyboxScheduledAction::CustomButton { button_id } => {
+            if is_valid_id(button_id) {
+                Ok(())
+            } else {
+                Err("Pick a custom button to run.".to_string())
             }
         }
     }
@@ -429,11 +477,13 @@ fn to_schedules_view(file: &ToyboxFile) -> ServerToyboxSchedules {
     let (announcements, a) = parse_list(file.announcements.as_ref(), check_announcement);
     let (timers, t) = parse_list(file.timers.as_ref(), check_timer);
     let (schedules, s) = parse_list(file.schedules.as_ref(), check_schedule);
+    let (custom_buttons, b) = parse_list(file.custom_buttons.as_ref(), check_custom_button);
     ServerToyboxSchedules {
         announcements,
         timers,
         schedules,
-        unsupported: a.len() + t.len() + s.len(),
+        custom_buttons,
+        unsupported: a.len() + t.len() + s.len() + b.len(),
     }
 }
 
@@ -519,6 +569,9 @@ pub(in crate::app) fn update_server_toybox_schedules(
     if let Some(entries) = &patch.schedules {
         check_list(entries, |entry| &entry.id, check_schedule)?;
     }
+    if let Some(entries) = &patch.custom_buttons {
+        check_list(entries, |entry| &entry.id, check_custom_button)?;
+    }
 
     let mut failure = None;
     let file = edit_toybox_file(directory, |file| {
@@ -540,6 +593,13 @@ pub(in crate::app) fn update_server_toybox_schedules(
                     check_schedule,
                 )?);
             }
+            if let Some(entries) = &patch.custom_buttons {
+                file.custom_buttons = Some(merge_list(
+                    entries,
+                    file.custom_buttons.as_ref(),
+                    check_custom_button,
+                )?);
+            }
             Ok(())
         };
         failure = apply().err();
@@ -552,7 +612,7 @@ pub(in crate::app) fn update_server_toybox_schedules(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ServerToyboxPatch, sidecar_path, update_server_toybox};
+    use super::super::{ServerToyboxPatch, ToyboxButtonTarget, sidecar_path, update_server_toybox};
     use super::*;
     use serde_json::json;
     use std::fs;
@@ -598,6 +658,7 @@ mod tests {
                 time: "04:00".to_string(),
             },
             action: ToyboxScheduledAction::Restart { warning_minutes: 5 },
+            only_when_players_online: false,
         }
     }
 
@@ -606,6 +667,7 @@ mod tests {
             announcements: Some(vec![announcement("a1")]),
             timers: Some(vec![restart_timer()]),
             schedules: Some(vec![daily_restart()]),
+            custom_buttons: None,
         }
     }
 
@@ -638,6 +700,7 @@ mod tests {
                 "enabled": true,
                 "when": { "type": "daily", "time": "04:00" },
                 "action": { "type": "restart", "warning_minutes": 5 },
+                "only_when_players_online": false,
             })
         );
     }
@@ -711,7 +774,7 @@ mod tests {
             "id": "s9",
             "enabled": true,
             "when": { "type": "interval", "every_minutes": 10 },
-            "action": { "type": "random-fun-event", "events": ["fireworks"] },
+            "action": { "type": "play-sound", "sound": "bell" },
         });
         fs::write(
             sidecar_path(dir.path()),
@@ -848,6 +911,224 @@ mod tests {
             assert!(update_server_toybox_schedules(dir.path(), patch).is_err());
         }
         assert!(!sidecar_path(dir.path()).exists());
+    }
+
+    fn button(id: &str) -> ToyboxCustomButton {
+        ToyboxCustomButton {
+            id: id.to_string(),
+            name: "Cake for all".to_string(),
+            color: "aqua".to_string(),
+            commands: vec!["give {player} cake".to_string(), "say yum".to_string()],
+            target: ToyboxButtonTarget::Each,
+            confirm: true,
+        }
+    }
+
+    #[test]
+    fn custom_buttons_round_trip_in_snake_case_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = update_server_toybox_schedules(
+            dir.path(),
+            ServerToyboxSchedulesPatch {
+                custom_buttons: Some(vec![button("b1")]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.custom_buttons, vec![button("b1")]);
+        assert_eq!(read_server_toybox_schedules(dir.path()), Ok(saved.clone()));
+        assert_eq!(
+            stored(dir.path())["custom_buttons"][0],
+            json!({
+                "id": "b1",
+                "name": "Cake for all",
+                "color": "aqua",
+                "commands": ["give {player} cake", "say yum"],
+                "target": "each",
+                "confirm": true,
+            })
+        );
+        // Over IPC the list is `customButtons`.
+        assert_eq!(
+            serde_json::to_value(&saved).unwrap()["customButtons"][0]["target"],
+            "each"
+        );
+    }
+
+    #[test]
+    fn a_custom_button_keeps_fields_a_newer_mserve_added_and_unreadable_ones_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let future = json!({ "id": "b9", "name": "Sound", "kind": "sound", "target": "nearby" });
+        fs::write(
+            sidecar_path(dir.path()),
+            json!({
+                "version": 1,
+                "custom_buttons": [
+                    {
+                        "id": "b1",
+                        "name": "Old",
+                        "color": "aqua",
+                        "commands": ["time set day"],
+                        "target": "none",
+                        "confirm": false,
+                        "icon": "sun",
+                    },
+                    future.clone(),
+                ],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let view = read_server_toybox_schedules(dir.path()).unwrap();
+        assert_eq!(view.unsupported, 1);
+        assert_eq!(view.custom_buttons.len(), 1);
+
+        let mut edited = view.custom_buttons[0].clone();
+        edited.name = "New".to_string();
+        update_server_toybox_schedules(
+            dir.path(),
+            ServerToyboxSchedulesPatch {
+                custom_buttons: Some(vec![edited]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let disk = stored(dir.path());
+        assert_eq!(disk["custom_buttons"][0]["name"], "New");
+        assert_eq!(disk["custom_buttons"][0]["icon"], "sun");
+        assert_eq!(disk["custom_buttons"][1], future);
+    }
+
+    #[test]
+    fn invalid_custom_buttons_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = [
+            ToyboxCustomButton {
+                commands: vec!["say hi\nstop".to_string()],
+                ..button("b1")
+            },
+            ToyboxCustomButton {
+                commands: vec!["say hi".to_string(); 11],
+                ..button("b1")
+            },
+            ToyboxCustomButton {
+                commands: vec!["a".repeat(MAX_COMMAND_LEN + 1)],
+                ..button("b1")
+            },
+            ToyboxCustomButton {
+                color: "#00ffff".to_string(),
+                ..button("b1")
+            },
+            // `custom:` + the id must fit a 64 character pin.
+            button(&"b".repeat(58)),
+            button("two words"),
+        ];
+        for entry in bad {
+            assert!(
+                update_server_toybox_schedules(
+                    dir.path(),
+                    ServerToyboxSchedulesPatch {
+                        custom_buttons: Some(vec![entry.clone()]),
+                        ..Default::default()
+                    },
+                )
+                .is_err(),
+                "{entry:?}"
+            );
+        }
+        assert!(!sidecar_path(dir.path()).exists());
+        // 57 characters still fit.
+        assert!(
+            update_server_toybox_schedules(
+                dir.path(),
+                ServerToyboxSchedulesPatch {
+                    custom_buttons: Some(vec![button(&"b".repeat(57))]),
+                    ..Default::default()
+                },
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_schedule_saved_before_the_players_condition_reads_as_off() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            sidecar_path(dir.path()),
+            json!({
+                "version": 1,
+                "schedules": [{
+                    "id": "s1",
+                    "enabled": true,
+                    "when": { "type": "interval", "every_minutes": 10 },
+                    "action": { "type": "backup" },
+                }],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let view = read_server_toybox_schedules(dir.path()).unwrap();
+        assert_eq!(view.unsupported, 0);
+        assert!(!view.schedules[0].only_when_players_online);
+    }
+
+    #[test]
+    fn random_fun_events_and_custom_button_actions_are_checked() {
+        let with_action = |action| ToyboxSchedule {
+            action,
+            ..daily_restart()
+        };
+        let ok = [
+            ToyboxScheduledAction::RandomFunEvent {
+                events: vec!["fireworks".to_string(), "launch".to_string()],
+            },
+            ToyboxScheduledAction::CustomButton {
+                button_id: "b1".to_string(),
+            },
+        ];
+        for action in ok {
+            assert_eq!(
+                check_schedule(&with_action(action.clone())),
+                Ok(()),
+                "{action:?}"
+            );
+        }
+        let bad = [
+            ToyboxScheduledAction::RandomFunEvent { events: Vec::new() },
+            ToyboxScheduledAction::RandomFunEvent {
+                events: vec!["confetti".to_string()],
+            },
+            ToyboxScheduledAction::CustomButton {
+                button_id: String::new(),
+            },
+        ];
+        for action in bad {
+            assert!(
+                check_schedule(&with_action(action.clone())).is_err(),
+                "{action:?}"
+            );
+        }
+        // A newer mserve's fun event makes the entry unsupported, not dropped.
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            sidecar_path(dir.path()),
+            json!({
+                "version": 1,
+                "schedules": [{
+                    "id": "s1",
+                    "when": { "type": "interval", "every_minutes": 10 },
+                    "action": { "type": "random-fun-event", "events": ["confetti"] },
+                }],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            read_server_toybox_schedules(dir.path())
+                .unwrap()
+                .unsupported,
+            1
+        );
     }
 
     #[test]

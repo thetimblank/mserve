@@ -74,7 +74,8 @@ src/app/
 │   │                     modpack.rs shares)
 │   ├── telemetry.rs      get_server_telemetry_history
 │   ├── toybox.rs         get/set_server_toybox: the Toybox data (pins) in .mserve-toybox.json;
-│   │                     get/set_server_toybox_schedules (announcements, timers, schedules),
+│   │                     get/set_server_toybox_schedules (announcements, timers, schedules,
+│   │                     custom buttons),
 │   │                     start_toybox_timer / cancel_toybox_countdown / get_toybox_countdowns
 │   ├── playit.rs         playit.gg account: get_playit_status, start_playit_claim, disconnect
 │   ├── upnp.rs           UPnP router forwarding: set/get_server_upnp, check_upnp (setup
@@ -115,11 +116,13 @@ src/app/
     ├── toybox.rs          .mserve-toybox.json sidecar (versioned, unknown keys kept on rewrite): the
     │                      Toybox's pinned actions; toybox/schedules.rs holds the announcements, countdown
     │                      timers and schedules (each entry read alone: one a newer mserve wrote is kept,
-    │                      not run), custom buttons in a later unit
+    │                      not run), toybox/custom_buttons.rs the custom buttons, stored the same way
     ├── toybox_scheduler.rs  runs those while the server is online: one thread per run, started by the
     │                      supervisor; timing.rs is the pure clock logic (repeats, daily times, DST, no
-    │                      backlog, countdown displays), text.rs the tellraw/title/bossbar builders.
-    │                      Emits toybox-timer-state
+    │                      backlog, countdown displays), text.rs the tellraw/title/bossbar builders,
+    │                      fun.rs the random fun events and buttons.rs a custom button's lines (both
+    │                      tested against src/lib/toybox/toybox-command-vectors.json, shared with the
+    │                      frontend). Emits toybox-timer-state
     ├── pending_settings.rs  .mserve-pending.json: settings saved while a JVM runs (mserve.json
     │                      keys, server.properties keys, a staged jar in .mserve-pending-jar),
     │                      applied before the next start reads its config; pending_settings/

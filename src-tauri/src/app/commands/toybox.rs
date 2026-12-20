@@ -1,6 +1,6 @@
 //! The Toybox tab's data (`.mserve-toybox.json`, see `support/toybox.rs`):
-//! which actions are pinned to the Overview, and the announcements, timers and
-//! schedules the Toybox scheduler runs. It is mserve's own bookkeeping, never
+//! which actions are pinned to the Overview, the announcements, timers and
+//! schedules the Toybox scheduler runs, and the custom buttons. It is mserve's own bookkeeping, never
 //! read by the server, so it saves while the server runs (no staging). The
 //! countdown commands drive the running scheduler (`support/toybox_scheduler.rs`).
 
@@ -34,7 +34,7 @@ pub(in crate::app) fn set_server_toybox(
     update_server_toybox(&directory_path, patch)
 }
 
-/// The server's announcements, countdown timers and schedules.
+/// The server's announcements, countdown timers, schedules and custom buttons.
 #[tauri::command]
 pub(in crate::app) fn get_server_toybox_schedules(
     directory: String,

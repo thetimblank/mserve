@@ -43,6 +43,7 @@ const stored = (over: Partial<ServerToyboxSchedules> = {}): ServerToyboxSchedule
 	announcements: [],
 	timers: [],
 	schedules: [],
+	customButtons: [],
 	unsupported: 0,
 	...over,
 });
@@ -217,5 +218,147 @@ describe('Toybox timers & schedules', () => {
 		});
 		renderTab(makeServer('offline'), '#timers');
 		expect(await screen.findByText('Could not read .mserve-toybox.json. Access is denied.')).toBeInTheDocument();
+	});
+});
+
+describe('Toybox schedules for players and fun', () => {
+	const funSchedule = {
+		id: 's1',
+		enabled: true,
+		when: { type: 'interval' as const, everyMinutes: 15 },
+		action: { type: 'random-fun-event' as const, events: ['fireworks' as const, 'launch' as const] },
+		onlyWhenPlayersOnline: true,
+	};
+
+	it('edits a random fun event and the players condition, saving as they change', async () => {
+		mockInvoke('get_server_toybox_schedules', () => stored({ schedules: [funSchedule] }));
+		mockInvoke('set_server_toybox_schedules', () => stored());
+		renderTab(makeServer('offline'), '#timers');
+
+		const card = await screen.findByRole('article', { name: 'Schedule 1' });
+		expect(within(card).getByLabelText('Fireworks')).toBeChecked();
+		expect(within(card).getByLabelText('Lightning storm')).not.toBeChecked();
+		expect(within(card).getByLabelText('Only when players are online')).toBeChecked();
+
+		fireEvent.click(within(card).getByLabelText('Mob drop'));
+		await waitFor(() => expect(calls('set_server_toybox_schedules')).toHaveLength(1));
+		expect(calls('set_server_toybox_schedules')[0]).toMatchObject({
+			patch: { schedules: [{ action: { type: 'random-fun-event', events: ['fireworks', 'mob-drop', 'launch'] } }] },
+		});
+
+		fireEvent.click(within(card).getByLabelText('Only when players are online'));
+		await waitFor(() => expect(calls('set_server_toybox_schedules')).toHaveLength(2));
+		expect(calls('set_server_toybox_schedules')[1]).toMatchObject({
+			patch: { schedules: [{ onlyWhenPlayersOnline: false }] },
+		});
+	});
+
+	it('keeps the last fun event of a random event on', async () => {
+		mockInvoke('get_server_toybox_schedules', () =>
+			stored({ schedules: [{ ...funSchedule, action: { type: 'random-fun-event', events: ['launch'] } }] }),
+		);
+		renderTab(makeServer('offline'), '#timers');
+		expect(await screen.findByLabelText('Launch')).toBeDisabled();
+	});
+
+	it('reads a schedule saved before the players condition as off', async () => {
+		mockInvoke('get_server_toybox_schedules', () =>
+			stored({ schedules: [{ id: 's1', enabled: true, when: { type: 'daily', time: '04:00' }, action: { type: 'backup' } }] }),
+		);
+		renderTab(makeServer('offline'), '#timers');
+		expect(await screen.findByLabelText('Only when players are online')).not.toBeChecked();
+	});
+});
+
+describe('Toybox custom buttons', () => {
+	const cake = {
+		id: 'b1',
+		name: 'Cake',
+		color: 'gold' as const,
+		commands: ['give {player} cake', '/say Enjoy'],
+		target: 'each' as const,
+		confirm: false,
+	};
+
+	it('adds and edits a button while the server is offline, saving as it changes', async () => {
+		mockInvoke('get_server_toybox_schedules', () => stored());
+		mockInvoke('set_server_toybox_schedules', () => stored());
+		renderTab(makeServer('offline'), '#custom-buttons');
+
+		fireEvent.click(await screen.findByRole('button', { name: 'Add button' }));
+		await waitFor(() => expect(calls('set_server_toybox_schedules')).toHaveLength(1));
+		expect(calls('set_server_toybox_schedules')[0]).toMatchObject({
+			patch: {
+				customButtons: [{ name: 'My button', color: 'aqua', commands: [''], target: 'none', confirm: false }],
+			},
+		});
+		const card = screen.getByRole('article', { name: 'Button My button' });
+		expect(within(card).getByText('Add a command first.')).toBeInTheDocument();
+
+		const command = within(card).getByLabelText('My button command 1');
+		command.focus();
+		fireEvent.change(command, { target: { value: 'say {player}' } });
+		fireEvent.blur(command);
+		await waitFor(() => expect(calls('set_server_toybox_schedules')).toHaveLength(2));
+		expect(calls('set_server_toybox_schedules')[1]).toMatchObject({
+			patch: { customButtons: [{ commands: ['say {player}'] }] },
+		});
+		// `{player}` with no player target can't run.
+		expect(within(card).getByText(/\{player\} needs a player target/)).toBeInTheDocument();
+		expect(within(card).getByRole('button', { name: 'Run My button' })).toBeDisabled();
+
+		fireEvent.click(within(card).getByRole('button', { name: 'Add command' }));
+		expect(within(card).getAllByRole('textbox', { name: /My button command/ })).toHaveLength(2);
+	});
+
+	it('pins a button to the Overview and unpins it when deleted', async () => {
+		mockInvoke('get_server_toybox', () => ({ pins: ['time-day'] }));
+		mockInvoke('get_server_toybox_schedules', () => stored({ customButtons: [cake] }));
+		mockInvoke('set_server_toybox_schedules', () => stored());
+		renderTab(makeServer('offline'), '#custom-buttons');
+
+		const card = await screen.findByRole('article', { name: 'Button Cake' });
+		const pin = within(card).getByRole('button', { name: 'Pin Cake to the Overview' });
+		await waitFor(() => expect(pin).toBeEnabled());
+		fireEvent.click(pin);
+		await waitFor(() =>
+			expect(calls('set_server_toybox')).toEqual([{ directory: DIR, patch: { pins: ['time-day', 'custom:b1'] } }]),
+		);
+
+		fireEvent.click(within(card).getByRole('button', { name: 'Delete button Cake' }));
+		await waitFor(() => expect(calls('set_server_toybox')).toHaveLength(2));
+		expect(calls('set_server_toybox')[1]).toEqual({ directory: DIR, patch: { pins: ['time-day'] } });
+		await waitFor(() => {
+			const saves = calls('set_server_toybox_schedules');
+			expect(saves[saves.length - 1]).toMatchObject({ patch: { customButtons: [] } });
+		});
+	});
+
+	it('runs a button for each online player in turn', async () => {
+		mockInvoke('get_server_toybox_schedules', () => stored({ customButtons: [cake] }));
+		mockInvoke('get_online_players', () => ({
+			online: 2,
+			max: 20,
+			players: [
+				{ name: 'Alex', isOp: false, isWhitelisted: true },
+				{ name: 'Steve', isOp: false, isWhitelisted: true },
+			],
+			banned: [],
+			ipBans: [],
+		}));
+		renderTab(makeServer('online'), '#custom-buttons');
+
+		const card = await screen.findByRole('article', { name: 'Button Cake' });
+		const run = within(card).getByRole('button', { name: 'Run Cake' });
+		await waitFor(() => expect(run).toBeEnabled());
+		fireEvent.click(run);
+		await waitFor(() =>
+			expect(calls('send_server_command')).toEqual([
+				{ directory: DIR, command: 'give Alex cake' },
+				{ directory: DIR, command: 'say Enjoy' },
+				{ directory: DIR, command: 'give Steve cake' },
+				{ directory: DIR, command: 'say Enjoy' },
+			]),
+		);
 	});
 });
