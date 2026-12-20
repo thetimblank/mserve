@@ -20,6 +20,7 @@ import {
 import type { OnlinePlayer } from '@/lib/player-actions';
 import {
 	getToyboxSectionUrl,
+	isToyboxFormAction,
 	resolveToyboxRunLabel,
 	type ToyboxAction,
 	type ToyboxLiveState,
@@ -31,7 +32,6 @@ import {
 	ToyboxToggle,
 	getChoiceInput,
 	getTextInput,
-	isFormAction,
 	type ToyboxRun,
 	type ToyboxSetToggle,
 } from './toybox-controls';
@@ -52,6 +52,8 @@ type WorldPanelProps = {
 	actions: readonly ToyboxAction[];
 	live: ToyboxLiveState;
 	disabled: boolean;
+	/** No one is online: the actions for everyone (`needsPlayersOnline`) are disabled. */
+	nobodyOnline: boolean;
 	onRun: ToyboxRun;
 	onSetToggle: ToyboxSetToggle;
 };
@@ -65,15 +67,17 @@ export const ToyboxWorldPanel: React.FC<WorldPanelProps> = ({
 	actions,
 	live,
 	disabled,
+	nobodyOnline,
 	onRun,
 	onSetToggle,
 }) => {
 	const context: Omit<ToyboxRunContext, 'values'> = { player: null, live };
 	const buttons = actions.filter(
-		(action) => action.kind !== 'toggle' && !getTextInput(action) && !isFormAction(action),
+		(action) => action.kind !== 'toggle' && !getTextInput(action) && !isToyboxFormAction(action),
 	);
 	const toggles = actions.filter((action) => action.kind === 'toggle');
 	const forms = actions.filter((action) => getTextInput(action));
+	const waitsForPlayers = nobodyOnline && buttons.some((action) => action.needsPlayersOnline);
 
 	return (
 		<div className='mt-auto flex flex-col gap-3 border-t-2 px-6 py-4 dark:border-background/60'>
@@ -87,9 +91,18 @@ export const ToyboxWorldPanel: React.FC<WorldPanelProps> = ({
 			{buttons.length > 0 && (
 				<div className='grid grid-cols-2 gap-2'>
 					{buttons.map((action) => (
-						<WorldButton key={action.id} action={action} context={context} disabled={disabled} onRun={onRun} />
+						<WorldButton
+							key={action.id}
+							action={action}
+							context={context}
+							disabled={disabled || (nobodyOnline && action.needsPlayersOnline === true)}
+							onRun={onRun}
+						/>
 					))}
 				</div>
+			)}
+			{waitsForPlayers && (
+				<p className='text-xs text-muted-foreground'>Actions for everyone work once someone is online.</p>
 			)}
 			{toggles.map(
 				(action) =>
@@ -174,7 +187,7 @@ type PlayerMenuProps = {
 export const ToyboxPlayerMenuItems: React.FC<PlayerMenuProps> = ({ serverId, player, actions, live, onRun }) => {
 	const context: ToyboxRunContext = { player, values: {}, live };
 	const shown = actions.filter(
-		(action) => !getTextInput(action) && !isFormAction(action) && !action.unavailableFor?.(player),
+		(action) => !getTextInput(action) && !isToyboxFormAction(action) && !action.unavailableFor?.(player),
 	);
 	const firstDestructive = shown.findIndex((action) => action.destructive);
 

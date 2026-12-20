@@ -1,13 +1,17 @@
 /**
- * The form of an action with several inputs (teleport, give item, effects):
- * one field per input and a run button that stays disabled until the command
- * can be built from the values. Used on the Toybox cards only.
+ * The form of an action with several inputs, or one input that isn't a single
+ * text field or choice (`isToyboxFormAction`): teleports, give item, effects,
+ * time of day, weather, the world border. One field per input and a run
+ * button that stays disabled until the command can be built from the values.
+ * A number can add a unit, a slider and presets (each runs at once). Used on
+ * the Toybox cards only.
  */
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Slider } from '@/components/ui/slider';
 import type { OnlinePlayer } from '@/lib/player-actions';
 import {
 	resolveToyboxRunLabel,
@@ -16,6 +20,7 @@ import {
 	type ToyboxRunContext,
 } from '@/lib/toybox/actions';
 import { meetsMinVersion, parseToyboxNumber } from '@/lib/toybox/commands';
+import { cn } from '@/lib/utils';
 import { ToyboxPlayerPicker, useDefaultPickedPlayer } from './toybox-player-picker';
 import type { ToyboxRun } from './toybox-controls';
 
@@ -24,9 +29,19 @@ const getInitialValues = (action: ToyboxCommandAction): Record<string, string> =
 	Object.fromEntries(
 		action.inputs.map((input) => [
 			input.id,
-			input.kind === 'number' ? input.defaultValue : input.kind === 'choice' ? (input.options[0]?.value ?? '') : '',
+			input.kind === 'number'
+				? (input.defaultValue ?? '')
+				: input.kind === 'choice'
+					? (input.options[0]?.value ?? '')
+					: '',
 		]),
 	);
+
+type NumberInput = Extract<ToyboxInput, { kind: 'number' }>;
+
+/** False for a value the number field can't take (a blank optional field is fine). */
+const isNumberValid = (input: NumberInput, value: string | undefined) =>
+	(input.optional === true && !value?.trim()) || parseToyboxNumber(value, input.rule) !== null;
 
 type PlayerFieldProps = {
 	id: string;
@@ -69,13 +84,13 @@ type Props = {
 	context: Omit<ToyboxRunContext, 'values'>;
 	/** The players online now, for player inputs. */
 	players: readonly OnlinePlayer[];
-	/** The server's Minecraft version, to offer only the suggestions that exist on it. */
-	version: string | null;
 	disabled: boolean;
 	onRun: ToyboxRun;
 };
 
-export const ToyboxInputForm: React.FC<Props> = ({ action, context, players, version, disabled, onRun }) => {
+export const ToyboxInputForm: React.FC<Props> = ({ action, context, players, disabled, onRun }) => {
+	// Only the suggestions that exist on the server's version are offered.
+	const version = context.live.version;
 	const formId = React.useId();
 	const [values, setValues] = React.useState(() => getInitialValues(action));
 	const runContext: ToyboxRunContext = { ...context, values };
@@ -122,17 +137,57 @@ export const ToyboxInputForm: React.FC<Props> = ({ action, context, players, ver
 						</SelectContent>
 					</Select>
 				);
-			case 'number':
+			case 'number': {
+				const numeric = parseToyboxNumber(value, input.rule);
 				return (
-					<Input
-						id={fieldId}
-						inputMode={input.rule.integer ? 'numeric' : 'decimal'}
-						value={value}
-						onChange={(event) => setValue(input.id, event.target.value)}
-						aria-invalid={parseToyboxNumber(value, input.rule) === null}
-						disabled={disabled}
-					/>
+					<>
+						{input.presets && (
+							<div role='group' aria-label={`${input.label} presets`} className='flex flex-wrap gap-2'>
+								{input.presets.map((preset) => (
+									<Button
+										key={preset.label}
+										type='button'
+										variant='secondary'
+										size='sm'
+										aria-label={`${input.label}: ${preset.label}`}
+										disabled={disabled}
+										onClick={() => {
+											const next = { ...values, [input.id]: String(preset.value) };
+											setValues(next);
+											void onRun(action, { ...context, values: next });
+										}}>
+										{preset.label}
+									</Button>
+								))}
+							</div>
+						)}
+						<div className='flex items-center gap-3'>
+							{input.sliderStep !== undefined && (
+								<Slider
+									aria-label={`${input.label} slider`}
+									min={input.rule.min}
+									max={input.rule.max}
+									step={input.sliderStep}
+									value={[numeric ?? input.rule.min]}
+									onValueChange={([next]) => setValue(input.id, String(next ?? input.rule.min))}
+									disabled={disabled}
+								/>
+							)}
+							<Input
+								id={fieldId}
+								inputMode={input.rule.integer ? 'numeric' : 'decimal'}
+								value={value}
+								placeholder={input.placeholder}
+								onChange={(event) => setValue(input.id, event.target.value)}
+								aria-invalid={!isNumberValid(input, value)}
+								disabled={disabled}
+								className={cn(input.sliderStep !== undefined && 'w-28 shrink-0')}
+							/>
+							{input.unit && <span className='shrink-0 text-xs text-muted-foreground'>{input.unit}</span>}
+						</div>
+					</>
 				);
+			}
 			case 'text': {
 				const suggestions = (input.suggestions ?? []).filter((entry) => meetsMinVersion(version, entry.minVersion ?? '0'));
 				return (
@@ -175,7 +230,7 @@ export const ToyboxInputForm: React.FC<Props> = ({ action, context, players, ver
 							{input.label}
 						</Label>
 						{renderField(input)}
-						{input.kind === 'number' && parseToyboxNumber(values[input.id], input.rule) === null && (
+						{input.kind === 'number' && !isNumberValid(input, values[input.id]) && (
 							<p className='text-xs text-muted-foreground'>
 								{input.rule.integer ? 'A whole number' : 'A number'} from {input.rule.min} to {input.rule.max}.
 							</p>
