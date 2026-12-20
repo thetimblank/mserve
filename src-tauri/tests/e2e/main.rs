@@ -20,6 +20,9 @@
 //!   * for the modded case — `MSERVE_E2E_CUSTOM_JAR` pointing at a Fabric/Forge
 //!     server jar (acquiring those needs an installer run, out of scope here).
 //!
+//! The seamless-wake case (`wake_relay.rs`) runs mserve's relay in front of a
+//! real Paper server and joins through it.
+//!
 //! Graceful degradation: a case with an unmet prerequisite (no JVM, no compatible
 //! release, a jar the host JVM is too old to run) prints a loud SKIP and passes —
 //! *unless* `MSERVE_E2E_REQUIRE=1`, which turns every skip into a hard failure so
@@ -84,11 +87,14 @@ macro_rules! online_or_skip {
     };
 }
 
+// After the macros, which it uses.
+mod wake_relay;
+
 /// Process-wide serialization: real servers contend for RAM, ports, RCON and the
 /// console, so exactly one case runs at a time even under multi-threaded cargo.
 /// Recovers from poisoning so one panicking case doesn't wedge the rest.
 static SERIAL: Mutex<()> = Mutex::new(());
-fn serial_guard() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn serial_guard() -> std::sync::MutexGuard<'static, ()> {
     SERIAL
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

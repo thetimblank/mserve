@@ -75,8 +75,8 @@ pub(super) use supervisor::*;
 pub(super) use telemetry::*;
 pub(super) use telemetry_store::*;
 pub(super) use wake_relay::{
-    AppRelayHooks, BACKEND_HOST, HOLD_TIMEOUT, ProxyProtocolKey, RelayOptions, RelayPhase,
-    WakeRelay, pick_internal_port, plan_server_files, restore_leftover_server_files,
+    AppRelayHooks, BACKEND_HOST, HOLD_TIMEOUT, ProxyProtocolKey, RelayHooks, RelayOptions,
+    RelayPhase, WakeRelay, pick_internal_port, plan_server_files, restore_leftover_server_files,
     restore_server_files, rewrite_server_files, user_values_in_copy, user_view_of_properties,
     wants_wake_relay,
 };
