@@ -5,7 +5,9 @@
  * an action is one entry here.
  *
  * - A **section** groups actions in the Toybox's left pane. A section that
- *   hasn't landed yet is `hidden`; the unit that fills it drops the flag.
+ *   hasn't landed yet is `hidden`; the unit that fills it drops the flag. A
+ *   section with `editors` also (or only) holds editors for saved Toybox data
+ *   (announcements, timers and schedules) instead of registry actions.
  * - An **action id** is stable: pins in `.mserve-toybox.json` store it, so
  *   never rename one (moving it to another section is fine).
  * - `needsPlayer` actions act on one online player. On the Overview they sit
@@ -23,6 +25,9 @@ import {
 	LogOut,
 	Megaphone,
 	MapPin,
+	MessageSquareText,
+	PanelBottom,
+	Presentation,
 	Navigation,
 	Shield,
 	Sparkles,
@@ -43,12 +48,18 @@ import {
 	GIVE_COUNT_RULE,
 	GIVE_ITEM_SUGGESTIONS,
 	HEIGHT_RULE,
+	ACTIONBAR_VERSION,
 	MODERN_COMMANDS_VERSION,
 	STATUS_EFFECTS,
+	TEXT_COLORS,
+	TITLE_VERSION,
 	XP_AMOUNT_RULE,
 	XP_UNITS,
+	buildActionbarCommand,
 	buildBanCommand,
 	buildBroadcastCommand,
+	buildColoredMessageCommand,
+	buildTitleCommands,
 	buildClearEffectsAllCommand,
 	buildClearInventoryCommand,
 	buildDeopCommand,
@@ -97,6 +108,8 @@ export type ToyboxSection = {
 	description: string;
 	/** Not built yet: left out of the Toybox until its unit lands. */
 	hidden?: boolean;
+	/** Holds editors for saved Toybox data (announcements, timers, schedules), besides any actions. */
+	editors?: boolean;
 };
 
 export const TOYBOX_GROUPS: readonly ToyboxGroup[] = [
@@ -111,8 +124,20 @@ export const TOYBOX_SECTIONS: readonly ToyboxSection[] = [
 	{ id: 'game-rules', group: 'world', title: 'Game rules', description: 'Rules that change how the game plays.' },
 	{ id: 'players', group: 'players', title: 'Players', description: 'Pick an online player and act on them.' },
 	{ id: 'everyone', group: 'players', title: 'Everyone', description: 'Act on every online player at once.' },
-	{ id: 'messages', group: 'events', title: 'Messages', description: 'Talk to everyone on the server.' },
-	{ id: 'timers', group: 'events', title: 'Timers & schedules', description: 'Countdowns and actions that run on a schedule.', hidden: true },
+	{
+		id: 'messages',
+		group: 'events',
+		title: 'Messages',
+		description: 'Talk to everyone on the server, now or on repeat.',
+		editors: true,
+	},
+	{
+		id: 'timers',
+		group: 'events',
+		title: 'Timers & schedules',
+		description: 'Countdowns and actions that run on a schedule.',
+		editors: true,
+	},
 	{ id: 'fun', group: 'events', title: 'Fun', description: 'Fireworks, lightning storms and other surprises.', hidden: true },
 	{ id: 'custom-buttons', group: 'yours', title: 'Custom buttons', description: 'Your own buttons that run commands.', hidden: true },
 ];
@@ -213,12 +238,12 @@ type ToyboxActionBase = {
 	unavailableFor?: (player: OnlinePlayer) => string | null;
 };
 
-/** Runs one console command built from the context. */
+/** Runs console commands built from the context: one, or several in order (a title and its subtitle). */
 export type ToyboxCommandAction = ToyboxActionBase & {
 	kind: 'command';
 	inputs: readonly ToyboxInput[];
 	/** `null` when the inputs can't make a safe command. */
-	build: (context: ToyboxRunContext) => string | null;
+	build: (context: ToyboxRunContext) => string | readonly string[] | null;
 	/** The toast once it was sent. */
 	describe: (context: ToyboxRunContext) => string;
 };
@@ -276,6 +301,8 @@ const gameModeInput: ToyboxInput = {
 
 const describeGameMode = (mode: string | undefined) => (isGameMode(mode) ? GAME_MODE_LABELS[mode] : mode);
 
+const colorInput: ToyboxInput = { kind: 'choice', id: 'color', label: 'Color', options: TEXT_COLORS };
+
 const UNBAN_HINT = 'Banned players are listed in the Overview players panel with an Unban button.';
 
 export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
@@ -306,6 +333,63 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		runLabel: () => 'Send',
 		build: (context) => buildBroadcastCommand(context.values.message),
 		describe: () => 'Message sent to everyone.',
+	},
+	{
+		id: 'message-color',
+		section: 'messages',
+		kind: 'command',
+		label: 'Message in color',
+		description: 'A chat message in the color you pick, without the [Server] tag.',
+		icon: MessageSquareText,
+		needsPlayer: false,
+		pinnable: false,
+		defaultPinned: false,
+		inputs: [
+			{ kind: 'text', id: 'message', label: 'Message', placeholder: 'Message everyone', maxLength: BROADCAST_MAX_LENGTH },
+			colorInput,
+		],
+		runLabel: () => 'Send',
+		build: (context) => buildColoredMessageCommand(context.values.message, context.values.color),
+		describe: () => 'Message sent to everyone.',
+	},
+	{
+		id: 'title',
+		section: 'messages',
+		kind: 'command',
+		label: 'Title',
+		description: "Big text across everyone's screen, with an optional subtitle under it.",
+		icon: Presentation,
+		needsPlayer: false,
+		minVersion: TITLE_VERSION,
+		pinnable: false,
+		defaultPinned: false,
+		inputs: [
+			{ kind: 'text', id: 'title', label: 'Title', placeholder: 'Welcome!', maxLength: BROADCAST_MAX_LENGTH },
+			{ kind: 'text', id: 'subtitle', label: 'Subtitle', placeholder: 'Optional', maxLength: BROADCAST_MAX_LENGTH },
+			colorInput,
+		],
+		runLabel: () => 'Show title',
+		build: (context) => buildTitleCommands(context.values.title, context.values.subtitle, context.values.color),
+		describe: () => 'Title shown to everyone.',
+	},
+	{
+		id: 'actionbar',
+		section: 'messages',
+		kind: 'command',
+		label: 'Action bar',
+		description: "A short line above everyone's hotbar for a few seconds.",
+		icon: PanelBottom,
+		needsPlayer: false,
+		minVersion: ACTIONBAR_VERSION,
+		pinnable: false,
+		defaultPinned: false,
+		inputs: [
+			{ kind: 'text', id: 'message', label: 'Text', placeholder: 'Event starts soon', maxLength: BROADCAST_MAX_LENGTH },
+			colorInput,
+		],
+		runLabel: () => 'Show',
+		build: (context) => buildActionbarCommand(context.values.message, context.values.color),
+		describe: () => "Shown above everyone's hotbar.",
 	},
 
 	// Players

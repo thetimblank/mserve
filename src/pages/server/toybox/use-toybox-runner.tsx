@@ -53,16 +53,17 @@ export const useToyboxRunner = ({ directory, onSent }: Args) => {
 		if (onSentRef.current) window.setTimeout(() => onSentRef.current?.(), REFRESH_AFTER_ACTION_MS);
 	}, []);
 
-	/** Sends one console command; `success` is the toast once it went out. */
+	/** Sends a console command (or several, in order); `success` is the toast once they went out. */
 	const sendCommand = React.useCallback(
-		async (command: string | null, success: string): Promise<boolean> => {
-			if (!command) {
+		async (command: string | readonly string[] | null, success: string): Promise<boolean> => {
+			const commands = typeof command === 'string' ? [command] : (command ?? []);
+			if (commands.length === 0 || commands.some((line) => !line)) {
 				toast.error(UNSAFE_ACTION_MESSAGE);
 				return false;
 			}
 			setIsSending(true);
 			try {
-				await invoke('send_server_command', { directory, command });
+				for (const line of commands) await invoke('send_server_command', { directory, command: line });
 				toast.success(success);
 				scheduleRefresh();
 				return true;

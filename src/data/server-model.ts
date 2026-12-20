@@ -46,7 +46,7 @@ export interface Server extends MserveJsonProps {
 		size?: number;
 		/** User-given label for manual backups. */
 		name?: string;
-		/** "manual" | "on_start" | "on_close" | "interval" | "pre_restore". */
+		/** "manual" | "on_start" | "on_close" | "interval" | "scheduled" | "pre_restore". */
 		reason?: string;
 		/** Locked backups are never removed by retention or storage limits. */
 		locked?: boolean;

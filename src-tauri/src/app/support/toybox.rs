@@ -1,6 +1,8 @@
 //! The `.mserve-toybox.json` sidecar next to `mserve.json`: the server's
-//! Toybox data. Today that is which actions are pinned to the Overview; later
-//! units add keys of their own (timers, schedules, custom buttons).
+//! Toybox data: which actions are pinned to the Overview (`pins`, here), and
+//! the recurring announcements, countdown timers and schedules the Toybox
+//! scheduler runs (`announcements`, `timers`, `schedules`, in `schedules.rs`).
+//! Later units add keys of their own (custom buttons).
 //!
 //! The file is versioned (`version`) and every key this build doesn't know is
 //! kept when the file is rewritten, so an older mserve never drops what a newer
@@ -9,6 +11,10 @@
 //!
 //! `pins` is absent until the user pins or unpins something: the frontend then
 //! uses its default pins, so new defaults reach servers that never changed them.
+
+mod schedules;
+
+pub(in crate::app) use schedules::*;
 
 use super::core::replace_file;
 use serde::{Deserialize, Serialize};
@@ -40,6 +46,14 @@ struct ToyboxFile {
     version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pins: Option<Vec<String>>,
+    /// Kept as raw entries: `schedules.rs` reads each one, so an entry a newer
+    /// mserve wrote (a new action type) is skipped and kept, not the whole file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    announcements: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timers: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    schedules: Option<Vec<Value>>,
     #[serde(flatten)]
     other: Map<String, Value>,
 }
@@ -140,7 +154,21 @@ pub(in crate::app) fn update_server_toybox(
     patch: ServerToyboxPatch,
 ) -> Result<ServerToybox, String> {
     let pins = patch.pins.map(normalize_pins).transpose()?;
+    let file = edit_toybox_file(directory, |file| {
+        if let Some(pins) = pins {
+            file.pins = Some(pins);
+        }
+    })?;
+    Ok(to_view(&file))
+}
 
+/// Reads the sidecar, applies `edit` and writes it back, under the lock. A
+/// sidecar that isn't valid JSON is set aside first; one that can't be read is
+/// left alone and the save fails.
+fn edit_toybox_file(
+    directory: &Path,
+    edit: impl FnOnce(&mut ToyboxFile),
+) -> Result<ToyboxFile, String> {
     let _guard = TOYBOX_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -155,16 +183,14 @@ pub(in crate::app) fn update_server_toybox(
         }
     };
 
-    if let Some(pins) = pins {
-        file.pins = Some(pins);
-    }
+    edit(&mut file);
     // Never lower the version a newer mserve wrote.
     file.version = file.version.max(TOYBOX_SCHEMA_VERSION);
 
     let bytes = serde_json::to_vec_pretty(&file).map_err(|err| err.to_string())?;
     replace_file(&sidecar_path(directory), &bytes)
         .map_err(|err| format!("Could not save {TOYBOX_FILE}. {err}"))?;
-    Ok(to_view(&file))
+    Ok(file)
 }
 
 #[cfg(test)]
