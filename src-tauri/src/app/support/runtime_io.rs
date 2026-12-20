@@ -132,10 +132,8 @@ pub(in crate::app) fn stop_request(runtime: &ServerRuntime) -> Option<StopReques
 /// the process gone synchronously before touching the files. The runtime must
 /// already be out of the `processes` map (this blocks for up to ~5s).
 pub(in crate::app) fn terminate_runtime(runtime: &mut ServerRuntime) -> Result<(), String> {
-    // Release a sleeping server's wake listener so its port is freed.
-    if let Some(flag) = runtime.sleep_stop.take() {
-        flag.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
+    // Release a sleeping server's wake listener (or relay) so its port is freed.
+    runtime.release_port_holders();
     runtime.stop_public_access();
 
     if let Some(stop) = stop_request(runtime) {

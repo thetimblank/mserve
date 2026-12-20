@@ -1,13 +1,14 @@
 //! Minimal Minecraft Java-edition protocol codec shared by the Server-List-Ping
-//! telemetry probe and the sleep-mode wake listener. Only the handful of packets
-//! those two need are implemented: VarInt/String framing, the client handshake,
-//! the status response, and a login disconnect.
+//! telemetry probe, the sleep-mode wake listener and the seamless-wake relay.
+//! Only the handful of packets those need are implemented: VarInt/String
+//! framing, the client handshake, the status response, a login disconnect, and
+//! the PROXY protocol v2 header the relay puts in front of a connection.
 //!
 //! std-only (no async, no external crates) so it compiles identically on Windows
 //! and Linux.
 
 use std::io::Read;
-use std::net::TcpStream;
+use std::net::{IpAddr, SocketAddr, TcpStream};
 
 /// Encodes a Minecraft protocol VarInt.
 pub(in crate::app) fn encode_varint(value: i32) -> Vec<u8> {
@@ -119,6 +120,9 @@ pub(in crate::app) struct Handshake {
     pub next_state: i32,
 }
 
+/// Largest handshake frame accepted (the address is at most 255 characters).
+pub(in crate::app) const MAX_HANDSHAKE_LENGTH: usize = 1024;
+
 /// Reads one length-prefixed handshake packet from a freshly-accepted client.
 /// Layout: [len][packetId=0x00][protocolVersion VarInt][serverAddress String]
 /// [serverPort u16][nextState VarInt].
@@ -127,7 +131,7 @@ pub(in crate::app) fn read_handshake(stream: &mut TcpStream) -> Result<Handshake
     let packet_length =
         usize::try_from(packet_length).map_err(|_| "Invalid handshake length.".to_string())?;
     // Guard against a hostile/oversized frame.
-    if packet_length == 0 || packet_length > 1024 {
+    if packet_length == 0 || packet_length > MAX_HANDSHAKE_LENGTH {
         return Err("Unexpected handshake packet size.".to_string());
     }
 
@@ -135,18 +139,22 @@ pub(in crate::app) fn read_handshake(stream: &mut TcpStream) -> Result<Handshake
     stream
         .read_exact(&mut packet)
         .map_err(|err| err.to_string())?;
+    parse_handshake(&packet)
+}
 
+/// Parses the body of a handshake packet (the frame without its length prefix).
+pub(in crate::app) fn parse_handshake(packet: &[u8]) -> Result<Handshake, String> {
     let mut cursor = 0_usize;
-    let packet_id = read_varint_from_slice(&packet, &mut cursor)?;
+    let packet_id = read_varint_from_slice(packet, &mut cursor)?;
     if packet_id != 0x00 {
         return Err(format!("Unexpected handshake packet id: {packet_id}."));
     }
 
-    let protocol_version = read_varint_from_slice(&packet, &mut cursor)?;
-    let _server_address = read_string_from_slice(&packet, &mut cursor)?;
+    let protocol_version = read_varint_from_slice(packet, &mut cursor)?;
+    let _server_address = read_string_from_slice(packet, &mut cursor)?;
     // Server port: two big-endian bytes we don't need but must skip.
     cursor = cursor.saturating_add(2);
-    let next_state = read_varint_from_slice(&packet, &mut cursor)?;
+    let next_state = read_varint_from_slice(packet, &mut cursor)?;
 
     Ok(Handshake {
         protocol_version,
@@ -169,8 +177,19 @@ pub(in crate::app) fn build_status_response_json(
     protocol_version: i32,
     favicon: Option<&str>,
 ) -> String {
+    build_named_status_response_json("Sleeping", motd, protocol_version, favicon)
+}
+
+/// [`build_status_response_json`] with another version name, for a server
+/// that is waking up rather than asleep.
+pub(in crate::app) fn build_named_status_response_json(
+    version_name: &str,
+    motd: &str,
+    protocol_version: i32,
+    favicon: Option<&str>,
+) -> String {
     let mut response = serde_json::json!({
-        "version": { "name": "Sleeping", "protocol": protocol_version },
+        "version": { "name": version_name, "protocol": protocol_version },
         "players": { "online": 0, "max": 0, "sample": [] },
         "description": { "text": motd.replace('\n', "§r\n") },
     });
@@ -196,9 +215,71 @@ pub(in crate::app) fn build_login_disconnect_packet(message: &str) -> Vec<u8> {
     with_packet_length(&payload)
 }
 
+/// The PROXY protocol v2 signature every header starts with.
+const PROXY_V2_SIGNATURE: [u8; 12] = [
+    0x0D, 0x0A, 0x0D, 0x0A, 0x00, 0x0D, 0x0A, 0x51, 0x55, 0x49, 0x54, 0x0A,
+];
+
+/// A PROXY protocol v2 header for a TCP connection that `source` (the player)
+/// opened to `destination` (the address it reached). A server with
+/// `proxy-protocol` on takes the player's address from it, so bans by IP and
+/// the logs see the player rather than the relay. An IPv4-mapped address (from a
+/// dual-stack socket) is sent as the IPv4 address it is, so a ban by IP matches.
+/// A mixed pair is sent as IPv6, with the IPv4 side mapped.
+pub(in crate::app) fn proxy_v2_header(source: SocketAddr, destination: SocketAddr) -> Vec<u8> {
+    let mut header = PROXY_V2_SIGNATURE.to_vec();
+    header.push(0x21); // version 2, PROXY command
+    match (source.ip().to_canonical(), destination.ip().to_canonical()) {
+        (IpAddr::V4(from), IpAddr::V4(to)) => {
+            header.push(0x11); // TCP over IPv4
+            header.extend_from_slice(&12_u16.to_be_bytes());
+            header.extend_from_slice(&from.octets());
+            header.extend_from_slice(&to.octets());
+        }
+        (from, to) => {
+            let v6 = |ip: IpAddr| match ip {
+                IpAddr::V4(v4) => v4.to_ipv6_mapped(),
+                IpAddr::V6(v6) => v6,
+            };
+            header.push(0x21); // TCP over IPv6
+            header.extend_from_slice(&36_u16.to_be_bytes());
+            header.extend_from_slice(&v6(from).octets());
+            header.extend_from_slice(&v6(to).octets());
+        }
+    }
+    header.extend_from_slice(&source.port().to_be_bytes());
+    header.extend_from_slice(&destination.port().to_be_bytes());
+    header
+}
+
+/// A PROXY protocol v2 header with the LOCAL command: a connection the proxy
+/// opened itself (mserve's own status pings). Paper accepts it and keeps the
+/// socket's own address; without any header it drops the connection.
+pub(in crate::app) fn proxy_v2_local_header() -> Vec<u8> {
+    let mut header = PROXY_V2_SIGNATURE.to_vec();
+    header.extend_from_slice(&[0x20, 0x00, 0x00, 0x00]); // v2 LOCAL, UNSPEC, no addresses
+    header
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mapped_ipv4_player_is_sent_as_ipv4() {
+        let mapped = |ip: [u8; 4], port| {
+            SocketAddr::new(
+                IpAddr::V6(std::net::Ipv4Addr::from(ip).to_ipv6_mapped()),
+                port,
+            )
+        };
+        let header = proxy_v2_header(
+            mapped([203, 0, 113, 7], 51000),
+            mapped([10, 0, 0, 2], 25565),
+        );
+        assert_eq!(header[13], 0x11);
+        assert_eq!(&header[16..20], &[203, 0, 113, 7]);
+    }
 
     #[test]
     fn encode_varint_matches_known_values() {
@@ -311,5 +392,55 @@ mod tests {
         let body = read_string_from_slice(&packet, &mut cursor).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(parsed["text"], "Waking up, rejoin soon");
+    }
+
+    #[test]
+    fn a_handshake_body_parses_without_a_socket() {
+        let mut payload = encode_varint(0x00);
+        payload.extend_from_slice(&encode_varint(767));
+        payload.extend_from_slice(&encode_string("play.example.net"));
+        payload.extend_from_slice(&25565_u16.to_be_bytes());
+        payload.extend_from_slice(&encode_varint(2));
+        let handshake = parse_handshake(&payload).unwrap();
+        assert_eq!(handshake.protocol_version, 767);
+        assert_eq!(handshake.next_state, 2);
+
+        payload[0] = 0x01;
+        assert!(parse_handshake(&payload).is_err());
+    }
+
+    #[test]
+    fn a_proxy_v2_header_carries_both_ipv4_addresses() {
+        let source: SocketAddr = "203.0.113.7:50123".parse().unwrap();
+        let destination: SocketAddr = "192.168.1.10:25565".parse().unwrap();
+        let header = proxy_v2_header(source, destination);
+        assert_eq!(&header[..12], &PROXY_V2_SIGNATURE);
+        assert_eq!(header[12], 0x21);
+        assert_eq!(header[13], 0x11);
+        assert_eq!(u16::from_be_bytes([header[14], header[15]]), 12);
+        assert_eq!(&header[16..20], &[203, 0, 113, 7]);
+        assert_eq!(&header[20..24], &[192, 168, 1, 10]);
+        assert_eq!(u16::from_be_bytes([header[24], header[25]]), 50123);
+        assert_eq!(u16::from_be_bytes([header[26], header[27]]), 25565);
+        assert_eq!(header.len(), 28);
+    }
+
+    #[test]
+    fn a_mixed_family_proxy_v2_header_is_sent_as_ipv6() {
+        let source: SocketAddr = "[2001:db8::1]:40000".parse().unwrap();
+        let destination: SocketAddr = "10.0.0.2:25565".parse().unwrap();
+        let header = proxy_v2_header(source, destination);
+        assert_eq!(header[13], 0x21);
+        assert_eq!(u16::from_be_bytes([header[14], header[15]]), 36);
+        assert_eq!(header.len(), 16 + 36);
+        // The IPv4 side is mapped (::ffff:10.0.0.2).
+        assert_eq!(&header[32 + 10..32 + 16], &[0xFF, 0xFF, 10, 0, 0, 2]);
+    }
+
+    #[test]
+    fn a_local_proxy_v2_header_has_no_addresses() {
+        let header = proxy_v2_local_header();
+        assert_eq!(&header[..12], &PROXY_V2_SIGNATURE);
+        assert_eq!(&header[12..], &[0x20, 0x00, 0x00, 0x00]);
     }
 }

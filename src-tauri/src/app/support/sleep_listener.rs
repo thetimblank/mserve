@@ -8,6 +8,9 @@
 //! join in the meantime get the same message instead of "Connection refused". The
 //! start lets go of it (see `WakeHandoff`) right before spawning Java.
 //!
+//! A server with seamless wake on gets the wake relay (`wake_relay.rs`) instead,
+//! which reuses the wake, the kick message and the sleeping status from here.
+//!
 //! std sockets only (no async) so it builds identically on Windows and Linux.
 
 use super::super::commands::server_icon_favicon;
@@ -62,7 +65,7 @@ const CLOSE_WAIT_SLICE: Duration = Duration::from_millis(100);
 const MAX_DRAIN_BYTES: usize = 16 * 1024;
 
 /// Message shown to a joining player while the server boots.
-fn wake_message(estimate_secs: u32) -> String {
+pub(in crate::app) fn wake_message(estimate_secs: u32) -> String {
     format!("§eWaking the server up…\n§7Rejoin in about {estimate_secs} seconds.")
 }
 
@@ -121,7 +124,7 @@ impl SleepListenerParams {
     /// before pressing Sleep, is what players see) and the favicon from
     /// `server-icon.png`. A file that can't be read leaves the old MOTD and no
     /// favicon.
-    fn refresh_from_disk(&mut self) {
+    pub(in crate::app) fn refresh_from_disk(&mut self) {
         if let Some(settings) = SleepSettings::load(&self.directory) {
             self.motd = settings.motd;
         }
@@ -168,7 +171,7 @@ pub(in crate::app) fn wait_for_listener_exit(shutdown: &Arc<AtomicBool>, timeout
 }
 
 /// Binds LAN-wide by default, or to `server-ip` when the server pins one.
-pub(super) fn resolve_bind_host(directory: &Path) -> String {
+pub(in crate::app) fn resolve_bind_host(directory: &Path) -> String {
     read_property(directory, "server-ip").unwrap_or_else(|| "0.0.0.0".to_string())
 }
 
@@ -278,7 +281,7 @@ fn still_sleeping(processes: &Processes, key: &str, generation: u64) -> bool {
 /// Persists one `sleeping` telemetry sample (process down, port held) so the
 /// availability chart can render sleep as its own state. Best-effort; a stable
 /// `server_id` is required (empty ids are skipped by the store).
-fn record_sleeping_sample(server_id: &str) {
+pub(in crate::app) fn record_sleeping_sample(server_id: &str) {
     telemetry_store::insert_sample(
         server_id,
         &TelemetrySample {
@@ -435,6 +438,32 @@ fn echo_ping(stream: &mut TcpStream) {
     }
 }
 
+/// The wake relay's join hook: starts a sleeping server (on its own thread),
+/// unless a start has taken it over already.
+pub(in crate::app) fn wake_sleeping_server(
+    processes: &Processes,
+    app: &tauri::AppHandle,
+    key: &str,
+) {
+    let params = processes.lock().ok().and_then(|guard| {
+        let runtime = guard.get(key)?;
+        matches!(runtime.state, LifecycleState::Sleeping).then(|| SleepListenerParams {
+            key: key.to_string(),
+            directory: runtime.directory.clone(),
+            server_id: runtime.server_id.clone(),
+            server_port: runtime.server_port,
+            motd: runtime.sleep_motd.clone(),
+            favicon: None,
+            java_executable: runtime.java_executable.clone(),
+            generation: runtime.generation,
+        })
+    });
+    if let Some(params) = params {
+        let (processes, app) = (processes.clone(), app.clone());
+        std::thread::spawn(move || wake_server(&processes, &app, &params));
+    }
+}
+
 /// Starts the real server, on its own thread while the listener keeps serving.
 /// The start takes over this listener's shutdown flag from the sleeping entry
 /// and flips it once it is ready to spawn Java (then waits for the port to free).
@@ -455,11 +484,10 @@ fn wake_server(processes: &Processes, app: &tauri::AppHandle, params: &SleepList
         // runtime: when a concurrent start (e.g. the user clicking Start) won the
         // race, the error is "already running" and that runtime must survive.
         if let Some(mut removed) = remove_if_current(processes, &params.key, params.generation) {
-            // Stop this listener too: other holders of the flag may outlive the
-            // entry, and a listener left running would keep kicking players.
-            if let Some(flag) = removed.sleep_stop.take() {
-                flag.store(true, Ordering::Relaxed);
-            }
+            // Stop this listener (or relay) too: other holders of the flag may
+            // outlive the entry, and a listener left running would keep kicking
+            // players.
+            removed.release_port_holders();
             removed.stop_public_access();
         }
         let replaced = processes

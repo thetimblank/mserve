@@ -1,8 +1,8 @@
 //! Server List Ping: whether the port answers, players, version and MOTD.
 
 use crate::app::support::mc_protocol::{
-    encode_varint, read_string_from_slice, read_varint_from_slice, read_varint_from_stream,
-    with_packet_length,
+    encode_varint, proxy_v2_local_header, read_string_from_slice, read_varint_from_slice,
+    read_varint_from_stream, with_packet_length,
 };
 use serde_json::Value;
 use std::io::{Read, Write};
@@ -44,10 +44,14 @@ fn status_packet_length(declared: i32) -> Result<usize, String> {
     usize::try_from(declared).map_err(|_| "Invalid packet length.".to_string())
 }
 
-pub(in crate::app) fn collect_status_ping(
+/// A Server List Ping of `host:port`. With `proxy_protocol` (a server behind
+/// mserve's wake relay) the ping opens with a PROXY v2 LOCAL header, which a
+/// Paper server with `proxy-protocol` on needs on every connection.
+pub(in crate::app) fn collect_status_ping_via(
     host: &str,
     port: u16,
     timeout: Duration,
+    proxy_protocol: bool,
 ) -> StatusPingResult {
     let query = || -> Result<StatusPingResult, String> {
         let address = format!("{host}:{port}");
@@ -65,6 +69,12 @@ pub(in crate::app) fn collect_status_ping(
         stream
             .set_write_timeout(Some(timeout))
             .map_err(|err| err.to_string())?;
+
+        if proxy_protocol {
+            stream
+                .write_all(&proxy_v2_local_header())
+                .map_err(|err| err.to_string())?;
+        }
 
         let host_bytes = host.as_bytes();
 

@@ -68,6 +68,8 @@ fn runtime(directory: &str, generation: u64, state: LifecycleState) -> ServerRun
         upnp_stop: None,
         upnp_address: None,
         upnp_error: None,
+        internal_port: None,
+        wake_relay: None,
     }
 }
 

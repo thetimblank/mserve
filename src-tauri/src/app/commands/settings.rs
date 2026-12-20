@@ -1,4 +1,5 @@
 mod pending;
+mod seamless_wake;
 
 use super::super::support::{
     DEFAULT_SLEEP_MOTD, copy_pending_jar, disable_rcon, home_dir, is_rcon_managed,
@@ -20,6 +21,7 @@ use std::path::{Path, PathBuf};
 use tauri::State;
 
 pub(in crate::app) use pending::*;
+pub(in crate::app) use seamless_wake::*;
 
 /// The mserve.json keys the settings form stages while a JVM runs: the ones a
 /// run reads at launch. The backup and sleep fields aren't among them: their
