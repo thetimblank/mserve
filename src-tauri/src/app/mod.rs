@@ -1,6 +1,8 @@
 mod commands;
 mod config_types;
 mod content_types;
+#[doc(hidden)]
+pub mod e2e_support;
 mod provider_types;
 mod runtime_types;
 mod support;

@@ -64,7 +64,47 @@ drives sleep mode's idle check), CPU and RAM (`sysinfo`), the console of a serve
 mserve started (stdin), and backups.
 
 Security: the server binds RCON like its game port (`server-ip`, or all interfaces),
-so it is reachable on the LAN and protected only by the password.
+so it is reachable on the LAN and protected only by the password. During a run
+behind the seamless-wake relay (below) the server, RCON included, listens on
+`127.0.0.1` only, and mserve connects there.
+
+## Seamless wake (opt-in)
+
+Settings > Sleep mode > **Seamless wake** (mserve.json `seamless_wake`, off by
+default). Without it, a player who joins a sleeping server gets "the server is
+waking up, rejoin in about N seconds". With it, the join waits on the loading
+screen while the server starts and then lands in the world.
+
+How it works (`src-tauri/src/app/support/wake_relay.rs`):
+
+- mserve holds the server's public port for the whole run, not only while it
+  sleeps. The server listens on `127.0.0.1` on an internal port with Paper's
+  `proxies.proxy-protocol: true` (`settings.proxy-protocol` in paper.yml before
+  1.19), and mserve relays every connection to it.
+- Each relayed connection starts with a PROXY protocol v2 header carrying the
+  player's address, so `ban-ip`, IP bans and the logs see the real IP.
+- A join while asleep wakes the server. Its handshake and login are held and
+  replayed once the server answers a status ping. Pings meanwhile show
+  "Waking up... about N s".
+- At start mserve writes `server-port` (the internal port), `server-ip=127.0.0.1`
+  and proxy-protocol. It records your values in `.mserve-wake-relay.json` first
+  and puts them back when the run ends or goes to sleep, at the next start or
+  app launch after a crash, and when the setting is turned off. mserve.json and
+  the editors keep showing the public port.
+
+Limits:
+
+- Only Paper, Purpur and Folia (1.18.2 or newer), and not for a server in a
+  network. A server behind Velocity or BungeeCord forwarding, with
+  proxy-protocol already on, or with launch flags that set its port, address
+  or config files, starts without the relay and says why in the console.
+- If the server takes longer than about 25 seconds to start, the held player
+  gets the usual "rejoin in about N seconds" message.
+- All game traffic goes through mserve while the server runs. If mserve closes,
+  the server stops with it.
+- Only the game port is relayed: during a relayed run RCON and query (UDP)
+  answer on `127.0.0.1` only.
+- Changing the setting takes effect on the next start.
 
 ## Roadmap
 
