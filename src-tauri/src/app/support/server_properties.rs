@@ -35,9 +35,14 @@ fn properties_path(directory: &Path) -> PathBuf {
 
 /// Reads a single non-empty property value from `server.properties`, without
 /// the whitespace around it. Minecraft does keep that whitespace (`25570 ` is no
-/// number to it), but mserve deliberately tolerates it.
+/// number to it), but mserve deliberately tolerates it. During a run behind the
+/// seamless-wake relay this is the user's value, not the loopback address and
+/// internal port mserve wrote for the run.
 pub(in crate::app) fn read_property(directory: &Path, key: &str) -> Option<String> {
-    let value = read_untrimmed_property(directory, key)?;
+    let bytes = fs::read(properties_path(directory)).ok()?;
+    let (text, _) = decode_properties(&bytes).ok()?;
+    let text = super::user_view_of_properties(directory, &text);
+    let value = property_value(&text, key)?;
     Some(value.trim().to_string()).filter(|value| !value.is_empty())
 }
 

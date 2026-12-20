@@ -3,6 +3,7 @@ mod force_kill;
 mod heap;
 mod ip_bans;
 mod launch_args;
+mod relay_start;
 mod reservation;
 mod snapshot;
 mod start;

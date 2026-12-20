@@ -10,7 +10,7 @@ mod test_support;
 use super::super::support::{
     PlayerList, decode_properties, encode_properties_like_file, file_read_error, file_write_error,
     keep_managed_properties, keep_rcon_credentials, not_utf8_text_error, read_pending_settings,
-    replace_file, server_key, update_pending_settings, with_properties,
+    replace_file, server_key, update_pending_settings, user_view_of_properties, with_properties,
 };
 use super::super::{Deserialize, RuntimeState, Serialize, ServerRuntime};
 use super::{
@@ -140,7 +140,12 @@ pub(in crate::app) fn read_managed_server_config_file(
     // server.properties may be ISO-8859-1, which Minecraft reads too; the
     // other files are read as UTF-8 by the server.
     let content = if file_name == SERVER_PROPERTIES_FILE_NAME {
-        let text = decode_properties(&bytes)?.0;
+        // During a seamless-wake run, the user's port and server-ip rather than
+        // the relay's internal ones.
+        let text = user_view_of_properties(
+            file_path.parent().unwrap_or(Path::new(".")),
+            &decode_properties(&bytes)?.0,
+        );
         // The editors show the values that apply on the next start.
         match file_path.parent().map(read_pending_settings) {
             Some(Ok(pending)) => with_properties(&text, &pending.property_updates()),
@@ -220,7 +225,9 @@ fn stage_server_properties_text(
     loaded: Option<&str>,
 ) -> Result<ManagedConfigFileContent, String> {
     let directory = file_path.parent().unwrap_or(Path::new("."));
-    let current = read_current_properties(file_path)?;
+    // Compared with what the editor showed: the user's port and server-ip, not
+    // a seamless-wake run's.
+    let current = user_view_of_properties(directory, &read_current_properties(file_path)?);
     let (content, mut warning) = keep_mserve_rcon_keys(directory, &current, loaded, content);
     let (removed, pending) = update_pending_settings(directory, |pending| {
         Ok(pending.stage_properties_text(&current, loaded, &content))

@@ -11,12 +11,10 @@ use crate::app::{LifecycleState, RuntimeState, ServerRuntime, ServerRuntimeState
 use std::time::{Duration, Instant};
 use tauri::{Emitter, State};
 
-/// Signals a sleeping server's wake listener to shut down (releasing the port).
-/// No-op for a server that isn't sleeping.
+/// Signals a sleeping server's wake listener (or a relayed server's wake relay)
+/// to shut down, releasing the port. No-op for a server that has neither.
 pub(super) fn stop_sleep_listener(runtime: &mut ServerRuntime) {
-    if let Some(flag) = runtime.sleep_stop.take() {
-        flag.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
+    runtime.release_port_holders();
 }
 
 /// Tears down a sleeping server's wake listener and the tunnel agent that kept

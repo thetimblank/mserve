@@ -3,7 +3,7 @@
 use super::start::default_sleep_motd;
 use super::{Processes, provider_is_proxy, resolve_server_id, shutdown_commands_for};
 use crate::app::support::{
-    ALL_INTERFACES, infer_provider_version, offline_state_event, remove_if_current,
+    ALL_INTERFACES, WakeRelay, infer_provider_version, offline_state_event, remove_if_current,
     wait_for_listener_exit,
 };
 use crate::app::{LifecycleState, RuntimeServerConfig, ServerRuntime, TpsCommandState};
@@ -63,6 +63,8 @@ pub(in crate::app) fn new_runtime(
         upnp_stop: None,
         upnp_address: None,
         upnp_error: None,
+        internal_port: None,
+        wake_relay: None,
     }
 }
 
@@ -117,17 +119,63 @@ pub(super) fn check_start_over_existing(
 /// client it is still serving (the handshake and Login Start reads time out).
 const LISTENER_EXIT_WAIT: Duration = Duration::from_secs(6);
 
-/// What kept a sleeping server reachable while it napped: the wake listener on
-/// its port, the playit agent and the UPnP forward. A start that replaces the
-/// sleeping entry takes them over, so they keep working through its prepare
-/// step, and lets go of them right before it spawns Java. Dropping the handoff
-/// lets go too, so a start that fails earlier never leaves the port held.
+/// What kept a sleeping server reachable while it napped: the wake listener (or
+/// the seamless-wake relay) on its port, the playit agent and the UPnP forward.
+/// A start that replaces the sleeping entry takes them over, so they keep
+/// working through its prepare step, and lets go of them right before it spawns
+/// Java, unless the new run keeps the relay (see [`WakeHandoff::keep_relay`]).
+/// Dropping the handoff lets go too, so a start that fails earlier never leaves
+/// the port held.
 pub(super) struct WakeHandoff {
     /// The port the wake listener holds.
     pub(super) port: u16,
     listener_stop: Option<Arc<AtomicBool>>,
+    relay: Option<WakeRelay>,
+    access: PublicAccess,
+}
+
+/// The playit agent and UPnP forward of a run, moving to the next one.
+/// Dropped, they are stopped.
+#[derive(Default)]
+pub(super) struct PublicAccess {
     playit_stop: Option<CancellationToken>,
+    tunnel_address: Option<String>,
     upnp_stop: Option<CancellationToken>,
+    upnp_address: Option<String>,
+}
+
+impl PublicAccess {
+    pub(super) fn has_tunnel(&self) -> bool {
+        self.playit_stop.is_some()
+    }
+
+    /// Only a forward the router already granted moves on. One still being
+    /// claimed reports to the old run, so the new run asks again instead.
+    pub(super) fn has_upnp(&self) -> bool {
+        self.upnp_stop.is_some() && self.upnp_address.is_some()
+    }
+
+    /// Hands them to the new run's runtime. A forward still being claimed is
+    /// stopped (when this is dropped) rather than handed over.
+    pub(super) fn attach(mut self, runtime: &mut ServerRuntime) {
+        runtime.playit_stop = self.playit_stop.take();
+        runtime.tunnel_address = self.tunnel_address.take();
+        if self.has_upnp() {
+            runtime.upnp_stop = self.upnp_stop.take();
+            runtime.upnp_address = self.upnp_address.take();
+        }
+    }
+}
+
+impl Drop for PublicAccess {
+    fn drop(&mut self) {
+        if let Some(stop) = self.playit_stop.take() {
+            stop.cancel();
+        }
+        if let Some(stop) = self.upnp_stop.take() {
+            stop.cancel();
+        }
+    }
 }
 
 impl WakeHandoff {
@@ -135,17 +183,44 @@ impl WakeHandoff {
         WakeHandoff {
             port,
             listener_stop: runtime.sleep_stop.take(),
-            playit_stop: runtime.playit_stop.take(),
-            upnp_stop: runtime.upnp_stop.take(),
+            relay: runtime.wake_relay.take(),
+            access: PublicAccess {
+                playit_stop: runtime.playit_stop.take(),
+                tunnel_address: runtime.tunnel_address.take(),
+                upnp_stop: runtime.upnp_stop.take(),
+                upnp_address: runtime.upnp_address.take(),
+            },
         }
     }
 
-    /// Stops the wake listener and waits (bounded) until it has closed its
-    /// socket, then stops the old run's tunnel and router forward.
+    /// The sleeping run's relay, with its tunnel and router forward, for a new
+    /// run that relays the same public port: a join it holds is then let in
+    /// instead of dropped. `None` when the relay holds another port or address.
+    pub(super) fn keep_relay(
+        &mut self,
+        bind_host: &str,
+        port: u16,
+    ) -> Option<(WakeRelay, PublicAccess)> {
+        if !self
+            .relay
+            .as_ref()
+            .is_some_and(|relay| relay.holds(bind_host, port))
+        {
+            return None;
+        }
+        let relay = self.relay.take()?;
+        Some((relay, std::mem::take(&mut self.access)))
+    }
+
+    /// Stops the wake listener (or relay) and waits (bounded) until it has
+    /// closed its socket, then stops the old run's tunnel and router forward.
     pub(super) fn release(mut self) {
         let listener = self.listener_stop.take();
         if let Some(flag) = &listener {
             flag.store(true, Ordering::Relaxed);
+        }
+        if let Some(relay) = self.relay.take() {
+            relay.shutdown_and_wait(LISTENER_EXIT_WAIT);
         }
         drop(self);
         if let Some(flag) = listener {
@@ -159,12 +234,7 @@ impl Drop for WakeHandoff {
         if let Some(flag) = self.listener_stop.take() {
             flag.store(true, Ordering::Relaxed);
         }
-        if let Some(stop) = self.playit_stop.take() {
-            stop.cancel();
-        }
-        if let Some(stop) = self.upnp_stop.take() {
-            stop.cancel();
-        }
+        // The relay and the public access stop as they drop.
     }
 }
 
