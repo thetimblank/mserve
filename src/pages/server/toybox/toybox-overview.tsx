@@ -18,6 +18,7 @@ import {
 	DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { OnlinePlayer } from '@/lib/player-actions';
+import { TEXT_COLOR_HEX } from '@/lib/toybox/commands';
 import {
 	getToyboxSectionUrl,
 	isToyboxFormAction,
@@ -54,9 +55,22 @@ type WorldPanelProps = {
 	disabled: boolean;
 	/** No one is online: the actions for everyone (`needsPlayersOnline`) are disabled. */
 	nobodyOnline: boolean;
+	/** The names of everyone online, `null` while unknown (custom buttons run for each player). */
+	players: readonly string[] | null;
 	onRun: ToyboxRun;
 	onSetToggle: ToyboxSetToggle;
 };
+
+/** The color dot of an action that has one (a custom button). */
+export const ToyboxActionSwatch: React.FC<{ action: ToyboxAction }> = ({ action }) =>
+	action.color ? (
+		<span
+			aria-hidden
+			data-testid='toybox-action-swatch'
+			className='size-2.5 shrink-0 rounded-full border'
+			style={{ backgroundColor: TEXT_COLOR_HEX[action.color] }}
+		/>
+	) : null;
 
 /**
  * The Toybox - World panel: the pinned actions that need no player. Buttons
@@ -68,10 +82,11 @@ export const ToyboxWorldPanel: React.FC<WorldPanelProps> = ({
 	live,
 	disabled,
 	nobodyOnline,
+	players,
 	onRun,
 	onSetToggle,
 }) => {
-	const context: Omit<ToyboxRunContext, 'values'> = { player: null, live };
+	const context: Omit<ToyboxRunContext, 'values'> = { player: null, live, players };
 	const buttons = actions.filter(
 		(action) => action.kind !== 'toggle' && !getTextInput(action) && !isToyboxFormAction(action),
 	);
@@ -135,6 +150,10 @@ type WorldButtonProps = {
 	onRun: ToyboxRun;
 };
 
+/** True for a command action without inputs that can't be built now (a custom button for each player while the list is unknown). */
+const cannotBuild = (action: ToyboxAction, context: ToyboxRunContext) =>
+	action.kind === 'command' && action.inputs.length === 0 && action.build(context) === null;
+
 /** A button that runs the action, or opens its choices. */
 const WorldButton: React.FC<WorldButtonProps> = ({ action, context, disabled, onRun }) => {
 	const Icon = action.icon;
@@ -143,9 +162,13 @@ const WorldButton: React.FC<WorldButtonProps> = ({ action, context, disabled, on
 	const variant = action.destructive ? 'destructive-secondary' : 'secondary';
 	if (!choice) {
 		return (
-			<Button variant={variant} size='sm' disabled={disabled} onClick={() => void onRun(action, runContext)}>
-				<Icon />
-				{resolveToyboxRunLabel(action, runContext)}
+			<Button
+				variant={variant}
+				size='sm'
+				disabled={disabled || cannotBuild(action, runContext)}
+				onClick={() => void onRun(action, runContext)}>
+				{action.color ? <ToyboxActionSwatch action={action} /> : <Icon />}
+				<span className='truncate'>{resolveToyboxRunLabel(action, runContext)}</span>
 			</Button>
 		);
 	}
@@ -186,9 +209,14 @@ type PlayerMenuProps = {
  */
 export const ToyboxPlayerMenuItems: React.FC<PlayerMenuProps> = ({ serverId, player, actions, live, onRun }) => {
 	const context: ToyboxRunContext = { player, values: {}, live };
-	const shown = actions.filter(
+	const available = actions.filter(
 		(action) => !getTextInput(action) && !isToyboxFormAction(action) && !action.unavailableFor?.(player),
 	);
+	// Custom buttons come after the registry's actions: keep every destructive one last.
+	const shown = [
+		...available.filter((action) => !action.destructive),
+		...available.filter((action) => action.destructive),
+	];
 	const firstDestructive = shown.findIndex((action) => action.destructive);
 
 	return (
@@ -223,8 +251,10 @@ export const ToyboxPlayerMenuItems: React.FC<PlayerMenuProps> = ({ serverId, pla
 						{separator}
 						<DropdownMenuItem
 							variant={action.destructive ? 'destructive' : 'default'}
+							disabled={cannotBuild(action, context)}
 							onSelect={() => void onRun(action, context)}>
-							<Icon /> {resolveToyboxRunLabel(action, context)}
+							{action.color ? <ToyboxActionSwatch action={action} /> : <Icon />}{' '}
+							{resolveToyboxRunLabel(action, context)}
 						</DropdownMenuItem>
 					</React.Fragment>
 				);

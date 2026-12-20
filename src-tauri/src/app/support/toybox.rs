@@ -1,8 +1,8 @@
 //! The `.mserve-toybox.json` sidecar next to `mserve.json`: the server's
 //! Toybox data: which actions are pinned to the Overview (`pins`, here), and
 //! the recurring announcements, countdown timers and schedules the Toybox
-//! scheduler runs (`announcements`, `timers`, `schedules`, in `schedules.rs`).
-//! Later units add keys of their own (custom buttons).
+//! scheduler runs (`announcements`, `timers`, `schedules`, in `schedules.rs`),
+//! and the user's custom buttons (`custom_buttons`, in `custom_buttons.rs`).
 //!
 //! The file is versioned (`version`) and every key this build doesn't know is
 //! kept when the file is rewritten, so an older mserve never drops what a newer
@@ -12,8 +12,10 @@
 //! `pins` is absent until the user pins or unpins something: the frontend then
 //! uses its default pins, so new defaults reach servers that never changed them.
 
+mod custom_buttons;
 mod schedules;
 
+pub(in crate::app) use custom_buttons::*;
 pub(in crate::app) use schedules::*;
 
 use super::core::replace_file;
@@ -54,6 +56,8 @@ struct ToyboxFile {
     timers: Option<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     schedules: Option<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    custom_buttons: Option<Vec<Value>>,
     #[serde(flatten)]
     other: Map<String, Value>,
 }

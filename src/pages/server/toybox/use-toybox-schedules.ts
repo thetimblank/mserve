@@ -12,10 +12,10 @@ import {
 } from '@/lib/toybox/schedules';
 import { getErrorMessage } from '@/lib/utils';
 
-const EMPTY: ServerToyboxSchedules = { announcements: [], timers: [], schedules: [], unsupported: 0 };
+const EMPTY: ServerToyboxSchedules = { announcements: [], timers: [], schedules: [], customButtons: [], unsupported: 0 };
 
 /**
- * The server's announcements, timers and schedules, read once per directory
+ * The server's announcements, timers, schedules and custom buttons, read once per directory
  * (`data` is `null` while loading). `save` writes the lists a patch sets and
  * keeps them as sent, so an editor opened again shows what was typed.
  */

@@ -1,5 +1,6 @@
 import React from 'react';
 import { CirclePause, Users } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import EmptyState from '@/components/empty-state';
 import { type SettingsGroup, type SettingsSection, SettingsLayout } from '@/components/settings/settings-layout';
 import type { Server } from '@/data/servers';
@@ -8,6 +9,7 @@ import {
 	TOYBOX_GROUPS,
 	getToyboxGamerules,
 	getToyboxSectionActions,
+	getToyboxSectionUrl,
 	getVisibleToyboxSections,
 	isToyboxActionSupported,
 	type ToyboxAction,
@@ -18,6 +20,7 @@ import { useToyboxPins } from '@/lib/toybox/toybox-store';
 import { useOnlinePlayers } from '../hooks/use-online-players';
 import { ToyboxActionCard } from './toybox-action-card';
 import { ToyboxAnnouncementsEditor } from './toybox-announcements-editor';
+import { ToyboxCustomButtonsSection } from './toybox-custom-buttons-section';
 import { ToyboxPlayerPicker, useDefaultPickedPlayer } from './toybox-player-picker';
 import { ToyboxTimersSection } from './toybox-timers-section';
 import { useToyboxLiveState } from './use-toybox-live-state';
@@ -29,7 +32,9 @@ export const TOYBOX_OFFLINE_MESSAGE = 'Start the server to use the Toybox.';
 /** Search terms for what a section's editors hold. */
 const EDITOR_KEYWORDS: Partial<Record<ToyboxSection['id'], string[]>> = {
 	messages: ['announcement', 'repeat', 'recurring'],
-	timers: ['countdown', 'timer', 'schedule', 'daily', 'restart', 'backup', 'boss bar'],
+	timers: ['countdown', 'timer', 'schedule', 'daily', 'restart', 'backup', 'boss bar', 'random', 'fun event'],
+	fun: ['random event'],
+	'custom-buttons': ['custom', 'button', 'command', 'macro'],
 };
 
 const GROUPS: SettingsGroup[] = TOYBOX_GROUPS.map((group) => ({ id: group.id, title: group.title }));
@@ -100,6 +105,7 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 	const pins = React.useMemo(() => new Set(resolveToyboxPins(loadedPins)), [loadedPins]);
 
 	const players = React.useMemo(() => data?.players ?? [], [data]);
+	const playerNames = React.useMemo(() => (data ? data.players.map((entry) => entry.name) : null), [data]);
 	const [pickedName, setPickedName] = React.useState<string | null>(null);
 	// The first player online is picked for you. A picked player who leaves stays
 	// picked (with a note), so an action never lands on someone else.
@@ -120,7 +126,7 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 				<ToyboxActionCard
 					key={action.id}
 					action={action}
-					context={{ player: target, live }}
+					context={{ player: target, live, players: playerNames }}
 					players={players}
 					disabled={
 						disabled || (action.needsPlayersOnline === true && nobodyOnline) || (needsTarget && !target)
@@ -191,6 +197,7 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 				directory={server.directory}
 				timers={data.timers}
 				schedules={data.schedules}
+				customButtons={data.customButtons}
 				save={schedules.save}
 				countdowns={countdowns}
 				onCountdownsChange={setCountdowns}
@@ -208,6 +215,37 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 		</div>
 	);
 
+	const renderFunSection = (actions: ToyboxAction[]) => (
+		<div className='flex flex-col gap-4'>
+			{isOnline && data && nobodyOnline && (
+				<EmptyState icon={<Users />} title='No one is online' description='These actions work once someone joins.' />
+			)}
+			{renderCards(actions, null, false)}
+			<p className='text-sm text-muted-foreground'>
+				For a surprise every few minutes, add a schedule that runs a random fun event in{' '}
+				<Link className='underline underline-offset-2 hover:text-foreground' to={getToyboxSectionUrl(server.id, 'timers')}>
+					Timers &amp; schedules
+				</Link>
+				.
+			</p>
+		</div>
+	);
+
+	const renderCustomButtonsSection = () =>
+		renderEditors((saved) => (
+			<ToyboxCustomButtonsSection
+				buttons={saved.customButtons}
+				save={schedules.save}
+				players={data ? data.players : null}
+				live={live}
+				canRun={!disabled}
+				onRun={runner.run}
+				pins={pins}
+				pinsLoading={loadedPins === null}
+				onPinnedChange={setPinned}
+			/>
+		));
+
 	const toSettingsSection = (section: ToyboxSection): SettingsSection => {
 		const actions = getToyboxSectionActions(section.id);
 		return {
@@ -224,6 +262,8 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 				if (section.id === 'everyone') return renderEveryoneSection(actions);
 				if (section.id === 'messages') return renderMessagesSection(actions);
 				if (section.id === 'timers') return renderTimersSection();
+				if (section.id === 'fun') return renderFunSection(actions);
+				if (section.id === 'custom-buttons') return renderCustomButtonsSection();
 				const readsRules = getToyboxGamerules(actions).length > 0;
 				return (
 					<div className='flex flex-col gap-4'>

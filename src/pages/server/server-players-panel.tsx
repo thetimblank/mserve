@@ -11,6 +11,7 @@ import { dismissJoinPrompt, useJoinPrompts } from '@/lib/join-prompt-store';
 import { normalizeWhitelistJoinPrompt, type WhitelistJoinPrompt } from '@/lib/join-prompts';
 import { isToyboxActionSupported, type ToyboxAction, type ToyboxLiveState } from '@/lib/toybox/actions';
 import { buildPardonCommand } from '@/lib/toybox/commands';
+import { buildCustomButtonAction } from '@/lib/toybox/custom-buttons';
 import { getPinnedToyboxActions } from '@/lib/toybox/pins';
 import { useToyboxPins } from '@/lib/toybox/toybox-store';
 import { cn } from '@/lib/utils';
@@ -22,6 +23,7 @@ import type { ToyboxRun } from './toybox/toybox-controls';
 import { OpenToyboxLink, ToyboxPlayerMenuItems, ToyboxWorldPanel } from './toybox/toybox-overview';
 import { useToyboxLiveState } from './toybox/use-toybox-live-state';
 import { useToyboxRunner } from './toybox/use-toybox-runner';
+import { useToyboxSchedules } from './toybox/use-toybox-schedules';
 
 type PlayerRowProps = {
 	serverId: string;
@@ -95,15 +97,21 @@ const ServerPlayersPanel: React.FC<Props> = ({
 	const { data, error, refresh } = useOnlinePlayers({ directory, enabled: true, playersOnline });
 	const joinPrompts = useJoinPrompts(directory, normalizeWhitelistJoinPrompt(whitelistJoinPrompt));
 	const { pins } = useToyboxPins(directory);
+	// The custom buttons, for the pinned ones (`custom:<id>`).
+	const { data: saved } = useToyboxSchedules(directory);
+	const customActions = React.useMemo(
+		() => (saved?.customButtons ?? []).map(buildCustomButtonAction),
+		[saved],
+	);
 
 	// Nothing pinned shows until the pins have loaded, so a server without the
 	// defaults never flashes them.
 	const pinnedFor = React.useCallback(
 		(needsPlayer: boolean) =>
-			getPinnedToyboxActions(pins ?? [], { needsPlayer }).filter((action) =>
+			getPinnedToyboxActions(pins ?? [], { needsPlayer }, customActions).filter((action) =>
 				isToyboxActionSupported(action, minecraftVersion),
 			),
-		[minecraftVersion, pins],
+		[customActions, minecraftVersion, pins],
 	);
 	const playerActions = React.useMemo(() => pinnedFor(true), [pinnedFor]);
 	const worldActions = React.useMemo(() => pinnedFor(false), [pinnedFor]);
@@ -149,6 +157,7 @@ const ServerPlayersPanel: React.FC<Props> = ({
 	};
 
 	const players = data?.players ?? [];
+	const playerNames = React.useMemo(() => (data ? data.players.map((player) => player.name) : null), [data]);
 	const banned = React.useMemo(() => buildBannedEntries(data?.banned, data?.ipBans), [data]);
 
 	return (
@@ -215,6 +224,7 @@ const ServerPlayersPanel: React.FC<Props> = ({
 					live={live}
 					disabled={disabled}
 					nobodyOnline={data?.players.length === 0}
+					players={playerNames}
 					onRun={runner.run}
 					onSetToggle={runner.setToggle}
 				/>
