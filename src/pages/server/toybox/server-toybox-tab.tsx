@@ -2,7 +2,6 @@ import React from 'react';
 import { CirclePause, Users } from 'lucide-react';
 import EmptyState from '@/components/empty-state';
 import { type SettingsGroup, type SettingsSection, SettingsLayout } from '@/components/settings/settings-layout';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { Server } from '@/data/servers';
 import type { OnlinePlayer } from '@/lib/player-actions';
 import {
@@ -19,6 +18,7 @@ import { resolveToyboxPins } from '@/lib/toybox/pins';
 import { useToyboxPins } from '@/lib/toybox/toybox-store';
 import { useOnlinePlayers } from '../hooks/use-online-players';
 import { ToyboxActionCard } from './toybox-action-card';
+import { ToyboxPlayerPicker, useDefaultPickedPlayer } from './toybox-player-picker';
 import { useToyboxRunner } from './use-toybox-runner';
 
 export const TOYBOX_OFFLINE_MESSAGE = 'Start the server to use the Toybox.';
@@ -78,22 +78,26 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 	const [pickedName, setPickedName] = React.useState<string | null>(null);
 	// The first player online is picked for you. A picked player who leaves stays
 	// picked (with a note), so an action never lands on someone else.
-	React.useEffect(() => {
-		if (pickedName === null && players.length > 0) setPickedName(players[0].name);
-	}, [pickedName, players]);
+	useDefaultPickedPlayer(players, pickedName, setPickedName);
 	const player = players.find((entry) => entry.name === pickedName) ?? null;
-	const pickedPlayerLeft = pickedName !== null && player === null;
 
 	const disabled = !isOnline || isBusy || runner.isSending;
 
-	const renderCards = (actions: ToyboxAction[], target: OnlinePlayer | null, needsTarget: boolean) => (
+	const renderCards = (
+		actions: ToyboxAction[],
+		target: OnlinePlayer | null,
+		needsTarget: boolean,
+		nobodyToAct = false,
+	) => (
 		<div className='grid gap-3 @lg:grid-cols-2'>
 			{actions.map((action) => (
 				<ToyboxActionCard
 					key={action.id}
 					action={action}
 					context={{ player: target, live }}
-					disabled={disabled || (needsTarget && !target)}
+					players={players}
+					version={version}
+					disabled={disabled || nobodyToAct || (needsTarget && !target)}
 					unavailableReason={resolveToyboxUnavailableReason(action, version, target)}
 					pinned={pins.has(action.id)}
 					pinsLoading={loadedPins === null}
@@ -119,25 +123,18 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 						description='Player actions work once someone joins.'
 					/>
 				) : (
-					<div className='flex flex-col gap-2'>
-						<Select value={player?.name ?? ''} onValueChange={setPickedName}>
-							<SelectTrigger aria-label='Player' className='w-full max-w-xs'>
-								<SelectValue placeholder='Pick a player' />
-							</SelectTrigger>
-							<SelectContent>
-								{players.map((entry) => (
-									<SelectItem key={entry.name} value={entry.name}>
-										{entry.name}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-						{pickedPlayerLeft && (
-							<p className='text-sm text-muted-foreground'>{pickedName} left the server. Pick another player.</p>
-						)}
-					</div>
+					<ToyboxPlayerPicker players={players} value={pickedName} onChange={setPickedName} label='Player' />
 				))}
 			{renderCards(actions, player, true)}
+		</div>
+	);
+
+	const renderEveryoneSection = (actions: ToyboxAction[]) => (
+		<div className='flex flex-col gap-4'>
+			{isOnline && data && players.length === 0 && (
+				<EmptyState icon={<Users />} title='No one is online' description='These actions work once someone joins.' />
+			)}
+			{renderCards(actions, null, false, players.length === 0)}
 		</div>
 	);
 
@@ -149,8 +146,11 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 			title: section.title,
 			description: section.description,
 			keywords: actions.flatMap((action) => [action.label, action.description]),
-			render: () =>
-				section.id === 'players' ? renderPlayersSection(actions) : renderCards(actions, null, false),
+			render: () => {
+				if (section.id === 'players') return renderPlayersSection(actions);
+				if (section.id === 'everyone') return renderEveryoneSection(actions);
+				return renderCards(actions, null, false);
+			},
 		};
 	};
 

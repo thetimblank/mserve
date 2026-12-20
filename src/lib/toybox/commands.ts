@@ -86,3 +86,187 @@ export const buildBroadcastCommand = (text: string | undefined): string | null =
 /** The `gamerule` command that sets keep inventory, or `null` for an unknown rule name. */
 export const buildKeepInventoryCommand = (rule: string | null | undefined, value: boolean): string | null =>
 	rule && KEEP_INVENTORY_RULES.has(rule) ? `gamerule ${rule} ${value}` : null;
+
+// ---- Players + Everyone ----
+
+export type NumberRule = { min: number; max: number; integer: boolean };
+
+/**
+ * A number typed into a field: plain decimal digits only (no exponent, no
+ * `~` relative values, no hex), inside `rule`. `null` for anything else, so
+ * a value can never carry a second argument or command into the line.
+ */
+export const parseToyboxNumber = (value: string | undefined, rule: NumberRule): number | null => {
+	const text = (value ?? '').trim();
+	if (!(rule.integer ? /^-?\d{1,9}$/ : /^-?\d{1,9}(\.\d{1,3})?$/).test(text)) return null;
+	const number = Number(text);
+	if (!Number.isFinite(number) || number < rule.min || number > rule.max) return null;
+	return number === 0 ? 0 : number;
+};
+
+/** Teleport coordinates: the world border's reach sideways, a generous range up and down. */
+export const COORDINATE_RULE: NumberRule = { min: -30_000_000, max: 30_000_000, integer: false };
+export const HEIGHT_RULE: NumberRule = { min: -4096, max: 4096, integer: false };
+/** Two stacks short of a full inventory is plenty; `give` itself allows 6400. */
+export const GIVE_COUNT_RULE: NumberRule = { min: 1, max: 2304, integer: true };
+export const XP_AMOUNT_RULE: NumberRule = { min: 1, max: 10_000, integer: true };
+export const EFFECT_SECONDS_RULE: NumberRule = { min: 1, max: 1_000_000, integer: true };
+export const EFFECT_AMPLIFIER_RULE: NumberRule = { min: 0, max: 255, integer: true };
+
+/** An item id like `diamond` or `minecraft:diamond`: no components, NBT or spaces. */
+const ITEM_ID_PATTERN = /^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$/;
+const ITEM_ID_MAX_LENGTH = 100;
+
+/** The id in lower case, or `null` when it isn't a plain item id. */
+export const normalizeItemId = (value: string | undefined): string | null => {
+	const id = (value ?? '').trim().toLowerCase();
+	return id && id.length <= ITEM_ID_MAX_LENGTH && ITEM_ID_PATTERN.test(id) ? id : null;
+};
+
+export type ItemSuggestion = { value: string; minVersion?: string };
+
+/**
+ * Common items for the item field. Only ids that kept their name through the
+ * 1.13 "flattening" (`planks`, `log`, `wool` and `firework` were renamed), and
+ * newer items carry the version they came in. Any other id can still be typed.
+ */
+export const GIVE_ITEM_SUGGESTIONS: readonly ItemSuggestion[] = [
+	{ value: 'diamond' },
+	{ value: 'emerald' },
+	{ value: 'iron_ingot' },
+	{ value: 'gold_ingot' },
+	{ value: 'netherite_ingot', minVersion: '1.16' },
+	{ value: 'diamond_sword' },
+	{ value: 'diamond_pickaxe' },
+	{ value: 'diamond_axe' },
+	{ value: 'diamond_shovel' },
+	{ value: 'bow' },
+	{ value: 'arrow' },
+	{ value: 'crossbow', minVersion: '1.14' },
+	{ value: 'trident', minVersion: '1.13' },
+	{ value: 'shield', minVersion: '1.9' },
+	{ value: 'elytra', minVersion: '1.9' },
+	{ value: 'totem_of_undying', minVersion: '1.11' },
+	{ value: 'golden_apple' },
+	{ value: 'cooked_beef' },
+	{ value: 'bread' },
+	{ value: 'torch' },
+	{ value: 'tnt' },
+	{ value: 'ender_pearl' },
+	{ value: 'experience_bottle' },
+	{ value: 'water_bucket' },
+	{ value: 'lava_bucket' },
+	{ value: 'shears' },
+	{ value: 'saddle' },
+	{ value: 'name_tag' },
+	{ value: 'cobblestone' },
+	{ value: 'obsidian' },
+	{ value: 'ender_chest' },
+	{ value: 'diamond_block' },
+];
+
+/** Effects offered by Apply effect (`effect give`, 1.13+ names). */
+export const STATUS_EFFECTS: readonly { value: string; label: string }[] = [
+	{ value: 'speed', label: 'Speed' },
+	{ value: 'haste', label: 'Haste' },
+	{ value: 'strength', label: 'Strength' },
+	{ value: 'jump_boost', label: 'Jump boost' },
+	{ value: 'regeneration', label: 'Regeneration' },
+	{ value: 'resistance', label: 'Resistance' },
+	{ value: 'fire_resistance', label: 'Fire resistance' },
+	{ value: 'water_breathing', label: 'Water breathing' },
+	{ value: 'invisibility', label: 'Invisibility' },
+	{ value: 'night_vision', label: 'Night vision' },
+	{ value: 'saturation', label: 'Saturation' },
+	{ value: 'absorption', label: 'Absorption' },
+	{ value: 'health_boost', label: 'Health boost' },
+	{ value: 'glowing', label: 'Glowing' },
+	{ value: 'levitation', label: 'Levitation' },
+	{ value: 'slow_falling', label: 'Slow falling' },
+	{ value: 'slowness', label: 'Slowness' },
+	{ value: 'mining_fatigue', label: 'Mining fatigue' },
+	{ value: 'nausea', label: 'Nausea' },
+	{ value: 'blindness', label: 'Blindness' },
+	{ value: 'hunger', label: 'Hunger' },
+	{ value: 'weakness', label: 'Weakness' },
+	{ value: 'poison', label: 'Poison' },
+	{ value: 'wither', label: 'Wither' },
+];
+
+export const XP_UNITS = ['points', 'levels'] as const;
+export type XpUnit = (typeof XP_UNITS)[number];
+
+const isXpUnit = (value: string | undefined): value is XpUnit => XP_UNITS.includes(value as XpUnit);
+
+/** The selector for everyone online. */
+const EVERYONE = '@a';
+
+export const buildFeedCommand = (player: string | undefined) =>
+	forPlayer(player, (name) => `effect give ${name} saturation 1 10`);
+
+export const buildClearInventoryCommand = (player: string | undefined) =>
+	forPlayer(player, (name) => `clear ${name}`);
+
+/** `tp <player> <target>`; `null` for an unsafe name or a player sent to themselves (names ignore case). */
+export const buildTeleportToPlayerCommand = (player: string | undefined, target: string | undefined) =>
+	target !== undefined &&
+	isValidPlayerName(target) &&
+	target.toLowerCase() !== player?.toLowerCase()
+		? forPlayer(player, (name) => `tp ${name} ${target}`)
+		: null;
+
+export const buildTeleportToCoordsCommand = (
+	player: string | undefined,
+	x: string | undefined,
+	y: string | undefined,
+	z: string | undefined,
+): string | null => {
+	const px = parseToyboxNumber(x, COORDINATE_RULE);
+	const py = parseToyboxNumber(y, HEIGHT_RULE);
+	const pz = parseToyboxNumber(z, COORDINATE_RULE);
+	if (px === null || py === null || pz === null) return null;
+	return forPlayer(player, (name) => `tp ${name} ${px} ${py} ${pz}`);
+};
+
+export const buildGiveCommand = (
+	player: string | undefined,
+	item: string | undefined,
+	count: string | undefined,
+): string | null => {
+	const id = normalizeItemId(item);
+	const amount = parseToyboxNumber(count, GIVE_COUNT_RULE);
+	return id === null || amount === null ? null : forPlayer(player, (name) => `give ${name} ${id} ${amount}`);
+};
+
+/** `experience add` (1.13+; older versions use a different `xp` syntax). */
+export const buildExperienceCommand = (
+	player: string | undefined,
+	amount: string | undefined,
+	unit: string | undefined,
+): string | null => {
+	const value = parseToyboxNumber(amount, XP_AMOUNT_RULE);
+	return value === null || !isXpUnit(unit) ? null : forPlayer(player, (name) => `experience add ${name} ${value} ${unit}`);
+};
+
+export const buildEffectGiveCommand = (
+	player: string | undefined,
+	effect: string | undefined,
+	seconds: string | undefined,
+	amplifier: string | undefined,
+): string | null => {
+	const known = STATUS_EFFECTS.some((entry) => entry.value === effect);
+	const duration = parseToyboxNumber(seconds, EFFECT_SECONDS_RULE);
+	const level = parseToyboxNumber(amplifier, EFFECT_AMPLIFIER_RULE);
+	if (!known || duration === null || level === null) return null;
+	return forPlayer(player, (name) => `effect give ${name} ${effect} ${duration} ${level}`);
+};
+
+export const buildHealAllCommand = () => `effect give ${EVERYONE} instant_health 1 10`;
+export const buildFeedAllCommand = () => `effect give ${EVERYONE} saturation 1 10`;
+export const buildClearEffectsAllCommand = () => `effect clear ${EVERYONE}`;
+export const buildGameModeAllCommand = (mode: string | undefined): string | null =>
+	isGameMode(mode) ? `gamemode ${mode} ${EVERYONE}` : null;
+
+/** Everyone else to `target` (the target is left out of the selector). */
+export const buildTeleportAllCommand = (target: string | undefined): string | null =>
+	target !== undefined && isValidPlayerName(target) ? `tp ${EVERYONE}[name=!${target}] ${target}` : null;

@@ -14,38 +14,70 @@
 import {
 	Ban,
 	CloudSun,
+	Drumstick,
+	Eraser,
+	FlaskConical,
 	Gamepad2,
+	Gift,
 	Globe,
 	Heart,
 	LogOut,
 	Megaphone,
+	MapPin,
 	Moon,
+	Navigation,
 	PackageCheck,
 	Save,
 	Shield,
+	Sparkles,
 	Sun,
+	Trash2,
 	UserPlus,
+	UsersRound,
 	Zap,
 	type LucideIcon,
 } from 'lucide-react';
 import type { OnlinePlayer } from '@/lib/player-actions';
 import {
 	BROADCAST_MAX_LENGTH,
+	COORDINATE_RULE,
+	EFFECT_AMPLIFIER_RULE,
+	EFFECT_SECONDS_RULE,
 	GAME_MODES,
 	GAME_MODE_LABELS,
+	GIVE_COUNT_RULE,
+	GIVE_ITEM_SUGGESTIONS,
+	HEIGHT_RULE,
 	MODERN_COMMANDS_VERSION,
+	STATUS_EFFECTS,
+	XP_AMOUNT_RULE,
+	XP_UNITS,
 	buildBanCommand,
 	buildBroadcastCommand,
+	buildClearEffectsAllCommand,
+	buildClearInventoryCommand,
 	buildDeopCommand,
+	buildEffectGiveCommand,
+	buildExperienceCommand,
+	buildFeedAllCommand,
+	buildFeedCommand,
+	buildGameModeAllCommand,
 	buildGameModeCommand,
+	buildGiveCommand,
+	buildHealAllCommand,
 	buildHealCommand,
 	buildKeepInventoryCommand,
 	buildKickCommand,
 	buildLightningCommand,
 	buildOpCommand,
+	buildTeleportAllCommand,
+	buildTeleportToCoordsCommand,
+	buildTeleportToPlayerCommand,
 	buildToyboxWhitelistAddCommand,
 	isGameMode,
 	meetsMinVersion,
+	type ItemSuggestion,
+	type NumberRule,
 } from './commands';
 
 export type ToyboxGroupId = 'world' | 'players' | 'events' | 'yours';
@@ -83,7 +115,7 @@ export const TOYBOX_SECTIONS: readonly ToyboxSection[] = [
 	{ id: 'world', group: 'world', title: 'World', description: 'Time, weather and saving the world.' },
 	{ id: 'game-rules', group: 'world', title: 'Game rules', description: 'Rules that change how the game plays.' },
 	{ id: 'players', group: 'players', title: 'Players', description: 'Pick an online player and act on them.' },
-	{ id: 'everyone', group: 'players', title: 'Everyone', description: 'Act on every online player at once.', hidden: true },
+	{ id: 'everyone', group: 'players', title: 'Everyone', description: 'Act on every online player at once.' },
 	{ id: 'messages', group: 'events', title: 'Messages', description: 'Talk to everyone on the server.' },
 	{ id: 'timers', group: 'events', title: 'Timers & schedules', description: 'Countdowns and actions that run on a schedule.', hidden: true },
 	{ id: 'fun', group: 'events', title: 'Fun', description: 'Fireworks, lightning storms and other surprises.', hidden: true },
@@ -102,8 +134,26 @@ export const EMPTY_TOYBOX_LIVE_STATE: ToyboxLiveState = { keepInventory: null, k
 
 /** A value the user gives before an action runs. */
 export type ToyboxInput =
-	| { kind: 'text'; id: string; label: string; placeholder: string; maxLength: number }
-	| { kind: 'choice'; id: string; label: string; options: readonly { value: string; label: string }[] };
+	| {
+			kind: 'text';
+			id: string;
+			label: string;
+			placeholder: string;
+			maxLength: number;
+			/** Suggested values (offered by version); any other value can still be typed. */
+			suggestions?: readonly ItemSuggestion[];
+	  }
+	| { kind: 'choice'; id: string; label: string; options: readonly { value: string; label: string }[] }
+	| {
+			kind: 'number';
+			id: string;
+			label: string;
+			/** The text the field starts with. */
+			defaultValue: string;
+			rule: NumberRule;
+	  }
+	/** One of the online players, other than the target of the action. */
+	| { kind: 'player'; id: string; label: string };
 
 /** Everything an action's builders see. */
 export type ToyboxRunContext = {
@@ -173,6 +223,23 @@ export type ToyboxBanIpAction = ToyboxActionBase & { kind: 'ban-ip' };
 export type ToyboxAction = ToyboxCommandAction | ToyboxToggleAction | ToyboxBanIpAction;
 
 const playerName = (context: ToyboxRunContext) => context.player?.name;
+
+const number = (id: string, label: string, defaultValue: string, rule: NumberRule): ToyboxInput => ({
+	kind: 'number',
+	id,
+	label,
+	defaultValue,
+	rule,
+});
+
+const gameModeInput: ToyboxInput = {
+	kind: 'choice',
+	id: 'mode',
+	label: 'Game mode',
+	options: GAME_MODES.map((mode) => ({ value: mode, label: GAME_MODE_LABELS[mode] })),
+};
+
+const describeGameMode = (mode: string | undefined) => (isGameMode(mode) ? GAME_MODE_LABELS[mode] : mode);
 
 const UNBAN_HINT = 'Banned players are listed in the Overview players panel with an Unban button.';
 
@@ -322,19 +389,9 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		needsPlayer: true,
 		pinnable: true,
 		defaultPinned: true,
-		inputs: [
-			{
-				kind: 'choice',
-				id: 'mode',
-				label: 'Game mode',
-				options: GAME_MODES.map((mode) => ({ value: mode, label: GAME_MODE_LABELS[mode] })),
-			},
-		],
+		inputs: [gameModeInput],
 		build: (context) => buildGameModeCommand(playerName(context), context.values.mode),
-		describe: (context) => {
-			const mode = context.values.mode;
-			return `${playerName(context)} is now in ${isGameMode(mode) ? GAME_MODE_LABELS[mode] : mode} mode.`;
-		},
+		describe: (context) => `${playerName(context)} is now in ${describeGameMode(context.values.mode)} mode.`,
 	},
 	{
 		id: 'heal',
@@ -350,6 +407,137 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		inputs: [],
 		build: (context) => buildHealCommand(playerName(context)),
 		describe: (context) => `Healed ${playerName(context)}.`,
+	},
+	{
+		id: 'feed',
+		section: 'players',
+		kind: 'command',
+		label: 'Feed',
+		description: "Fills the player's hunger and saturation.",
+		icon: Drumstick,
+		needsPlayer: true,
+		minVersion: MODERN_COMMANDS_VERSION,
+		pinnable: true,
+		defaultPinned: false,
+		inputs: [],
+		build: (context) => buildFeedCommand(playerName(context)),
+		describe: (context) => `Fed ${playerName(context)}.`,
+	},
+	{
+		id: 'teleport-to-player',
+		section: 'players',
+		kind: 'command',
+		label: 'Teleport to a player',
+		description: 'Moves the player to another player.',
+		icon: Navigation,
+		needsPlayer: true,
+		pinnable: false,
+		defaultPinned: false,
+		inputs: [{ kind: 'player', id: 'target', label: 'Teleport to' }],
+		runLabel: () => 'Teleport',
+		build: (context) => buildTeleportToPlayerCommand(playerName(context), context.values.target),
+		describe: (context) => `Teleported ${playerName(context)} to ${context.values.target}.`,
+	},
+	{
+		id: 'teleport-to-coords',
+		section: 'players',
+		kind: 'command',
+		label: 'Teleport to coordinates',
+		description: 'Moves the player to a spot in the world they are in.',
+		icon: MapPin,
+		needsPlayer: true,
+		pinnable: false,
+		defaultPinned: false,
+		inputs: [
+			number('x', 'X', '0', COORDINATE_RULE),
+			number('y', 'Y', '100', HEIGHT_RULE),
+			number('z', 'Z', '0', COORDINATE_RULE),
+		],
+		runLabel: () => 'Teleport',
+		build: (context) =>
+			buildTeleportToCoordsCommand(playerName(context), context.values.x, context.values.y, context.values.z),
+		describe: (context) =>
+			`Teleported ${playerName(context)} to ${context.values.x} ${context.values.y} ${context.values.z}.`,
+	},
+	{
+		id: 'give-item',
+		section: 'players',
+		kind: 'command',
+		label: 'Give an item',
+		description: 'Puts an item in their inventory.',
+		icon: Gift,
+		needsPlayer: true,
+		pinnable: false,
+		defaultPinned: false,
+		inputs: [
+			{
+				kind: 'text',
+				id: 'item',
+				label: 'Item id',
+				placeholder: 'diamond',
+				maxLength: 100,
+				suggestions: GIVE_ITEM_SUGGESTIONS,
+			},
+			number('count', 'Count', '1', GIVE_COUNT_RULE),
+		],
+		runLabel: () => 'Give',
+		build: (context) => buildGiveCommand(playerName(context), context.values.item, context.values.count),
+		describe: (context) =>
+			`Gave ${playerName(context)} ${context.values.count} ${context.values.item?.trim().toLowerCase()}.`,
+	},
+	{
+		id: 'give-xp',
+		section: 'players',
+		kind: 'command',
+		label: 'Give experience',
+		description: 'Adds experience points or whole levels.',
+		icon: Sparkles,
+		needsPlayer: true,
+		minVersion: MODERN_COMMANDS_VERSION,
+		pinnable: false,
+		defaultPinned: false,
+		inputs: [
+			number('amount', 'Amount', '10', XP_AMOUNT_RULE),
+			{
+				kind: 'choice',
+				id: 'unit',
+				label: 'Unit',
+				options: XP_UNITS.map((unit) => ({ value: unit, label: unit === 'points' ? 'Points' : 'Levels' })),
+			},
+		],
+		runLabel: () => 'Give',
+		build: (context) => buildExperienceCommand(playerName(context), context.values.amount, context.values.unit),
+		describe: (context) =>
+			`Gave ${playerName(context)} ${context.values.amount} experience ${context.values.unit}.`,
+	},
+	{
+		id: 'apply-effect',
+		section: 'players',
+		kind: 'command',
+		label: 'Apply an effect',
+		description: 'Gives a potion effect for some seconds.',
+		icon: FlaskConical,
+		needsPlayer: true,
+		minVersion: MODERN_COMMANDS_VERSION,
+		pinnable: false,
+		defaultPinned: false,
+		inputs: [
+			{ kind: 'choice', id: 'effect', label: 'Effect', options: STATUS_EFFECTS },
+			number('seconds', 'Seconds', '30', EFFECT_SECONDS_RULE),
+			number('amplifier', 'Strength (0 is level I)', '0', EFFECT_AMPLIFIER_RULE),
+		],
+		runLabel: () => 'Apply',
+		build: (context) =>
+			buildEffectGiveCommand(
+				playerName(context),
+				context.values.effect,
+				context.values.seconds,
+				context.values.amplifier,
+			),
+		describe: (context) => {
+			const effect = STATUS_EFFECTS.find((entry) => entry.value === context.values.effect);
+			return `Applied ${effect?.label ?? context.values.effect} to ${playerName(context)}.`;
+		},
 	},
 	{
 		id: 'lightning',
@@ -379,6 +567,26 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		inputs: [],
 		build: (context) => buildKickCommand(playerName(context)),
 		describe: (context) => `Kicked ${playerName(context)}.`,
+	},
+	{
+		id: 'clear-inventory',
+		section: 'players',
+		kind: 'command',
+		label: 'Clear inventory',
+		description: 'Removes every item the player carries.',
+		icon: Trash2,
+		needsPlayer: true,
+		destructive: true,
+		pinnable: true,
+		defaultPinned: false,
+		confirm: {
+			title: (context) => `Clear ${playerName(context)}'s inventory?`,
+			description: 'Every item they carry, wear and hold is deleted. This cannot be undone.',
+			confirmLabel: 'Clear inventory',
+		},
+		inputs: [],
+		build: (context) => buildClearInventoryCommand(playerName(context)),
+		describe: (context) => `Cleared ${playerName(context)}'s inventory.`,
 	},
 	{
 		id: 'ban',
@@ -417,6 +625,82 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 				'They are kicked, and no one can join from their IP address until you unban it. That includes other players who share it, such as people on the same home network. IP bans are listed in the Overview players panel with an Unban button.',
 			confirmLabel: 'Ban IP',
 		},
+	},
+
+	// Everyone
+	{
+		id: 'heal-all',
+		section: 'everyone',
+		kind: 'command',
+		label: 'Heal everyone',
+		description: "Fills every online player's health.",
+		icon: Heart,
+		needsPlayer: false,
+		minVersion: MODERN_COMMANDS_VERSION,
+		pinnable: true,
+		defaultPinned: false,
+		inputs: [],
+		build: () => buildHealAllCommand(),
+		describe: () => 'Healed everyone.',
+	},
+	{
+		id: 'feed-all',
+		section: 'everyone',
+		kind: 'command',
+		label: 'Feed everyone',
+		description: "Fills every online player's hunger and saturation.",
+		icon: Drumstick,
+		needsPlayer: false,
+		minVersion: MODERN_COMMANDS_VERSION,
+		pinnable: true,
+		defaultPinned: false,
+		inputs: [],
+		build: () => buildFeedAllCommand(),
+		describe: () => 'Fed everyone.',
+	},
+	{
+		id: 'game-mode-all',
+		section: 'everyone',
+		kind: 'command',
+		label: 'Game mode for everyone',
+		description: 'Switches every online player to one game mode.',
+		icon: Gamepad2,
+		needsPlayer: false,
+		pinnable: true,
+		defaultPinned: false,
+		inputs: [gameModeInput],
+		build: (context) => buildGameModeAllCommand(context.values.mode),
+		describe: (context) => `Everyone is now in ${describeGameMode(context.values.mode)} mode.`,
+	},
+	{
+		id: 'teleport-all',
+		section: 'everyone',
+		kind: 'command',
+		label: 'Teleport everyone to a player',
+		description: 'Brings every other online player to one player.',
+		icon: UsersRound,
+		needsPlayer: false,
+		pinnable: false,
+		defaultPinned: false,
+		inputs: [{ kind: 'player', id: 'target', label: 'Teleport everyone to' }],
+		runLabel: () => 'Teleport everyone',
+		build: (context) => buildTeleportAllCommand(context.values.target),
+		describe: (context) => `Teleported everyone to ${context.values.target}.`,
+	},
+	{
+		id: 'clear-effects-all',
+		section: 'everyone',
+		kind: 'command',
+		label: "Clear everyone's effects",
+		description: 'Removes every potion effect from every online player.',
+		icon: Eraser,
+		needsPlayer: false,
+		minVersion: MODERN_COMMANDS_VERSION,
+		pinnable: true,
+		defaultPinned: false,
+		inputs: [],
+		build: () => buildClearEffectsAllCommand(),
+		describe: () => "Cleared everyone's effects.",
 	},
 ];
 

@@ -17,8 +17,16 @@ import {
 } from './actions';
 import {
 	BROADCAST_MAX_LENGTH,
+	buildEffectGiveCommand,
+	buildExperienceCommand,
+	buildGiveCommand,
 	buildKeepInventoryCommand,
+	buildTeleportAllCommand,
+	buildTeleportToCoordsCommand,
+	buildTeleportToPlayerCommand,
 	meetsMinVersion,
+	normalizeItemId,
+	parseToyboxNumber,
 	sanitizeBroadcastText,
 } from './commands';
 import { DEFAULT_TOYBOX_PINS, getPinnedToyboxActions, resolveToyboxPins, setToyboxPin } from './pins';
@@ -53,6 +61,7 @@ describe('toybox registry', () => {
 			'world',
 			'game-rules',
 			'players',
+			'everyone',
 			'messages',
 		]);
 		for (const section of TOYBOX_SECTIONS) {
@@ -98,7 +107,16 @@ describe('toybox action commands', () => {
 	it('refuses names that could inject another command', () => {
 		for (const name of ['', 'two words', 'Steve\nstop', 'a;op b', 'Stéve', 'a_very_long_name_17']) {
 			const player = { ...steve, name };
-			for (const id of ['operator', 'whitelist-add', 'kick', 'ban', 'heal', 'lightning']) {
+			for (const id of [
+					'operator',
+					'whitelist-add',
+					'kick',
+					'ban',
+					'heal',
+					'lightning',
+					'feed',
+					'clear-inventory',
+				]) {
 				expect(command(id).build(context({ player }))).toBeNull();
 			}
 		}
@@ -146,6 +164,126 @@ describe('toybox action commands', () => {
 	});
 });
 
+describe('player command builders', () => {
+	const values = (v: Record<string, string>) => context({ values: v });
+
+	it('builds feed, clear inventory and teleports', () => {
+		expect(command('feed').build(context())).toBe('effect give Steve saturation 1 10');
+		expect(command('clear-inventory').build(context())).toBe('clear Steve');
+		expect(command('teleport-to-player').build(values({ target: 'Alex' }))).toBe('tp Steve Alex');
+		expect(command('teleport-to-coords').build(values({ x: '10', y: '64.5', z: '-20' }))).toBe('tp Steve 10 64.5 -20');
+	});
+
+	it('refuses a teleport to oneself, to a bad name or from a bad name', () => {
+		expect(buildTeleportToPlayerCommand('Steve', 'Steve')).toBeNull();
+		expect(buildTeleportToPlayerCommand('Steve', 'steve')).toBeNull();
+		expect(buildTeleportToPlayerCommand('Steve', 'Al ex')).toBeNull();
+		expect(buildTeleportToPlayerCommand('Steve', 'a;stop')).toBeNull();
+		expect(buildTeleportToPlayerCommand('Steve', undefined)).toBeNull();
+		expect(buildTeleportToPlayerCommand('bad name', 'Alex')).toBeNull();
+	});
+
+	it('refuses coordinates that are not plain numbers inside the world', () => {
+		for (const bad of ['', 'x', '1e5', '~', '~5', '0x10', '1 2', '10\nstop', '99999999999', '30000001']) {
+			expect(buildTeleportToCoordsCommand('Steve', bad, '64', '0')).toBeNull();
+			expect(buildTeleportToCoordsCommand('Steve', '0', '64', bad)).toBeNull();
+		}
+		expect(buildTeleportToCoordsCommand('Steve', '0', '5000', '0')).toBeNull();
+		expect(buildTeleportToCoordsCommand('Steve', '0', '-64', '0')).toBe('tp Steve 0 -64 0');
+		expect(buildTeleportToCoordsCommand('Steve', '-0', '64', '0')).toBe('tp Steve 0 64 0');
+		expect(buildTeleportToCoordsCommand('Steve', '1.2345', '64', '0')).toBeNull();
+	});
+
+	it('builds give from a plain item id and a count', () => {
+		expect(command('give-item').build(values({ item: 'diamond', count: '5' }))).toBe('give Steve diamond 5');
+		expect(buildGiveCommand('Steve', ' Minecraft:Diamond_Sword ', '1')).toBe('give Steve minecraft:diamond_sword 1');
+		for (const item of ['', 'dia mond', 'diamond{Enchantments:[]}', 'diamond[x=1]', 'a\nstop', 'diamond;stop', ':diamond']) {
+			expect(buildGiveCommand('Steve', item, '1')).toBeNull();
+			expect(normalizeItemId(item)).toBeNull();
+		}
+		for (const count of ['0', '-1', '2.5', '2305', '', 'abc']) {
+			expect(buildGiveCommand('Steve', 'diamond', count)).toBeNull();
+		}
+		expect(buildGiveCommand('bad name', 'diamond', '1')).toBeNull();
+	});
+
+	it('builds experience with a known unit', () => {
+		expect(command('give-xp').build(values({ amount: '30', unit: 'levels' }))).toBe('experience add Steve 30 levels');
+		expect(buildExperienceCommand('Steve', '30', 'points')).toBe('experience add Steve 30 points');
+		expect(buildExperienceCommand('Steve', '30', 'levels; stop')).toBeNull();
+		expect(buildExperienceCommand('Steve', '0', 'points')).toBeNull();
+		expect(buildExperienceCommand('Steve', '10001', 'points')).toBeNull();
+	});
+
+	it('builds an effect from the effect list, a duration and a strength', () => {
+		expect(command('apply-effect').build(values({ effect: 'speed', seconds: '60', amplifier: '2' }))).toBe(
+			'effect give Steve speed 60 2',
+		);
+		expect(buildEffectGiveCommand('Steve', 'speed 1 1\nstop', '60', '2')).toBeNull();
+		expect(buildEffectGiveCommand('Steve', 'not_an_effect', '60', '2')).toBeNull();
+		expect(buildEffectGiveCommand('Steve', 'speed', '0', '2')).toBeNull();
+		expect(buildEffectGiveCommand('Steve', 'speed', '1000001', '2')).toBeNull();
+		expect(buildEffectGiveCommand('Steve', 'speed', '60', '256')).toBeNull();
+		expect(buildEffectGiveCommand('Steve', 'speed', '60', '-1')).toBeNull();
+	});
+
+	it('parses numbers strictly', () => {
+		const rule = { min: 0, max: 10, integer: true };
+		expect(parseToyboxNumber(' 7 ', rule)).toBe(7);
+		expect(parseToyboxNumber('7.5', rule)).toBeNull();
+		expect(parseToyboxNumber('11', rule)).toBeNull();
+		expect(parseToyboxNumber(undefined, rule)).toBeNull();
+	});
+
+	it('asks before clearing an inventory', () => {
+		expect(getToyboxAction('clear-inventory')?.confirm?.title(context())).toBe("Clear Steve's inventory?");
+		expect(getToyboxAction('clear-inventory')?.destructive).toBe(true);
+	});
+});
+
+describe('everyone commands', () => {
+	const noPlayer = (v: Record<string, string> = {}) => context({ player: null, values: v });
+
+	it('builds each command for all players', () => {
+		expect(command('heal-all').build(noPlayer())).toBe('effect give @a instant_health 1 10');
+		expect(command('feed-all').build(noPlayer())).toBe('effect give @a saturation 1 10');
+		expect(command('clear-effects-all').build(noPlayer())).toBe('effect clear @a');
+		expect(command('game-mode-all').build(noPlayer({ mode: 'adventure' }))).toBe('gamemode adventure @a');
+		expect(command('teleport-all').build(noPlayer({ target: 'Alex' }))).toBe('tp @a[name=!Alex] Alex');
+	});
+
+	it('refuses an unknown game mode and an unsafe teleport target', () => {
+		expect(command('game-mode-all').build(noPlayer({ mode: 'hardcore' }))).toBeNull();
+		expect(command('game-mode-all').build(noPlayer())).toBeNull();
+		for (const target of ['', 'a b', 'a]\nstop', 'Alex,limit=1', 'a_very_long_name_17']) {
+			expect(buildTeleportAllCommand(target)).toBeNull();
+		}
+	});
+
+	it('keeps new actions off the default pins, and multi-field forms off the Overview', () => {
+		for (const id of ['feed', 'clear-inventory', 'heal-all', 'feed-all', 'game-mode-all', 'clear-effects-all']) {
+			expect(getToyboxAction(id)?.pinnable).toBe(true);
+			expect(DEFAULT_TOYBOX_PINS).not.toContain(id);
+		}
+		for (const id of [
+			'teleport-to-player',
+			'teleport-to-coords',
+			'give-item',
+			'give-xp',
+			'apply-effect',
+			'teleport-all',
+		]) {
+			expect(getToyboxAction(id)?.pinnable).toBe(false);
+		}
+	});
+
+	it('only offers Everyone actions that need no player', () => {
+		const everyone = getToyboxSectionActions('everyone');
+		expect(everyone.length).toBeGreaterThan(0);
+		for (const action of everyone) expect(action.needsPlayer).toBe(false);
+	});
+});
+
 describe('version gating', () => {
 	it('splits heal and lightning at Minecraft 1.13', () => {
 		const heal = getToyboxAction('heal')!;
@@ -154,6 +292,17 @@ describe('version gating', () => {
 		expect(isToyboxActionSupported(heal, '1.13')).toBe(true);
 		expect(isToyboxActionSupported(heal, 'Paper 1.20.4')).toBe(true);
 		expect(isToyboxActionSupported(getToyboxAction('kick')!, '1.8.9')).toBe(true);
+	});
+
+	it('gates the 1.13 effect and experience syntax', () => {
+		for (const id of ['feed', 'give-xp', 'apply-effect', 'heal-all', 'feed-all', 'clear-effects-all']) {
+			const action = getToyboxAction(id)!;
+			expect(isToyboxActionSupported(action, '1.12.2')).toBe(false);
+			expect(isToyboxActionSupported(action, '1.13')).toBe(true);
+		}
+		for (const id of ['give-item', 'teleport-to-coords', 'teleport-to-player', 'clear-inventory', 'game-mode-all']) {
+			expect(isToyboxActionSupported(getToyboxAction(id)!, '1.8.9')).toBe(true);
+		}
 	});
 
 	it('treats year-based and unknown versions as new', () => {
