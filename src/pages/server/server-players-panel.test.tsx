@@ -221,6 +221,17 @@ describe('ServerPlayersPanel pinned Toybox actions', () => {
 		expect(screen.getByRole('button', { name: 'Day' })).toBeEnabled();
 	});
 
+	it('keeps a pinned action for everyone on when the player list is unknown', async () => {
+		mockInvoke('get_server_toybox', () => ({ pins: ['heal-all'] }));
+		mockInvoke('get_online_players', () => {
+			throw 'It needs RCON, which is off for this server.';
+		});
+		renderPanel();
+
+		expect(await screen.findByText(/Could not read the player list/)).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Heal everyone' })).toBeEnabled();
+	});
+
 	it('runs a pinned action for everyone once someone is online', async () => {
 		mockInvoke('get_server_toybox', () => ({ pins: ['heal-all'] }));
 		mockInvoke('get_online_players', () => players());

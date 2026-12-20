@@ -214,7 +214,7 @@ const ServerPlayersPanel: React.FC<Props> = ({
 					actions={worldActions}
 					live={live}
 					disabled={disabled}
-					nobodyOnline={players.length === 0}
+					nobodyOnline={data?.players.length === 0}
 					onRun={runner.run}
 					onSetToggle={runner.setToggle}
 				/>

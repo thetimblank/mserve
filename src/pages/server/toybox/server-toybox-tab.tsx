@@ -97,7 +97,8 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 
 	const disabled = !isOnline || isBusy || runner.isSending;
 
-	const nobodyOnline = players.length === 0;
+	// Only a list that was read counts: without RCON the list is unknown, and @a commands still go out over stdin.
+	const nobodyOnline = data?.players.length === 0;
 
 	const renderCards = (actions: ToyboxAction[], target: OnlinePlayer | null, needsTarget: boolean) => (
 		<div className='grid gap-3 @lg:grid-cols-2'>
