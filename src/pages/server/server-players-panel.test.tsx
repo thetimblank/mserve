@@ -288,3 +288,83 @@ describe('ServerPlayersPanel pinned Toybox actions', () => {
 		);
 	});
 });
+
+describe('ServerPlayersPanel pinned custom buttons', () => {
+	const saved = (customButtons: unknown[]) => ({
+		announcements: [],
+		timers: [],
+		schedules: [],
+		customButtons,
+		unsupported: 0,
+	});
+	const cake = {
+		id: 'b1',
+		name: 'Cake for all',
+		color: 'gold',
+		commands: ['give {player} cake'],
+		target: 'each',
+		confirm: false,
+	};
+	const home = {
+		id: 'b2',
+		name: 'Send home',
+		color: 'aqua',
+		commands: ['/tp {player} 0 80 0', 'say Welcome home {player}'],
+		target: 'player',
+		confirm: true,
+	};
+
+	it('renders a pinned button for each player in the World panel and runs it for everyone online', async () => {
+		mockInvoke('get_server_toybox', () => ({ pins: ['custom:b1'] }));
+		mockInvoke('get_server_toybox_schedules', () => saved([cake, home]));
+		mockInvoke('get_online_players', () =>
+			players({ online: 2, players: [{ name: 'Alex', isOp: false, isWhitelisted: true }, { name: 'Steve', isOp: false, isWhitelisted: true }] }),
+		);
+		renderPanel();
+
+		const button = await screen.findByRole('button', { name: 'Cake for all' });
+		await waitFor(() => expect(button).toBeEnabled());
+		expect(within(button).getByTestId('toybox-action-swatch')).toBeInTheDocument();
+		// Not pinned: not shown.
+		expect(screen.queryByRole('button', { name: 'Send home' })).toBeNull();
+		fireEvent.click(button);
+		await waitFor(() =>
+			expect(commandsSent('send_server_command').map(([, args]) => args)).toEqual([
+				{ directory: DIR, command: 'give Alex cake' },
+				{ directory: DIR, command: 'give Steve cake' },
+			]),
+		);
+	});
+
+	it('puts a pinned button for a picked player in their menu, after its confirm', async () => {
+		mockInvoke('get_server_toybox', () => ({ pins: ['custom:b2'] }));
+		mockInvoke('get_server_toybox_schedules', () => saved([cake, home]));
+		mockInvoke('get_online_players', () => players());
+		renderPanel();
+
+		const trigger = await screen.findByRole('button', { name: 'Actions for Alex' });
+		await waitFor(() => expect(commandsSent('get_server_toybox_schedules')).toHaveLength(1));
+		const menu = openMenu(trigger);
+		fireEvent.click(await within(menu).findByRole('menuitem', { name: 'Send home' }));
+		const dialog = await screen.findByRole('alertdialog');
+		expect(within(dialog).getByText('Run Send home for Alex?')).toBeInTheDocument();
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Run' }));
+		await waitFor(() =>
+			expect(commandsSent('send_server_command').map(([, args]) => args)).toEqual([
+				{ directory: DIR, command: 'tp Alex 0 80 0' },
+				{ directory: DIR, command: 'say Welcome home Alex' },
+			]),
+		);
+	});
+
+	it('keeps a pinned button for each player off while the player list is unknown', async () => {
+		mockInvoke('get_server_toybox', () => ({ pins: ['custom:b1'] }));
+		mockInvoke('get_server_toybox_schedules', () => saved([cake]));
+		mockInvoke('get_online_players', () => {
+			throw 'It needs RCON, which is off for this server.';
+		});
+		renderPanel();
+
+		expect(await screen.findByRole('button', { name: 'Cake for all' })).toBeDisabled();
+	});
+});

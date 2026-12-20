@@ -83,7 +83,9 @@ import {
 	meetsMinVersion,
 	type ItemSuggestion,
 	type NumberRule,
+	type TextColor,
 } from './commands';
+import { FUN_ACTIONS, FUN_PLAYER_ACTIONS } from './fun-actions';
 import { GAME_RULE_ACTIONS, WORLD_ACTIONS } from './world-actions';
 
 export type ToyboxGroupId = 'world' | 'players' | 'events' | 'yours';
@@ -108,7 +110,7 @@ export type ToyboxSection = {
 	description: string;
 	/** Not built yet: left out of the Toybox until its unit lands. */
 	hidden?: boolean;
-	/** Holds editors for saved Toybox data (announcements, timers, schedules), besides any actions. */
+	/** Holds editors for saved Toybox data (announcements, timers, schedules, custom buttons), besides any actions. */
 	editors?: boolean;
 };
 
@@ -138,8 +140,14 @@ export const TOYBOX_SECTIONS: readonly ToyboxSection[] = [
 		description: 'Countdowns and actions that run on a schedule.',
 		editors: true,
 	},
-	{ id: 'fun', group: 'events', title: 'Fun', description: 'Fireworks, lightning storms and other surprises.', hidden: true },
-	{ id: 'custom-buttons', group: 'yours', title: 'Custom buttons', description: 'Your own buttons that run commands.', hidden: true },
+	{ id: 'fun', group: 'events', title: 'Fun', description: 'Fireworks, lightning storms and other surprises.' },
+	{
+		id: 'custom-buttons',
+		group: 'yours',
+		title: 'Custom buttons',
+		description: 'Your own buttons that run commands.',
+		editors: true,
+	},
 ];
 
 /** A game rule's value, as `get_gamerules` reads it. */
@@ -203,6 +211,8 @@ export type ToyboxRunContext = {
 	/** Input values by input id. */
 	values: Readonly<Record<string, string>>;
 	live: ToyboxLiveState;
+	/** The names of everyone online, when the list was read (a custom button run for each player). */
+	players?: readonly string[] | null;
 };
 
 type ToyboxActionBase = {
@@ -232,6 +242,8 @@ type ToyboxActionBase = {
 	defaultPinned: boolean;
 	/** Red, for actions that are hard to undo. */
 	destructive?: boolean;
+	/** A swatch shown with the action (a custom button's color). */
+	color?: TextColor;
 	/** The run button's text (the menu item on the Overview); defaults to `label`. */
 	runLabel?: (context: ToyboxRunContext) => string;
 	/** Why the action doesn't apply to this player (hidden in menus, disabled on cards), else `null`. */
@@ -602,6 +614,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		build: (context) => buildLightningCommand(playerName(context)),
 		describe: (context) => `Struck ${playerName(context)} with lightning.`,
 	},
+	...FUN_PLAYER_ACTIONS,
 	{
 		id: 'kick',
 		section: 'players',
@@ -755,6 +768,9 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		build: () => buildClearEffectsAllCommand(),
 		describe: () => "Cleared everyone's effects.",
 	},
+
+	// Fun (`./fun-actions.ts`)
+	...FUN_ACTIONS,
 ];
 
 const ACTIONS_BY_ID = new Map(TOYBOX_ACTIONS.map((action) => [action.id, action]));

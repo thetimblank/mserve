@@ -11,12 +11,17 @@
  * Read with `get_server_toybox_schedules`, saved with
  * `set_server_toybox_schedules` (each list whole). They are editable while
  * the server is offline; the scheduler runs them while it is online. The
- * actions are one tagged union, `ToyboxScheduledAction`: a later unit adds a
+ * actions are one tagged union, `ToyboxScheduledAction`: a new kind is a new
  * `type` (a random fun event, a custom button) without changing the others.
  * Ranges match the backend's checks in `support/toybox/schedules.rs`.
+ *
+ * - **Custom buttons** (`customButtons`, the Custom buttons section): the
+ *   user's own buttons, run from the Toybox, the Overview (pinned) or a
+ *   schedule (`./custom-buttons.ts`).
  */
 import { invoke } from '@tauri-apps/api/core';
 import type { NumberRule, TextColor } from './commands';
+import { DEFAULT_RANDOM_FUN_EVENTS, type FunEvent } from './fun';
 
 export type ToyboxMessageDisplay = 'chat' | 'title' | 'actionbar';
 
@@ -33,7 +38,11 @@ export type ToyboxScheduledAction =
 	| { type: 'backup' }
 	| { type: 'command'; command: string }
 	/** Schedules only. */
-	| { type: 'start-timer'; timerId: string };
+	| { type: 'start-timer'; timerId: string }
+	/** One of `events` (the ones the server's version has), picked at random each time. */
+	| { type: 'random-fun-event'; events: FunEvent[] }
+	/** A custom button with no player target, or one run for each online player. */
+	| { type: 'custom-button'; buttonId: string };
 
 export type ToyboxScheduledActionType = ToyboxScheduledAction['type'];
 
@@ -64,12 +73,29 @@ export type ToyboxSchedule = {
 	enabled: boolean;
 	when: ToyboxScheduleWhen;
 	action: ToyboxScheduledAction;
+	/** Skips a turn while the server is known to be empty (unset on schedules saved before it existed). */
+	onlyWhenPlayersOnline?: boolean;
+};
+
+/** Who a custom button's commands are for: `{player}` in them becomes the name. */
+export type ToyboxButtonTarget = 'none' | 'player' | 'each';
+
+export type ToyboxCustomButton = {
+	id: string;
+	name: string;
+	color: TextColor;
+	/** Console commands, run in order (for each online player in turn with `each`). */
+	commands: string[];
+	target: ToyboxButtonTarget;
+	/** Asks before it runs. */
+	confirm: boolean;
 };
 
 export type ServerToyboxSchedules = {
 	announcements: ToyboxAnnouncement[];
 	timers: ToyboxTimer[];
 	schedules: ToyboxSchedule[];
+	customButtons: ToyboxCustomButton[];
 	/** Entries a newer mserve wrote that this one can't show; they are kept. */
 	unsupported: number;
 };
@@ -78,6 +104,7 @@ export type ServerToyboxSchedulesPatch = Partial<{
 	announcements: readonly ToyboxAnnouncement[];
 	timers: readonly ToyboxTimer[];
 	schedules: readonly ToyboxSchedule[];
+	customButtons: readonly ToyboxCustomButton[];
 }>;
 
 /** A running countdown (`toybox-timer-state`, `get_toybox_countdowns`). */
@@ -124,6 +151,8 @@ export const EVERY_HOURS_RULE: NumberRule = { min: 1, max: 7 * 24, integer: true
 export const TIMER_SECONDS_RULE: NumberRule = { min: 5, max: 24 * 60 * 60, integer: true };
 export const TIMER_MINUTES_RULE: NumberRule = { min: 1, max: 24 * 60, integer: true };
 export const RESTART_WARNING_RULE: NumberRule = { min: 0, max: 60, integer: true };
+export const MAX_BUTTON_NAME_LENGTH = 64;
+export const MAX_BUTTON_COMMANDS = 10;
 
 // ---- New entries ----
 
@@ -156,13 +185,27 @@ export const newToyboxSchedule = (): ToyboxSchedule => ({
 	enabled: true,
 	when: { type: 'daily', time: '04:00' },
 	action: { type: 'restart', warningMinutes: 5 },
+	onlyWhenPlayersOnline: false,
 });
+
+export const newToyboxCustomButton = (): ToyboxCustomButton => ({
+	id: createToyboxId(),
+	name: 'My button',
+	color: 'aqua',
+	commands: [''],
+	target: 'none',
+	confirm: false,
+});
+
+/** True for a button a schedule or a countdown's end can run: it needs no one to pick a player. */
+export const isSchedulableButton = (button: ToyboxCustomButton): boolean => button.target !== 'player';
 
 /** The action of `type` with fresh values, keeping a message or command already typed when it can. */
 export const switchToyboxActionType = (
 	current: ToyboxScheduledAction,
 	type: ToyboxScheduledActionType,
 	timers: readonly ToyboxTimer[],
+	customButtons: readonly ToyboxCustomButton[] = [],
 ): ToyboxScheduledAction => {
 	if (current.type === type) return current;
 	switch (type) {
@@ -176,6 +219,10 @@ export const switchToyboxActionType = (
 			return { type, command: '' };
 		case 'start-timer':
 			return { type, timerId: timers[0]?.id ?? '' };
+		case 'random-fun-event':
+			return { type, events: [...DEFAULT_RANDOM_FUN_EVENTS] };
+		case 'custom-button':
+			return { type, buttonId: customButtons.find(isSchedulableButton)?.id ?? '' };
 	}
 };
 
@@ -199,7 +246,15 @@ export const ACTION_TYPE_LABELS: Record<ToyboxScheduledActionType, string> = {
 	backup: 'Back up the server',
 	command: 'Run a command',
 	'start-timer': 'Start a timer',
+	'random-fun-event': 'Random fun event',
+	'custom-button': 'Run a custom button',
 };
+
+export const BUTTON_TARGET_OPTIONS: readonly { value: ToyboxButtonTarget; label: string }[] = [
+	{ value: 'none', label: 'No player' },
+	{ value: 'player', label: 'A player you pick' },
+	{ value: 'each', label: 'Each online player' },
+];
 
 /** "4:59", "1:02:03". */
 export const formatCountdownClock = (seconds: number): string => {

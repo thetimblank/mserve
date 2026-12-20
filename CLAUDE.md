@@ -95,7 +95,8 @@ the **run-debug** skill.
 - **Automatic backups run in the backend:** the supervisor triggers the
   `auto_backup` modes (`support/auto_backup.rs`), so they work with the server's
   page closed or the window in the background, like auto-restart. The Toybox's
-  announcements, schedules and countdowns run the same way: the supervisor starts
+  announcements, schedules (random fun events and custom buttons included) and
+  countdowns run the same way: the supervisor starts
   a scheduler thread per run once the server is online (`support/toybox_scheduler.rs`),
   which reads `.mserve-toybox.json` and ends its countdowns when the run ends.
 - **Per-server config lives in `mserve.json`** in each server's directory (RAM,

@@ -16,15 +16,21 @@
 //! RCON session, whose replies don't land in the server's console. A restart
 //! goes through the Restart button's path and a backup through the automatic
 //! backup path (reason `scheduled`), so auto-restart and the on-close backup
-//! behave as they do for a manual restart.
+//! behave as they do for a manual restart. A random fun event's commands come
+//! from `fun.rs` and a custom button's from `buttons.rs`; a button run for
+//! each player reads who is online over the RCON session first.
 
+mod buttons;
+mod fun;
 mod text;
 mod timing;
 
 use super::auto_backup::{AutoBackupReason, spawn_auto_backup};
 use super::core::{get_runtime_config, server_key};
 use super::runtime_io::{emit_system_line, write_stdin_line};
-use super::{ToyboxTimer, read_server_toybox_schedules};
+use super::{
+    ToyboxButtonTarget, ToyboxTimer, query_online_player_names, read_server_toybox_schedules,
+};
 use crate::app::{LifecycleState, ServerRuntime};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -78,6 +84,8 @@ fn schedulers() -> std::sync::MutexGuard<'static, HashMap<String, Entry>> {
 trait SchedulerSink {
     fn send(&self, line: &str) -> Result<(), String>;
     fn send_quiet(&self, line: &str) -> Result<(), String>;
+    /// The names of the players online (over RCON).
+    fn players_online(&self) -> Result<Vec<String>, String>;
     fn restart(&self);
     fn backup(&self);
     fn note(&self, line: &str);
@@ -122,6 +130,19 @@ impl SchedulerSink for AppSink {
 
     fn send_quiet(&self, line: &str) -> Result<(), String> {
         send_display_line(&self.processes, &self.key, line)
+    }
+
+    fn players_online(&self) -> Result<Vec<String>, String> {
+        let rcon = {
+            let guard = self.processes.lock().map_err(|_| "Runtime lock failed.")?;
+            guard
+                .get(&self.key)
+                .and_then(|runtime| runtime.rcon.clone())
+        };
+        let rcon = rcon.ok_or_else(|| {
+            "it needs RCON to see who is online (Settings > Telemetry & RCON).".to_string()
+        })?;
+        query_online_player_names(&rcon)
     }
 
     fn restart(&self) {
@@ -293,6 +314,9 @@ fn carry_out(effects: Vec<Effect>, key: &str, generation: u64, sink: &dyn Schedu
             Effect::SendQuiet(line) => {
                 let _ = sink.send_quiet(&line);
             }
+            Effect::SendForEachPlayer { button, commands } => {
+                send_for_each_player(&button, &commands, sink);
+            }
             Effect::Restart => sink.restart(),
             Effect::Backup => sink.backup(),
             Effect::Note(line) => sink.note(&line),
@@ -301,6 +325,30 @@ fn carry_out(effects: Vec<Effect>, key: &str, generation: u64, sink: &dyn Schedu
     }
     if changed {
         sink.countdowns_changed(countdowns_for(key, generation));
+    }
+}
+
+/// A custom button's commands for each player online now, in turn.
+fn send_for_each_player(button: &str, commands: &[String], sink: &dyn SchedulerSink) {
+    let names = match sink.players_online() {
+        Ok(names) => names,
+        Err(err) => {
+            sink.note(&format!(
+                "Toybox could not run \"{button}\" for each player: {err}"
+            ));
+            return;
+        }
+    };
+    // No one (valid) online: nothing to run.
+    let Some(lines) =
+        buttons::custom_button_lines(commands, ToyboxButtonTarget::Each, None, Some(&names))
+    else {
+        return;
+    };
+    for line in lines {
+        if let Err(err) = sink.send(&line) {
+            sink.note(&format!("Toybox could not send \"{line}\": {err}"));
+        }
     }
 }
 
@@ -415,6 +463,9 @@ mod tests {
 
     #[derive(Default)]
     struct Recorder {
+        /// Who `players_online` reports; `None` fails like a server without RCON.
+        online: Option<Vec<String>>,
+        notes: RefCell<Vec<String>>,
         sent: RefCell<Vec<String>>,
         quiet: RefCell<Vec<String>>,
         restarts: RefCell<usize>,
@@ -430,11 +481,16 @@ mod tests {
             self.quiet.borrow_mut().push(line.to_string());
             Ok(())
         }
+        fn players_online(&self) -> Result<Vec<String>, String> {
+            self.online.clone().ok_or_else(|| "no RCON".to_string())
+        }
         fn restart(&self) {
             *self.restarts.borrow_mut() += 1;
         }
         fn backup(&self) {}
-        fn note(&self, _line: &str) {}
+        fn note(&self, line: &str) {
+            self.notes.borrow_mut().push(line.to_string());
+        }
         fn countdowns_changed(&self, countdowns: Vec<ToyboxCountdownView>) {
             self.changes.borrow_mut().push(countdowns);
         }
@@ -544,6 +600,7 @@ mod tests {
                     action: ToyboxScheduledAction::Command {
                         command: "save-all".to_string(),
                     },
+                    only_when_players_online: false,
                 }]),
                 ..Default::default()
             },
@@ -594,6 +651,41 @@ mod tests {
         );
         // One connection for the run, not one per line.
         assert_eq!(server.rcon_connection_count(), 1);
+    }
+
+    #[test]
+    fn a_button_for_each_player_runs_its_commands_for_everyone_online_in_turn() {
+        let sink = Recorder {
+            online: Some(vec!["Alex".to_string(), "Steve".to_string()]),
+            ..Recorder::default()
+        };
+        carry_out(
+            vec![Effect::SendForEachPlayer {
+                button: "Cake".to_string(),
+                commands: vec!["give {player} cake".to_string(), "/say yum".to_string()],
+            }],
+            "no-scheduler",
+            0,
+            &sink,
+        );
+        assert_eq!(
+            *sink.sent.borrow(),
+            vec!["give Alex cake", "say yum", "give Steve cake", "say yum"]
+        );
+
+        // Without RCON the list can't be read: nothing is sent, and the console says why.
+        let sink = Recorder::default();
+        carry_out(
+            vec![Effect::SendForEachPlayer {
+                button: "Cake".to_string(),
+                commands: vec!["give {player} cake".to_string()],
+            }],
+            "no-scheduler",
+            0,
+            &sink,
+        );
+        assert!(sink.sent.borrow().is_empty());
+        assert!(sink.notes.borrow()[0].contains("\"Cake\" for each player"));
     }
 
     #[test]

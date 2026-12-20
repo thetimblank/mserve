@@ -1,0 +1,336 @@
+{
+	"fun": [
+		{
+			"event": "fireworks",
+			"version": "1.21.4",
+			"player": null,
+			"options": {},
+			"commands": [
+				"execute at @a run summon firework_rocket ~2 ~2 ~ {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",count:1,components:{\"minecraft:fireworks\":{flight_duration:1,explosions:[{shape:\"large_ball\",colors:[I;16733525],has_trail:true,has_twinkle:true}]}}}}",
+				"execute at @a run summon firework_rocket ~-2 ~2 ~ {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",count:1,components:{\"minecraft:fireworks\":{flight_duration:1,explosions:[{shape:\"large_ball\",colors:[I;16755200],has_trail:true,has_twinkle:true}]}}}}",
+				"execute at @a run summon firework_rocket ~ ~2 ~2 {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",count:1,components:{\"minecraft:fireworks\":{flight_duration:1,explosions:[{shape:\"large_ball\",colors:[I;5636095],has_trail:true,has_twinkle:true}]}}}}"
+			]
+		},
+		{
+			"event": "fireworks",
+			"version": "1.20.5",
+			"player": null,
+			"options": {},
+			"commands": [
+				"execute at @a run summon firework_rocket ~2 ~2 ~ {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",count:1,components:{\"minecraft:fireworks\":{flight_duration:1,explosions:[{shape:\"large_ball\",colors:[I;16733525],has_trail:true,has_twinkle:true}]}}}}",
+				"execute at @a run summon firework_rocket ~-2 ~2 ~ {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",count:1,components:{\"minecraft:fireworks\":{flight_duration:1,explosions:[{shape:\"large_ball\",colors:[I;16755200],has_trail:true,has_twinkle:true}]}}}}",
+				"execute at @a run summon firework_rocket ~ ~2 ~2 {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",count:1,components:{\"minecraft:fireworks\":{flight_duration:1,explosions:[{shape:\"large_ball\",colors:[I;5636095],has_trail:true,has_twinkle:true}]}}}}"
+			]
+		},
+		{
+			"event": "fireworks",
+			"version": null,
+			"player": null,
+			"options": {},
+			"commands": [
+				"execute at @a run summon firework_rocket ~2 ~2 ~ {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",count:1,components:{\"minecraft:fireworks\":{flight_duration:1,explosions:[{shape:\"large_ball\",colors:[I;16733525],has_trail:true,has_twinkle:true}]}}}}",
+				"execute at @a run summon firework_rocket ~-2 ~2 ~ {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",count:1,components:{\"minecraft:fireworks\":{flight_duration:1,explosions:[{shape:\"large_ball\",colors:[I;16755200],has_trail:true,has_twinkle:true}]}}}}",
+				"execute at @a run summon firework_rocket ~ ~2 ~2 {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",count:1,components:{\"minecraft:fireworks\":{flight_duration:1,explosions:[{shape:\"large_ball\",colors:[I;5636095],has_trail:true,has_twinkle:true}]}}}}"
+			]
+		},
+		{
+			"event": "fireworks",
+			"version": "26.1",
+			"player": null,
+			"options": {},
+			"commands": [
+				"execute at @a run summon firework_rocket ~2 ~2 ~ {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",count:1,components:{\"minecraft:fireworks\":{flight_duration:1,explosions:[{shape:\"large_ball\",colors:[I;16733525],has_trail:true,has_twinkle:true}]}}}}",
+				"execute at @a run summon firework_rocket ~-2 ~2 ~ {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",count:1,components:{\"minecraft:fireworks\":{flight_duration:1,explosions:[{shape:\"large_ball\",colors:[I;16755200],has_trail:true,has_twinkle:true}]}}}}",
+				"execute at @a run summon firework_rocket ~ ~2 ~2 {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",count:1,components:{\"minecraft:fireworks\":{flight_duration:1,explosions:[{shape:\"large_ball\",colors:[I;5636095],has_trail:true,has_twinkle:true}]}}}}"
+			]
+		},
+		{
+			"event": "fireworks",
+			"version": "1.20.4",
+			"player": null,
+			"options": {},
+			"commands": [
+				"execute at @a run summon firework_rocket ~2 ~2 ~ {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",Count:1b,tag:{Fireworks:{Flight:1b,Explosions:[{Type:1b,Colors:[I;16733525],Trail:1b,Flicker:1b}]}}}}",
+				"execute at @a run summon firework_rocket ~-2 ~2 ~ {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",Count:1b,tag:{Fireworks:{Flight:1b,Explosions:[{Type:1b,Colors:[I;16755200],Trail:1b,Flicker:1b}]}}}}",
+				"execute at @a run summon firework_rocket ~ ~2 ~2 {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",Count:1b,tag:{Fireworks:{Flight:1b,Explosions:[{Type:1b,Colors:[I;5636095],Trail:1b,Flicker:1b}]}}}}"
+			]
+		},
+		{
+			"event": "fireworks",
+			"version": "Paper 1.13.2",
+			"player": null,
+			"options": {},
+			"commands": [
+				"execute at @a run summon firework_rocket ~2 ~2 ~ {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",Count:1b,tag:{Fireworks:{Flight:1b,Explosions:[{Type:1b,Colors:[I;16733525],Trail:1b,Flicker:1b}]}}}}",
+				"execute at @a run summon firework_rocket ~-2 ~2 ~ {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",Count:1b,tag:{Fireworks:{Flight:1b,Explosions:[{Type:1b,Colors:[I;16755200],Trail:1b,Flicker:1b}]}}}}",
+				"execute at @a run summon firework_rocket ~ ~2 ~2 {LifeTime:30,FireworksItem:{id:\"minecraft:firework_rocket\",Count:1b,tag:{Fireworks:{Flight:1b,Explosions:[{Type:1b,Colors:[I;5636095],Trail:1b,Flicker:1b}]}}}}"
+			]
+		},
+		{
+			"event": "fireworks",
+			"version": "1.12.2",
+			"player": null,
+			"options": {},
+			"commands": null
+		},
+		{
+			"event": "lightning-storm",
+			"version": "1.21.4",
+			"player": null,
+			"options": {},
+			"commands": [
+				"execute at @a run summon lightning_bolt ~6 ~ ~6",
+				"execute at @a run summon lightning_bolt ~-6 ~ ~6",
+				"execute at @a run summon lightning_bolt ~6 ~ ~-6",
+				"execute at @a run summon lightning_bolt ~-6 ~ ~-6"
+			]
+		},
+		{
+			"event": "lightning-storm",
+			"version": "1.12.2",
+			"player": null,
+			"options": {},
+			"commands": null
+		},
+		{
+			"event": "mob-drop",
+			"version": "1.16.5",
+			"player": null,
+			"options": {
+				"mob": "sheep"
+			},
+			"commands": [
+				"execute at @a run summon sheep ~1 ~5 ~",
+				"execute at @a run summon sheep ~-1 ~5 ~",
+				"execute at @a run summon sheep ~ ~5 ~1"
+			]
+		},
+		{
+			"event": "mob-drop",
+			"version": "1.21.4",
+			"player": "Alex",
+			"options": {
+				"mob": "chicken"
+			},
+			"commands": [
+				"execute at Alex run summon chicken ~1 ~5 ~",
+				"execute at Alex run summon chicken ~-1 ~5 ~",
+				"execute at Alex run summon chicken ~ ~5 ~1"
+			]
+		},
+		{
+			"event": "mob-drop",
+			"version": "1.21.4",
+			"player": null,
+			"options": {
+				"mob": "creeper"
+			},
+			"commands": null
+		},
+		{
+			"event": "mob-drop",
+			"version": "1.21.4",
+			"player": "not a name",
+			"options": {
+				"mob": "pig"
+			},
+			"commands": null
+		},
+		{
+			"event": "launch",
+			"version": "1.21.4",
+			"player": null,
+			"options": {},
+			"commands": [
+				"effect give @a levitation 1 10 true",
+				"effect give @a slow_falling 8 0 true"
+			]
+		},
+		{
+			"event": "launch",
+			"version": "1.13",
+			"player": "Steve_2",
+			"options": {},
+			"commands": [
+				"effect give Steve_2 levitation 1 10 true",
+				"effect give Steve_2 slow_falling 8 0 true"
+			]
+		},
+		{
+			"event": "launch",
+			"version": "1.10.2",
+			"player": null,
+			"options": {},
+			"commands": null
+		},
+		{
+			"event": "random-teleport",
+			"version": "1.21.4",
+			"player": null,
+			"options": {
+				"range": "500"
+			},
+			"commands": [
+				"spreadplayers ~ ~ 10 500 false @a"
+			]
+		},
+		{
+			"event": "random-teleport",
+			"version": "1.21.4",
+			"player": null,
+			"options": {
+				"range": "2000"
+			},
+			"commands": [
+				"spreadplayers ~ ~ 10 2000 false @a"
+			]
+		},
+		{
+			"event": "random-teleport",
+			"version": "1.21.4",
+			"player": null,
+			"options": {
+				"range": "999"
+			},
+			"commands": null
+		}
+	],
+	"customButtons": [
+		{
+			"commands": [
+				"/time set day",
+				"  weather   clear "
+			],
+			"target": "none",
+			"player": null,
+			"players": null,
+			"lines": [
+				"time set day",
+				"weather clear"
+			]
+		},
+		{
+			"commands": [
+				"//say hi"
+			],
+			"target": "none",
+			"player": null,
+			"players": null,
+			"lines": [
+				"say hi"
+			]
+		},
+		{
+			"commands": [
+				"say a\nstop"
+			],
+			"target": "none",
+			"player": null,
+			"players": null,
+			"lines": [
+				"say a stop"
+			]
+		},
+		{
+			"commands": [
+				"",
+				"  "
+			],
+			"target": "none",
+			"player": null,
+			"players": null,
+			"lines": null
+		},
+		{
+			"commands": [
+				"say hi {player}"
+			],
+			"target": "none",
+			"player": null,
+			"players": null,
+			"lines": null
+		},
+		{
+			"commands": [
+				"give {player} diamond 1",
+				"tp {player} 0 100 0"
+			],
+			"target": "player",
+			"player": "Alex",
+			"players": null,
+			"lines": [
+				"give Alex diamond 1",
+				"tp Alex 0 100 0"
+			]
+		},
+		{
+			"commands": [
+				"give {player} diamond 1"
+			],
+			"target": "player",
+			"player": "bad name!",
+			"players": null,
+			"lines": null
+		},
+		{
+			"commands": [
+				"give {player} diamond 1"
+			],
+			"target": "player",
+			"player": null,
+			"players": null,
+			"lines": null
+		},
+		{
+			"commands": [
+				"give {player} cake",
+				"say {player} {player} got cake"
+			],
+			"target": "each",
+			"player": null,
+			"players": [
+				"Alex",
+				"Steve"
+			],
+			"lines": [
+				"give Alex cake",
+				"say Alex Alex got cake",
+				"give Steve cake",
+				"say Steve Steve got cake"
+			]
+		},
+		{
+			"commands": [
+				"time set day"
+			],
+			"target": "each",
+			"player": null,
+			"players": [
+				"Alex",
+				"bad name",
+				" "
+			],
+			"lines": [
+				"time set day"
+			]
+		},
+		{
+			"commands": [
+				"give {player} cake"
+			],
+			"target": "each",
+			"player": null,
+			"players": null,
+			"lines": null
+		},
+		{
+			"commands": [
+				"give {player} cake"
+			],
+			"target": "each",
+			"player": null,
+			"players": [],
+			"lines": null
+		}
+	]
+}

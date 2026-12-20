@@ -86,7 +86,8 @@ frontend logic: the backend supervisor runs them.
 
 **Toybox:** every action (World panel, player menus, the Toybox tab) is one entry in
 the registry `lib/toybox/actions.ts` (sections, inputs, command builder, `minVersion`,
-confirm, pinnable), with the World and Game rules entries in `lib/toybox/world-actions.ts`.
+confirm, pinnable), with the World and Game rules entries in `lib/toybox/world-actions.ts`
+and the Fun ones in `lib/toybox/fun-actions.ts` (builders in `fun.ts`, 1.13+ syntax).
 Game rule values come from `get_gamerules` through `pages/server/toybox/use-toybox-live-state.ts`
 (`ToyboxLiveState`: the server version, and the rules the shown actions list in
 `gamerules`). An action whose inputs need a form (`isToyboxFormAction`: several inputs, or a
@@ -102,7 +103,14 @@ timers and schedules (`lib/toybox/schedules.ts`) are saved data in the same side
 (`editors: true` on the section) through auto-saving drafts (`use-toybox-draft.ts`, fields in
 `toybox-schedule-fields.tsx`), and run by the backend scheduler. Their actions are one tagged
 union (`ToyboxScheduledAction`): a new kind of scheduled action is a new `type` there and in
-`support/toybox/schedules.rs`.
+`support/toybox/schedules.rs`. Custom buttons (`lib/toybox/custom-buttons.ts`, the
+`customButtons` list of the same data, edited in `toybox-custom-buttons-section.tsx`) become
+registry-shaped actions through `buildCustomButtonAction` (pin id `custom:<id>`), so they pin
+and run like the rest; the Overview passes them to `getPinnedToyboxActions`, and
+`ToyboxRunContext.players` carries who is online for a button run for each player. The
+scheduler builds random fun events and custom buttons in Rust (`toybox_scheduler/fun.rs`,
+`buttons.rs`): both sides are tested against `lib/toybox/toybox-command-vectors.json`, so
+change a builder on both sides and add a vector.
 
 Larger features keep their parts next to the main file: a folder named after the
 component (`components/motd-editor/`, `components/server-item-list/`) or sibling files

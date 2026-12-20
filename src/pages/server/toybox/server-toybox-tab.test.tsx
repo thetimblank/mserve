@@ -67,14 +67,20 @@ afterEach(() => {
 });
 
 describe('ServerToyboxTab', () => {
-	it('lists the sections that have landed, in their groups', async () => {
+	it('lists every section, in their groups', async () => {
 		renderTab(makeServer('online'));
 		const nav = screen.getByRole('navigation', { name: 'Settings sections' });
-		for (const title of ['World', 'Game rules', 'Players', 'Everyone', 'Messages', 'Timers & schedules']) {
+		for (const title of [
+			'World',
+			'Game rules',
+			'Players',
+			'Everyone',
+			'Messages',
+			'Timers & schedules',
+			'Fun',
+			'Custom buttons',
+		]) {
 			expect(within(nav).getByRole('button', { name: title })).toBeInTheDocument();
-		}
-		for (const title of ['Fun', 'Custom buttons']) {
-			expect(within(nav).queryByRole('button', { name: title })).toBeNull();
 		}
 		await waitFor(() => expect(calls('get_server_toybox')).toHaveLength(1));
 	});

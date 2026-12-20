@@ -71,7 +71,7 @@ describe('toybox registry', () => {
 		for (const section of TOYBOX_SECTIONS) expect(groups.has(section.group)).toBe(true);
 	});
 
-	it('hides the sections later units fill, and only those', () => {
+	it('shows every section once its unit landed', () => {
 		expect(getVisibleToyboxSections().map((section) => section.id)).toEqual([
 			'world',
 			'game-rules',
@@ -79,8 +79,10 @@ describe('toybox registry', () => {
 			'everyone',
 			'messages',
 			'timers',
+			'fun',
+			'custom-buttons',
 		]);
-		// A section shows once it has actions or editors (Timers & schedules has editors only).
+		// A section shows once it has actions or editors (Timers & schedules and Custom buttons have editors only).
 		for (const section of TOYBOX_SECTIONS) {
 			expect(getToyboxSectionActions(section.id).length > 0 || section.editors === true).toBe(!section.hidden);
 		}
