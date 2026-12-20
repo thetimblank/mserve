@@ -159,3 +159,37 @@ and a proxy hides the Toybox, Worlds, Datapacks and Backups. The gate lives in
   skips the CSP, so check a CSP change with `npx tauri build --debug --no-bundle`.
 - TS is **strict** with `noUnusedLocals`/`noUnusedParameters` — `npm run build`
   fails on unused symbols, so clean them up.
+
+## UI building blocks
+
+Reach for these shared pieces instead of hand-rolling the pattern:
+
+- **Buttons:** there is no `outline` variant; use `secondary`.
+- **Single-choice button groups** use `components/ui/segmented-control.tsx`, never
+  two buttons swapping `default`/`secondary`.
+- **Empty states** use `components/empty-state.tsx`. "Nothing here yet" (`empty`)
+  and "search found nothing" (`no-results`) are different variants.
+- **Search + filter rows** use `components/filter-bar.tsx`: one row on top, never a
+  left filter panel.
+- **Durations** (minutes/hours inputs) use `components/duration-picker.tsx`.
+- **Settings pages** use `components/settings/settings-layout.tsx` and build each
+  section body from `SettingsRows` / `SettingsRow` (label + description left,
+  control right; wide inputs as children). No Card or border around a section.
+- **Icons:** generic `lucide-react` icons only (no brand logos), so they match each
+  other. Avoid the "magic" icons (`Wand2`, `Sparkles`).
+
+## Experience tiers
+
+The user picks **Beginner**, **Standard** or **Advanced** (`experience_level` in
+`data/user.tsx`, default `standard`). Gate UI through `useExperience()`
+(`isBeginner`, `isAdvanced`, `atLeast(level)`), never the stored field directly.
+
+| Area | Beginner | Standard | Advanced |
+| --- | --- | --- | --- |
+| RAM | Auto + presets | Auto, presets, slider | Everything |
+| Provider pick (wizard) | "What do you want to build?" goal cards | Provider grid with short descriptions + help | Provider grid + manual jar/metadata |
+| Java in wizard | Automatic, inline "Download Java N" when missing | Auto or pick a detected runtime | Plus a manual java path |
+| Overview | Activity feed instead of console, stats/details hidden by default | Full overview + console | Full |
+| Server settings | Name, server list (MOTD/icon), auto restart, backups, sleep, tunnel, security, Java (auto/download only), featured server.properties fields | Adds stats tab, provider & telemetry, all featured config files | Adds custom flags, java path override, YAML editors, all raw properties, location, forwarding secrets / host overrides |
+
+Tunneling stays visible to beginners: it is the easiest way for them to host.
