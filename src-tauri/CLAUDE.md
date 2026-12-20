@@ -72,6 +72,7 @@ src/app/
 │   │                     server's directory (+ the installer/fresh-directory helpers
 │   │                     modpack.rs shares)
 │   ├── telemetry.rs      get_server_telemetry_history
+│   ├── toybox.rs         get/set_server_toybox: the Toybox data (pins) in .mserve-toybox.json
 │   ├── playit.rs         playit.gg account: get_playit_status, start_playit_claim, disconnect
 │   ├── upnp.rs           UPnP router forwarding: set/get_server_upnp, check_upnp (setup
 │   │                     guide), and the per-run map/renew/remove task the start path launches
@@ -106,6 +107,8 @@ src/app/
     │                      rewrite, its .mserve-wake-relay.json sidecar and the restore), yaml_keys.rs
     │                      and runtime_glue.rs (hooks into the supervisor and sleep listener)
     ├── content_meta.rs    .mserve-content.json provenance sidecar for installed content
+    ├── toybox.rs          .mserve-toybox.json sidecar (versioned, unknown keys kept on rewrite): the
+    │                      Toybox's pinned actions today, timers and custom buttons in later units
     ├── pending_settings.rs  .mserve-pending.json: settings saved while a JVM runs (mserve.json
     │                      keys, server.properties keys, a staged jar in .mserve-pending-jar),
     │                      applied before the next start reads its config; pending_settings/

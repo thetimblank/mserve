@@ -47,7 +47,7 @@ pub(in crate::app) fn get_default_servers_root_path() -> Result<String, String> 
 }
 
 /// Resolves a server directory that already has an mserve.json.
-fn managed_server_directory(directory: &str) -> Result<PathBuf, String> {
+pub(super) fn managed_server_directory(directory: &str) -> Result<PathBuf, String> {
     let directory_path = PathBuf::from(directory.trim());
     if !directory_path.exists() || !directory_path.is_dir() {
         return Err("Server directory does not exist.".to_string());

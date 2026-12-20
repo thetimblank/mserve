@@ -10,6 +10,7 @@ import {
 	Package,
 	Plug,
 	Settings,
+	ToyBrick,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -25,6 +26,7 @@ const tabMeta: Record<ServerContentTab, { icon: React.ReactNode; label: string }
 	overview: { icon: <Home />, label: 'Overview' },
 	network: { icon: <Network />, label: 'Network' },
 	statistics: { icon: <ChartColumnIncreasing />, label: 'Statistics' },
+	toybox: { icon: <ToyBrick />, label: 'Toybox' },
 	plugins: { icon: <Plug />, label: 'Plugins' },
 	mods: { icon: <Blocks />, label: 'Mods' },
 	worlds: { icon: <Globe />, label: 'Worlds' },
@@ -42,6 +44,7 @@ export const SERVER_TABS: ServerContentTab[] = [
 	'network',
 	'settings',
 	'statistics',
+	'toybox',
 	'plugins',
 	'mods',
 	'worlds',
@@ -68,7 +71,8 @@ export const getAvailableServerContentTabs = (providerKind?: string | null): Ser
 				return providerKind === 'modded';
 			case 'plugins':
 				return providerKind !== 'modded' && providerKind !== 'vanilla';
-			// A proxy has no worlds of its own.
+			// A proxy has no worlds of its own, and no game to play with.
+			case 'toybox':
 			case 'worlds':
 			case 'datapacks':
 			case 'backups':
