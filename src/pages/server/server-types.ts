@@ -218,6 +218,7 @@ export type ServerContentTab =
 	| 'overview'
 	| 'network'
 	| 'statistics'
+	| 'toybox'
 	| 'plugins'
 	| 'mods'
 	| 'worlds'
