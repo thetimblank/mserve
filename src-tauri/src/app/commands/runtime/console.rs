@@ -54,7 +54,10 @@ fn normalize_console_command(command: &str) -> &str {
     command.trim().trim_start_matches('/').trim()
 }
 
-fn send_server_command_blocking(
+/// A console line through the shared command path: stdin when mserve started
+/// the server, else its RCON session. A shutdown command is marked as a
+/// requested stop. The console and the Toybox scheduler send through it.
+pub(in crate::app) fn send_server_command_blocking(
     directory: &str,
     command: &str,
     processes: &Processes,

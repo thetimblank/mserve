@@ -79,7 +79,7 @@ the **run-debug** skill.
   `stopping`, `crashed`, `running-external`, `sleeping` (process parked, port held
   by the wake listener). This — not console scraping — is the authoritative server
   status, set by the supervisor via TCP port probing and by the runtime commands.
-- **Backend → frontend events** (11 of them):
+- **Backend → frontend events** (12 of them):
   - `server-runtime-state` — lifecycle change (`support/supervisor.rs` + `supervisor/run_end.rs`, `commands/runtime/`, `support/sleep_listener.rs`)
   - `server-telemetry` — a metrics sample (`support/supervisor.rs`)
   - `server-output` — a stdout/stderr console line, or a `system` line explaining a backend action (`support/runtime_io.rs`)
@@ -90,10 +90,14 @@ the **run-debug** skill.
   - `playit-tunnel-state` — per-server tunnel status/address, plus playit's progress text while starting (`support/playit.rs`)
   - `server-upnp-state` — per-server UPnP router forward status/address (`support/upnp.rs`, driven by `commands/upnp.rs`)
   - `app-close-requested` — window close/tray quit, carrying the servers a quit would kill (`app/window.rs`)
-  - `server-backups-changed` — an automatic backup (on start, on close, interval) finished or failed (`support/auto_backup.rs`)
+  - `server-backups-changed` — an automatic backup (on start, on close, interval, or a Toybox schedule's `scheduled`) finished or failed (`support/auto_backup.rs`)
+  - `toybox-timer-state` — the Toybox countdowns running on a server, with their time left, on every start, end or cancel (`support/toybox_scheduler.rs`, `commands/toybox.rs`)
 - **Automatic backups run in the backend:** the supervisor triggers the
   `auto_backup` modes (`support/auto_backup.rs`), so they work with the server's
-  page closed or the window in the background, like auto-restart.
+  page closed or the window in the background, like auto-restart. The Toybox's
+  announcements, schedules and countdowns run the same way: the supervisor starts
+  a scheduler thread per run once the server is online (`support/toybox_scheduler.rs`),
+  which reads `.mserve-toybox.json` and ends its countdowns when the run ends.
 - **Per-server config lives in `mserve.json`** in each server's directory (RAM,
   flags, provider, java path, backup policy…). The frontend mirrors a subset to
   `localStorage`; the backend owns the file. See `support/mserve_config.rs`.

@@ -22,6 +22,8 @@ pub(in crate::app) enum AutoBackupReason {
     OnStart,
     OnClose,
     Interval,
+    /// A Toybox schedule or countdown's backup: always on (the user asked for it).
+    Scheduled,
 }
 
 impl AutoBackupReason {
@@ -31,6 +33,7 @@ impl AutoBackupReason {
             Self::OnStart => "on_start",
             Self::OnClose => "on_close",
             Self::Interval => "interval",
+            Self::Scheduled => "scheduled",
         }
     }
 
@@ -39,6 +42,7 @@ impl AutoBackupReason {
             Self::OnStart => "on start",
             Self::OnClose => "on close",
             Self::Interval => "interval",
+            Self::Scheduled => "Toybox",
         }
     }
 }
@@ -78,7 +82,7 @@ impl AutoBackupSettings {
     }
 
     pub(in crate::app) fn enabled(&self, reason: AutoBackupReason) -> bool {
-        self.modes.iter().any(|mode| mode == reason.mode())
+        reason == AutoBackupReason::Scheduled || self.modes.iter().any(|mode| mode == reason.mode())
     }
 
     pub(in crate::app) fn interval(&self) -> Duration {
@@ -178,10 +182,11 @@ pub(in crate::app) fn try_claim_auto_backup(directory: &str) -> Option<AutoBacku
     InFlight::claim(server_key(directory)).map(AutoBackupClaim)
 }
 
-/// Takes an automatic backup if `reason` is enabled for the server. Blocking.
-/// Skips proxies (no worlds) and servers being restored. If the server's backup
-/// slot is taken, on-start and on-close backups wait for it (they get only one
-/// trigger per run) and an interval backup is skipped. `claim` is one already
+/// Takes an automatic backup if `reason` is enabled for the server (a
+/// `Scheduled` one always is). Blocking. Skips proxies (no worlds) and servers
+/// being restored. If the server's backup slot is taken, on-start, on-close and
+/// scheduled backups wait for it (they get only one trigger) and an interval
+/// backup is skipped. `claim` is one already
 /// taken with [`try_claim_auto_backup`].
 pub(in crate::app) fn run_auto_backup(
     app: &tauri::AppHandle,

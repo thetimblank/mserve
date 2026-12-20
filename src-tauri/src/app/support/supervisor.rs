@@ -7,7 +7,8 @@
 //!   * collects a telemetry sample (SLP + sysinfo + RCON) on a cadence,
 //!     persists it to the time-series store, and
 //!   * emits `server-runtime-state` and `server-telemetry` events, and
-//!   * triggers the automatic backups (on start, on close, on an interval).
+//!   * triggers the automatic backups (on start, on close, on an interval), and
+//!   * starts the run's Toybox scheduler once the server is online.
 //!
 //! The frontend is a pure consumer of these events plus a one-shot snapshot.
 
@@ -27,6 +28,7 @@ use super::telemetry::{
     probe_port,
 };
 use super::telemetry_store;
+use super::toybox_scheduler::spawn_toybox_scheduler;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -74,6 +76,8 @@ pub(in crate::app) fn spawn_supervisor(
         // last interval backup); the settings are re-read once a minute.
         let mut last_interval_backup: Option<Instant> = None;
         let mut next_interval_check = Instant::now();
+        // The Toybox scheduler starts once per run, when it is first online.
+        let mut toybox_started = false;
 
         loop {
             // Phase 1: brief lock — read a snapshot and detect process exit.
@@ -330,6 +334,18 @@ pub(in crate::app) fn spawn_supervisor(
                         AutoBackupReason::Interval,
                     );
                 }
+            }
+            // Game servers only (a proxy has no Toybox). The scheduler ends on
+            // its own once the run is no longer online.
+            if online_now && !snapshot.is_proxy && !toybox_started {
+                toybox_started = true;
+                spawn_toybox_scheduler(
+                    processes.clone(),
+                    app.clone(),
+                    key.clone(),
+                    generation,
+                    snapshot.directory.clone(),
+                );
             }
             if starting_too_long {
                 starting_warned = true;

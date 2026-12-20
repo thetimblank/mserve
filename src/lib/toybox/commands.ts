@@ -352,3 +352,97 @@ export const buildGameModeAllCommand = (mode: string | undefined): string | null
 /** Everyone else to `target` (the target is left out of the selector). */
 export const buildTeleportAllCommand = (target: string | undefined): string | null =>
 	target !== undefined && isValidPlayerName(target) ? `tp ${EVERYONE}[name=!${target}] ${target}` : null;
+
+// ---- Messages ----
+
+/** `title` (1.8), the `actionbar` title (1.11) and custom boss bars (1.13, the Toybox countdowns). */
+export const TITLE_VERSION = '1.8';
+export const ACTIONBAR_VERSION = '1.11';
+export const BOSSBAR_VERSION = '1.13';
+
+/** The named colors of Minecraft's text components, as the color pickers list them. */
+export const TEXT_COLORS = [
+	{ value: 'white', label: 'White' },
+	{ value: 'yellow', label: 'Yellow' },
+	{ value: 'gold', label: 'Gold' },
+	{ value: 'green', label: 'Green' },
+	{ value: 'dark_green', label: 'Dark green' },
+	{ value: 'aqua', label: 'Aqua' },
+	{ value: 'dark_aqua', label: 'Dark aqua' },
+	{ value: 'blue', label: 'Blue' },
+	{ value: 'dark_blue', label: 'Dark blue' },
+	{ value: 'light_purple', label: 'Light purple' },
+	{ value: 'dark_purple', label: 'Dark purple' },
+	{ value: 'red', label: 'Red' },
+	{ value: 'dark_red', label: 'Dark red' },
+	{ value: 'gray', label: 'Gray' },
+	{ value: 'dark_gray', label: 'Dark gray' },
+	{ value: 'black', label: 'Black' },
+] as const;
+
+export type TextColor = (typeof TEXT_COLORS)[number]['value'];
+
+export const isTextColor = (value: string | undefined): value is TextColor =>
+	TEXT_COLORS.some((color) => color.value === value);
+
+/** A swatch for each color (the game's own chat colors). */
+export const TEXT_COLOR_HEX: Record<TextColor, string> = {
+	white: '#ffffff',
+	yellow: '#ffff55',
+	gold: '#ffaa00',
+	green: '#55ff55',
+	dark_green: '#00aa00',
+	aqua: '#55ffff',
+	dark_aqua: '#00aaaa',
+	blue: '#5555ff',
+	dark_blue: '#0000aa',
+	light_purple: '#ff55ff',
+	dark_purple: '#aa00aa',
+	red: '#ff5555',
+	dark_red: '#aa0000',
+	gray: '#aaaaaa',
+	dark_gray: '#555555',
+	black: '#000000',
+};
+
+/**
+ * A JSON text component for `tellraw` / `title`, or `null` when nothing is
+ * left of the text or the color is unknown. The text is cleaned like a
+ * broadcast (one line, capped), and `JSON.stringify` escapes its quotes and
+ * backslashes, so it can't end the component early. Those escapes are also
+ * valid SNBT, which 1.21.5+ reads in commands. Matches the scheduler's
+ * `text_component` in Rust.
+ */
+export const buildTextComponent = (text: string | undefined, color: string | undefined): string | null => {
+	const clean = sanitizeBroadcastText(text ?? '');
+	if (!clean || !isTextColor(color)) return null;
+	return `{"text":${JSON.stringify(clean)},"color":"${color}"}`;
+};
+
+/** A colored chat line to everyone (`tellraw`). */
+export const buildColoredMessageCommand = (text: string | undefined, color: string | undefined): string | null => {
+	const component = buildTextComponent(text, color);
+	return component && `tellraw @a ${component}`;
+};
+
+/**
+ * A title (and an optional subtitle) across everyone's screen. The subtitle
+ * goes first, as the game shows it with the next title; a blank one is sent
+ * empty so an earlier subtitle doesn't show again.
+ */
+export const buildTitleCommands = (
+	title: string | undefined,
+	subtitle: string | undefined,
+	color: string | undefined,
+): string[] | null => {
+	const main = buildTextComponent(title, color);
+	if (!main) return null;
+	const sub = buildTextComponent(subtitle, color) ?? '{"text":""}';
+	return [`title @a subtitle ${sub}`, `title @a title ${main}`];
+};
+
+/** A line above everyone's hotbar. */
+export const buildActionbarCommand = (text: string | undefined, color: string | undefined): string | null => {
+	const component = buildTextComponent(text, color);
+	return component && `title @a actionbar ${component}`;
+};
