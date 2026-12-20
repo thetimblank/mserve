@@ -51,7 +51,7 @@ pub(super) fn java_major(java: &Path) -> Option<u32> {
     parse_java_major(&String::from_utf8_lossy(&output.stderr))
 }
 
-fn free_port() -> u16 {
+pub(super) fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
         .expect("bind ephemeral port")
         .local_addr()
@@ -68,7 +68,28 @@ pub(super) struct RunningServer {
     logs: Arc<Mutex<String>>,
 }
 
+/// A server directory with eula + server.properties written, not started yet.
+pub(super) struct ServerDir {
+    pub(super) dir: PathBuf,
+    pub(super) game_port: u16,
+    pub(super) rcon_port: u16,
+    pub(super) rcon_password: String,
+}
+
 impl RunningServer {
+    /// Everything the server printed so far.
+    pub(super) fn logs(&self) -> String {
+        self.logs
+            .lock()
+            .map(|logs| logs.clone())
+            .unwrap_or_default()
+    }
+
+    /// Sends one command over RCON.
+    pub(super) fn rcon(&self, command: &str) -> Option<String> {
+        rcon_command(self.rcon_port, &self.rcon_password, command)
+    }
+
     /// Heuristic: did the server refuse to boot because the host JVM is too old for
     /// this jar? Covers both the raw JVM signal (`UnsupportedClassVersionError`) and
     /// providers like Paper that run their own pre-flight Java check and exit with a
@@ -123,6 +144,12 @@ fn spawn_drain<R: Read + Send + 'static>(reader: R, logs: Arc<Mutex<String>>, ca
 /// ports) and spawns the JVM. Mirrors how mserve provisions a server. stdin is
 /// null and stdout/stderr are captured, so the server can never touch the console.
 pub(super) fn boot_server(java: &Path, jar: &Path, case: &str) -> RunningServer {
+    spawn_server(java, jar, prepare_server_dir(case, ""), case)
+}
+
+/// Writes eula + server.properties (plus `extra_properties` lines) into a fresh
+/// run directory with free ports.
+pub(super) fn prepare_server_dir(case: &str, extra_properties: &str) -> ServerDir {
     let dir = cache_dir().join(format!("run-{case}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create run dir");
@@ -141,7 +168,8 @@ pub(super) fn boot_server(java: &Path, jar: &Path, case: &str) -> RunningServer 
              rcon.port={rcon_port}\n\
              rcon.password={rcon_password}\n\
              max-players=5\n\
-             spawn-protection=0\n"
+             spawn-protection=0\n\
+             {extra_properties}"
         ),
     )
     .expect("write server.properties");
@@ -164,6 +192,27 @@ pub(super) fn boot_server(java: &Path, jar: &Path, case: &str) -> RunningServer 
     )
     .expect("write velocity.toml");
 
+    ServerDir {
+        dir,
+        game_port,
+        rcon_port,
+        rcon_password,
+    }
+}
+
+/// Starts the JVM in `server` (stdin null, output captured into the log).
+pub(super) fn spawn_server(
+    java: &Path,
+    jar: &Path,
+    server: ServerDir,
+    case: &str,
+) -> RunningServer {
+    let ServerDir {
+        dir,
+        game_port,
+        rcon_port,
+        rcon_password,
+    } = server;
     let mut child = Command::new(java)
         .current_dir(&dir)
         .args(["-Xmx1G", "-Xms512M", "-jar"])

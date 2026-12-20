@@ -5,6 +5,7 @@ import { Toaster } from 'sonner';
 import type { Server } from '@/data/servers';
 import { buildCreatedServer } from '@/lib/mserve-server-mapper';
 import { createDefaultServerSetupForm } from '@/lib/mserve-sync';
+import { createProvider } from '@/lib/server-provider';
 import { invokeMock, mockInvoke } from '@/test/tauri-mock';
 
 import { SleepModeSettingsSection } from './sleep-mode-section';
@@ -25,6 +26,9 @@ vi.mock('@/data/servers', async (importOriginal) => ({
 	useServers: () => ({ updateServer }),
 }));
 
+const networks: { proxyServerId: string | null; members: { serverId: string }[] }[] = [];
+vi.mock('@/data/networks', () => ({ useNetworks: () => ({ networks }) }));
+
 const context = {
 	server: {} as Server,
 	isFormLocked: false,
@@ -42,6 +46,7 @@ const makeServer = (over: Partial<Server> = {}): Server => ({
 	sleep_enabled: false,
 	sleep_idle_minutes: 15,
 	sleep_motd: '§eSleeping. §7Join to wake this server',
+	provider: createProvider('paper'),
 	...over,
 });
 
@@ -61,6 +66,9 @@ beforeEach(() => {
 	context.isBusy = false;
 	mockInvoke('get_server_icon', () => null);
 	mockInvoke('set_server_sleep_settings', () => undefined);
+	mockInvoke('get_server_seamless_wake', () => false);
+	mockInvoke('set_server_seamless_wake', () => ({ staged: false }));
+	networks.length = 0;
 });
 
 describe('SleepModeSettingsSection', () => {
@@ -137,5 +145,63 @@ describe('SleepModeSettingsSection', () => {
 		// The page's form follows, so its own save does not write the old values back.
 		expect(context.updateSettingsField).toHaveBeenCalledWith('sleep_idle_minutes', 30);
 		expect(invokeMock).not.toHaveBeenCalledWith('update_server_settings', expect.anything());
+	});
+});
+
+describe('Seamless wake', () => {
+	const checkbox = () => screen.getByRole('checkbox', { name: 'Seamless wake' });
+
+	it('is off by default and saves as soon as it is turned on', async () => {
+		renderSection();
+		await waitFor(() => expect(checkbox()).toBeEnabled());
+		expect(checkbox()).not.toBeChecked();
+
+		fireEvent.click(checkbox());
+
+		await waitFor(() =>
+			expect(invokeMock).toHaveBeenCalledWith('set_server_seamless_wake', {
+				directory: 'C:/servers/Survival',
+				enabled: true,
+			}),
+		);
+		await waitFor(() => expect(checkbox()).toBeChecked());
+	});
+
+	it('says a change made while the server runs applies on the next start', async () => {
+		context.server = makeServer({ status: 'online' });
+		mockInvoke('set_server_seamless_wake', () => ({ staged: true }));
+		renderSection();
+		await waitFor(() => expect(checkbox()).toBeEnabled());
+
+		fireEvent.click(checkbox());
+
+		expect(await screen.findByText('Saved. Applies on the next start.')).toBeInTheDocument();
+	});
+
+	it('is unavailable with a reason for a provider that cannot read the relay header', async () => {
+		context.server = makeServer({ provider: createProvider('vanilla') });
+		renderSection();
+
+		expect(await screen.findByText('Only Paper, Purpur and Folia servers can wake seamlessly.')).toBeInTheDocument();
+		await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('get_server_seamless_wake', expect.anything()));
+		expect(checkbox()).toBeDisabled();
+	});
+
+	it('is unavailable with a reason for a network member', async () => {
+		networks.push({ proxyServerId: 'proxy', members: [{ serverId: 'srv' }] });
+		renderSection();
+
+		expect(await screen.findByText(/Not for a server in a network/)).toBeInTheDocument();
+		await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('get_server_seamless_wake', expect.anything()));
+		expect(checkbox()).toBeDisabled();
+	});
+
+	it('can still be turned off when the server became ineligible while it was on', async () => {
+		networks.push({ proxyServerId: 'proxy', members: [{ serverId: 'srv' }] });
+		mockInvoke('get_server_seamless_wake', () => true);
+		renderSection();
+
+		await waitFor(() => expect(checkbox()).toBeChecked());
+		expect(checkbox()).toBeEnabled();
 	});
 });
