@@ -149,8 +149,7 @@ Supported Providers
 
 ### Potential future features
 
-Ideas from the UX rehaul planning ([docs/rehaul/](docs/rehaul/README.md)) that were
-deliberately left out for now.
+Ideas from the UX rehaul planning that were deliberately left out for now.
 
 **Automatic port-forward check.** The hosting guide currently asks the user to test
 with a friend. An automated check needs a vantage point outside the user's network,
