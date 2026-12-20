@@ -85,7 +85,7 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 			refreshLive();
 		},
 	});
-	const { pins: loadedPins, setPinned } = useToyboxPins(server.directory);
+	const { pins: loadedPins, error: pinsError, setPinned } = useToyboxPins(server.directory);
 	const pins = React.useMemo(() => new Set(resolveToyboxPins(loadedPins)), [loadedPins]);
 
 	const players = React.useMemo(() => data?.players ?? [], [data]);
@@ -182,7 +182,18 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 				groups={GROUPS}
 				sections={getVisibleToyboxSections().map(toSettingsSection)}
 				searchPlaceholder='Search Toybox...'
-				banner={isOnline ? undefined : <OfflineNotice />}
+				banner={
+					isOnline && !pinsError ? undefined : (
+						<>
+							{!isOnline && <OfflineNotice />}
+							{pinsError && (
+								<p role='alert' className='mb-6 text-sm text-destructive'>
+									{pinsError} Pins can't be changed until it can be read again.
+								</p>
+							)}
+						</>
+					)
+				}
 			/>
 			{runner.confirmDialog}
 		</>
