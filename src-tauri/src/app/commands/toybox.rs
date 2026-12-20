@@ -9,9 +9,10 @@ use super::settings::managed_server_directory;
 use std::path::Path;
 
 /// The server's Toybox data. `pins` is `null` until the user changes a pin.
+/// Errors when the sidecar exists but can't be read (in use, no permission).
 #[tauri::command]
 pub(in crate::app) fn get_server_toybox(directory: String) -> Result<ServerToybox, String> {
-    Ok(read_server_toybox(Path::new(directory.trim())))
+    read_server_toybox(Path::new(directory.trim()))
 }
 
 /// Saves the fields `patch` sets and keeps the rest of the file, unknown keys
@@ -40,6 +41,6 @@ mod tests {
 
         std::fs::write(dir.path().join("mserve.json"), r#"{"id":"srv"}"#).unwrap();
         let saved = set_server_toybox(directory.clone(), patch()).unwrap();
-        assert_eq!(get_server_toybox(directory).unwrap(), saved);
+        assert_eq!(get_server_toybox(directory), Ok(saved));
     }
 }
