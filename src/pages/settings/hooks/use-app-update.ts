@@ -1,197 +1,92 @@
 import React from 'react';
-import { isTauri } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
-import { check, type Update } from '@tauri-apps/plugin-updater';
 import { toast } from 'sonner';
-import { getErrorMessage } from '@/lib/utils';
+import {
+	checkForAppUpdate,
+	getAppUpdaterSnapshot,
+	installAppUpdate,
+	isUpdaterAvailable,
+	subscribeAppUpdater,
+	type AppUpdaterSnapshot,
+} from '@/lib/app-updater';
 
-type State = {
-	isDesktopApp: boolean;
-	isVersionReady: boolean;
-	currentVersion: string;
-	status: 'idle' | 'checking' | 'installing';
-	availableUpdate: Update | null;
-	message: string;
-	errorMessage: string | null;
-};
-
-type Action =
-	| { type: 'setDesktopMode'; isDesktopApp: boolean; message: string }
-	| { type: 'setVersion'; version: string }
-	| { type: 'setChecking' }
-	| { type: 'setInstalling' }
-	| { type: 'setAvailableUpdate'; update: Update; message: string }
-	| { type: 'setNoUpdate'; message: string }
-	| { type: 'setInstalled'; message: string }
-	| { type: 'setError'; message: string }
-	| { type: 'setIdle' };
-
-const initialState: State = {
-	isDesktopApp: false,
-	isVersionReady: false,
-	currentVersion: '',
-	status: 'idle',
-	availableUpdate: null,
-	message: 'Not checked yet.',
-	errorMessage: null,
-};
-
-const reducer = (state: State, action: Action): State => {
-	switch (action.type) {
-		case 'setDesktopMode':
-			return {
-				...state,
-				isDesktopApp: action.isDesktopApp,
-				message: action.message,
-				errorMessage: null,
-			};
-		case 'setVersion':
-			return {
-				...state,
-				currentVersion: action.version,
-				isVersionReady: true,
-			};
-		case 'setChecking':
-			return {
-				...state,
-				status: 'checking',
-				errorMessage: null,
-			};
-		case 'setInstalling':
-			return {
-				...state,
-				status: 'installing',
-				errorMessage: null,
-			};
-		case 'setAvailableUpdate':
-			return {
-				...state,
-				availableUpdate: action.update,
-				message: action.message,
-				errorMessage: null,
-			};
-		case 'setNoUpdate':
-			return {
-				...state,
-				availableUpdate: null,
-				message: action.message,
-				errorMessage: null,
-			};
-		case 'setInstalled':
-			return {
-				...state,
-				availableUpdate: null,
-				message: action.message,
-				errorMessage: null,
-			};
-		case 'setError':
-			return {
-				...state,
-				errorMessage: action.message,
-				message: action.message,
-			};
-		case 'setIdle':
-			return {
-				...state,
-				status: 'idle',
-			};
-		default:
-			return state;
+/** The status line under "Current version" for a given updater state. */
+export const describeAppUpdate = (isDesktopApp: boolean, snapshot: AppUpdaterSnapshot): string => {
+	if (!isDesktopApp) return 'Updater is available in desktop app builds only.';
+	if (snapshot.error) return snapshot.error;
+	if (snapshot.status === 'checking') return 'Checking for updates...';
+	if (snapshot.status === 'downloading') {
+		return snapshot.progress === null
+			? 'Downloading update...'
+			: `Downloading update... ${Math.round(snapshot.progress * 100)}%`;
 	}
+	if (snapshot.status === 'installed') return 'Update installed. Restart MSERVE to finish updating.';
+	if (snapshot.available) return `Update ${snapshot.available.version} is available.`;
+	if (snapshot.lastCheckedAt !== null) return 'You are on the latest version.';
+	return 'Not checked yet.';
 };
 
 export const useAppUpdate = () => {
-	const [state, dispatch] = React.useReducer(reducer, initialState);
+	const snapshot = React.useSyncExternalStore(subscribeAppUpdater, getAppUpdaterSnapshot);
+	const isDesktopApp = isUpdaterAvailable();
+	const [currentVersion, setCurrentVersion] = React.useState('');
+	const [isVersionReady, setIsVersionReady] = React.useState(false);
 
 	React.useEffect(() => {
-		if (!isTauri()) {
-			dispatch({
-				type: 'setDesktopMode',
-				isDesktopApp: false,
-				message: 'Updater is available in desktop app builds only.',
-			});
-			dispatch({ type: 'setVersion', version: 'Web build' });
+		if (!isDesktopApp) {
+			setCurrentVersion('Web build');
+			setIsVersionReady(true);
 			return;
 		}
-
-		dispatch({
-			type: 'setDesktopMode',
-			isDesktopApp: true,
-			message: state.message,
-		});
 
 		let mounted = true;
 		getVersion()
 			.then((version) => {
-				if (!mounted) return;
-				dispatch({ type: 'setVersion', version });
+				if (mounted) setCurrentVersion(version);
 			})
 			.catch(() => {
-				if (!mounted) return;
-				dispatch({ type: 'setVersion', version: 'Unavailable' });
+				if (mounted) setCurrentVersion('Unavailable');
+			})
+			.finally(() => {
+				if (mounted) setIsVersionReady(true);
 			});
 
 		return () => {
 			mounted = false;
 		};
-	}, []);
+	}, [isDesktopApp]);
 
 	const checkForUpdates = React.useCallback(async () => {
-		if (!state.isDesktopApp) {
+		if (!isDesktopApp) {
 			toast.error('Updater is only available in desktop app builds.');
 			return;
 		}
 
-		dispatch({ type: 'setChecking' });
-		try {
-			const update = await check();
-			if (!update) {
-				const message = 'You are on the latest version.';
-				dispatch({ type: 'setNoUpdate', message });
-				toast.success(message);
-				return;
-			}
-
-			const message = `Update ${update.version} is available.`;
-			dispatch({ type: 'setAvailableUpdate', update, message });
-			toast.info(message);
-		} catch (error) {
-			const message = getErrorMessage(error, 'Failed to check for updates.');
-			dispatch({ type: 'setError', message });
-			toast.error(message);
-		} finally {
-			dispatch({ type: 'setIdle' });
-		}
-	}, [state.isDesktopApp]);
+		const update = await checkForAppUpdate();
+		const { error } = getAppUpdaterSnapshot();
+		if (error) toast.error(error);
+		else if (update) toast.info(`Update ${update.version} is available.`);
+		else toast.success('You are on the latest version.');
+	}, [isDesktopApp]);
 
 	const installUpdate = React.useCallback(async () => {
-		if (!state.availableUpdate) {
-			return;
+		const installed = await installAppUpdate();
+		if (installed) {
+			toast.success('Update installed. Restart MSERVE to finish updating.');
+		} else {
+			const { error } = getAppUpdaterSnapshot();
+			if (error) toast.error(error);
 		}
-
-		dispatch({ type: 'setInstalling' });
-		try {
-			await state.availableUpdate.downloadAndInstall();
-			const message = 'Update installed. Restart MSERVE to finish updating.';
-			dispatch({ type: 'setInstalled', message });
-			toast.success(message);
-		} catch (error) {
-			const message = getErrorMessage(error, 'Failed to install update.');
-			dispatch({ type: 'setError', message });
-			toast.error(message);
-		} finally {
-			dispatch({ type: 'setIdle' });
-		}
-	}, [state.availableUpdate]);
+	}, []);
 
 	return {
-		currentVersion: state.currentVersion,
-		isVersionReady: state.isVersionReady,
-		isCheckingUpdate: state.status === 'checking',
-		isInstallingUpdate: state.status === 'installing',
-		availableUpdate: state.availableUpdate,
-		updateMessage: state.message,
-		errorMessage: state.errorMessage,
+		currentVersion,
+		isVersionReady,
+		isCheckingUpdate: snapshot.status === 'checking',
+		isInstallingUpdate: snapshot.status === 'downloading',
+		availableUpdate: snapshot.status === 'installed' ? null : snapshot.available,
+		updateMessage: describeAppUpdate(isDesktopApp, snapshot),
+		errorMessage: snapshot.error,
 		checkForUpdates,
 		installUpdate,
 	};

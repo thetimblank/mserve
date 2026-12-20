@@ -51,10 +51,16 @@ a `.sig`.
 
 ## 4. Publish (CI does the heavy lifting)
 
-`.github/workflows/release-tauri.yml` triggers on a pushed `v*` tag, builds on
-`windows-latest` **and** `ubuntu-22.04`, uploads each platform's installers to
-the GitHub Release, then a final job merges both platforms' updater signatures
-into one `latest.json`.
+`.github/workflows/release-tauri.yml` triggers on a pushed `v*` tag. It creates the
+release as a **draft**, builds on `windows-latest` **and** `ubuntu-22.04`, uploads
+every installer with its `.sig` (the job signs `.deb`/`.rpm` itself if the bundler
+didn't), merges the per-installer updater entries into `latest.json`
+(`scripts/release/latest-json.mjs` fails if a key such as `windows-x86_64-msi` or
+`linux-x86_64-deb` is missing), verifies every signature against the public key in
+`tauri.conf.json` with `minisign`, and only then publishes the release as latest.
+A failed run leaves a draft, and installed apps keep updating from the previous
+release. Never publish a draft by hand, and don't upload assets by hand.
+
 So the normal flow is:
 
 ```bash
@@ -70,3 +76,4 @@ name matches the version you bumped.
 - [ ] Same semver in package.json, Cargo.toml, tauri.conf.json
 - [ ] `npm run release:build` succeeds locally (or rely on CI)
 - [ ] Tag `vX.Y.Z` matches the bumped version
+- [ ] After CI: the release is published (not a draft) and its last job, "Check what installed apps will see", passed

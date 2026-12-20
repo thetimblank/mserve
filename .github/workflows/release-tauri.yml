@@ -1,5 +1,13 @@
 name: Release Tauri
 
+# Every installed copy of mserve updates from
+# https://github.com/<repo>/releases/latest/download/latest.json, so that URL must never
+# point at a release without a working latest.json. The release therefore stays a draft
+# (invisible to the updater) until every installer is uploaded, latest.json is built and
+# each signature in it is checked against the app's public key. Only then is it
+# published as the latest release. A failed build leaves a draft and the previous
+# release keeps serving updates.
+
 on:
    push:
       tags:
@@ -8,20 +16,18 @@ on:
 permissions:
    contents: write
 
+# Two tags pushed close together must not publish out of order.
+concurrency:
+   group: release-tauri
+   cancel-in-progress: false
+
+env:
+   GH_TOKEN: ${{ github.token }}
+
 jobs:
-   build:
-      name: Build (${{ matrix.updater_platform }})
-      strategy:
-         fail-fast: false
-         matrix:
-            include:
-               - os: windows-latest
-                 updater_platform: windows-x86_64
-               # 22.04 keeps the glibc requirement low so the binaries run on
-               # older distros too.
-               - os: ubuntu-22.04
-                 updater_platform: linux-x86_64
-      runs-on: ${{ matrix.os }}
+   draft:
+      name: Create draft release
+      runs-on: ubuntu-latest
 
       steps:
          - name: Checkout
@@ -43,6 +49,37 @@ jobs:
                 echo "Tag $tag does not match the manifest versions; bump all three to $expected." >&2
                 exit 1
               fi
+
+         - name: Create the draft release
+           shell: bash
+           run: |
+              set -euo pipefail
+              tag='${{ github.ref_name }}'
+              if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+                echo "Release $tag already exists (a re-run), so its assets will be replaced."
+              else
+                gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+                  --title "$tag" --generate-notes
+              fi
+
+   build:
+      name: Build (${{ matrix.platform }})
+      needs: draft
+      strategy:
+         fail-fast: false
+         matrix:
+            include:
+               - os: windows-latest
+                 platform: windows
+               # 22.04 keeps the glibc requirement low so the binaries run on
+               # older distros too.
+               - os: ubuntu-22.04
+                 platform: linux
+      runs-on: ${{ matrix.os }}
+
+      steps:
+         - name: Checkout
+           uses: actions/checkout@v4
 
          - name: Install Linux system dependencies (Tauri)
            if: runner.os == 'Linux'
@@ -74,94 +111,71 @@ jobs:
               TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
            run: npm run release:build
 
-         # Each platform writes a small JSON fragment describing its updater
-         # artifact (URL + minisign signature); the manifest job merges the
-         # fragments into the single latest.json the updater plugin fetches.
+         # The updater installs .deb and .rpm packages directly, so they need a
+         # signature like the AppImage. Sign any the bundler left unsigned.
+         - name: Sign Linux packages for the updater
+           if: runner.os == 'Linux'
+           shell: bash
+           env:
+              TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+              TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+           run: |
+              set -euo pipefail
+              shopt -s nullglob
+              for package in src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/rpm/*.rpm; do
+                if [ ! -f "$package.sig" ]; then
+                  echo "Signing $package"
+                  npx tauri signer sign "$package"
+                fi
+              done
+
          - name: Collect updater fragment (Windows)
            if: runner.os == 'Windows'
-           shell: pwsh
+           shell: bash
            run: |
-              $ErrorActionPreference = 'Stop'
-              $tag = '${{ github.ref_name }}'
-              $repo = '${{ github.repository }}'
-
-              $nsisBundleDir = 'src-tauri/target/release/bundle/nsis'
-              $setupExe = Get-ChildItem $nsisBundleDir -Filter '*-setup.exe' | Select-Object -First 1
-              if (-not $setupExe) {
-                throw 'No NSIS setup executable found in bundle output.'
-              }
-
-              $setupSigPath = "$($setupExe.FullName).sig"
-              if (-not (Test-Path $setupSigPath)) {
-                throw "Missing signature file for $($setupExe.Name): $setupSigPath"
-              }
-
-              $fragment = @{
-                platform = 'windows-x86_64'
-                signature = (Get-Content $setupSigPath -Raw).Trim()
-                url = "https://github.com/$repo/releases/download/$tag/$($setupExe.Name)"
-              }
-              $fragment | ConvertTo-Json | Out-File -FilePath 'updater-windows-x86_64.json' -Encoding utf8
+              node scripts/release/updater-fragment.mjs updater-windows.json '${{ github.ref_name }}' "$GITHUB_REPOSITORY" \
+                --entry 'windows-x86_64,windows-x86_64-nsis' src-tauri/target/release/bundle/nsis '-setup.exe' \
+                --entry 'windows-x86_64-msi' src-tauri/target/release/bundle/msi '.msi'
 
          - name: Collect updater fragment (Linux)
            if: runner.os == 'Linux'
            shell: bash
            run: |
-              set -euo pipefail
-              tag='${{ github.ref_name }}'
-              repo='${{ github.repository }}'
-
-              appimage_dir='src-tauri/target/release/bundle/appimage'
-              appimage=$(find "$appimage_dir" -maxdepth 1 -name '*.AppImage' | head -n 1)
-              if [ -z "$appimage" ]; then
-                echo 'No AppImage found in bundle output.' >&2
-                exit 1
-              fi
-              if [ ! -f "$appimage.sig" ]; then
-                echo "Missing signature file for $appimage" >&2
-                exit 1
-              fi
-
-              name=$(basename "$appimage")
-              jq -n \
-                --arg platform 'linux-x86_64' \
-                --arg signature "$(cat "$appimage.sig")" \
-                --arg url "https://github.com/$repo/releases/download/$tag/$name" \
-                '{platform: $platform, signature: $signature, url: $url}' \
-                > updater-linux-x86_64.json
+              node scripts/release/updater-fragment.mjs updater-linux.json '${{ github.ref_name }}' "$GITHUB_REPOSITORY" \
+                --entry 'linux-x86_64,linux-x86_64-appimage' src-tauri/target/release/bundle/appimage '.AppImage' \
+                --entry 'linux-x86_64-deb' src-tauri/target/release/bundle/deb '.deb' \
+                --entry 'linux-x86_64-rpm' src-tauri/target/release/bundle/rpm '.rpm'
 
          - name: Upload updater fragment
            uses: actions/upload-artifact@v4
            with:
-              name: updater-${{ matrix.updater_platform }}
-              path: updater-${{ matrix.updater_platform }}.json
+              name: updater-${{ matrix.platform }}
+              path: updater-${{ matrix.platform }}.json
 
-         - name: Upload GitHub release assets (Windows)
+         - name: Upload installers to the draft release (Windows)
            if: runner.os == 'Windows'
-           uses: softprops/action-gh-release@v2
-           with:
-              tag_name: ${{ github.ref_name }}
-              make_latest: true
-              files: |
-                 src-tauri/target/release/bundle/nsis/*-setup.exe
-                 src-tauri/target/release/bundle/nsis/*-setup.exe.sig
-                 src-tauri/target/release/bundle/msi/*.msi
-                 src-tauri/target/release/bundle/msi/*.msi.sig
+           shell: bash
+           run: |
+              gh release upload '${{ github.ref_name }}' --repo "$GITHUB_REPOSITORY" --clobber \
+                src-tauri/target/release/bundle/nsis/*-setup.exe \
+                src-tauri/target/release/bundle/nsis/*-setup.exe.sig \
+                src-tauri/target/release/bundle/msi/*.msi \
+                src-tauri/target/release/bundle/msi/*.msi.sig
 
-         - name: Upload GitHub release assets (Linux)
+         - name: Upload installers to the draft release (Linux)
            if: runner.os == 'Linux'
-           uses: softprops/action-gh-release@v2
-           with:
-              tag_name: ${{ github.ref_name }}
-              make_latest: true
-              files: |
-                 src-tauri/target/release/bundle/appimage/*.AppImage
-                 src-tauri/target/release/bundle/appimage/*.AppImage.sig
-                 src-tauri/target/release/bundle/deb/*.deb
-                 src-tauri/target/release/bundle/rpm/*.rpm
+           shell: bash
+           run: |
+              gh release upload '${{ github.ref_name }}' --repo "$GITHUB_REPOSITORY" --clobber \
+                src-tauri/target/release/bundle/appimage/*.AppImage \
+                src-tauri/target/release/bundle/appimage/*.AppImage.sig \
+                src-tauri/target/release/bundle/deb/*.deb \
+                src-tauri/target/release/bundle/deb/*.deb.sig \
+                src-tauri/target/release/bundle/rpm/*.rpm \
+                src-tauri/target/release/bundle/rpm/*.rpm.sig
 
-   updater-manifest:
-      name: Publish latest.json
+   publish:
+      name: Verify and publish
       needs: build
       runs-on: ubuntu-latest
 
@@ -169,33 +183,78 @@ jobs:
          - name: Checkout
            uses: actions/checkout@v4
 
+         - name: Setup Node
+           uses: actions/setup-node@v4
+           with:
+              node-version: 22
+
          - name: Download updater fragments
            uses: actions/download-artifact@v4
            with:
               pattern: updater-*
               merge-multiple: true
 
-         - name: Generate latest.json for updater
+         - name: Generate latest.json
            shell: bash
            run: |
               set -euo pipefail
               version=$(jq -r '.version' src-tauri/tauri.conf.json)
+              gh release view '${{ github.ref_name }}' --repo "$GITHUB_REPOSITORY" --json body -q .body > notes.md
+              node scripts/release/latest-json.mjs latest.json "$version" notes.md updater-*.json
 
-              jq -s \
-                --arg version "$version" \
-                --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-                '{
-                  version: $version,
-                  notes: "See release notes on GitHub.",
-                  pub_date: $pub_date,
-                  platforms: (map({(.platform): {signature: .signature, url: .url}}) | add)
-                }' \
-                updater-*.json > latest.json
-              cat latest.json
+         # The check an installed app makes before installing, done here first: every
+         # asset in latest.json downloads and verifies against the public key the app
+         # ships with. A bad signature fails here instead of on users' machines.
+         - name: Verify every updater signature
+           shell: bash
+           run: |
+              set -euo pipefail
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq minisign > /dev/null
+              mkdir -p verify
+              jq -r '.plugins.updater.pubkey' src-tauri/tauri.conf.json | base64 -d > verify/mserve.pub
+              jq -r '.platforms | to_entries[] | [.key, .value.url, .value.signature] | @tsv' latest.json |
+                while IFS=$'\t' read -r platform url signature; do
+                  asset=$(basename "$url")
+                  if [ ! -f "verify/$asset" ]; then
+                    gh release download '${{ github.ref_name }}' --repo "$GITHUB_REPOSITORY" \
+                      --pattern "$asset" --dir verify --clobber
+                  fi
+                  printf '%s' "$signature" | base64 -d > "verify/$platform.minisig"
+                  minisign -V -q -p verify/mserve.pub -m "verify/$asset" -x "verify/$platform.minisig"
+                  echo "OK $platform ($asset)"
+                done
 
-         - name: Upload latest.json to release
-           uses: softprops/action-gh-release@v2
-           with:
-              tag_name: ${{ github.ref_name }}
-              make_latest: true
-              files: latest.json
+         - name: Upload latest.json to the draft release
+           shell: bash
+           run: |
+              gh release upload '${{ github.ref_name }}' latest.json --repo "$GITHUB_REPOSITORY" --clobber
+
+         - name: Publish the release
+           shell: bash
+           run: |
+              set -euo pipefail
+              tag='${{ github.ref_name }}'
+              if [[ "$tag" == *-* ]]; then
+                # Pre-releases never become "latest", so the updater ignores them.
+                gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+              else
+                gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+              fi
+
+         - name: Check what installed apps will see
+           if: ${{ !contains(github.ref_name, '-') }}
+           shell: bash
+           run: |
+              set -euo pipefail
+              version=$(jq -r '.version' latest.json)
+              served=$(curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors \
+                "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest.json" | jq -r '.version')
+              if [ "$served" != "$version" ]; then
+                echo "The updater endpoint serves $served, expected $version." >&2
+                exit 1
+              fi
+              jq -r '.platforms[].url' latest.json | sort -u | while read -r url; do
+                curl -fsIL --retry 6 --retry-delay 10 --retry-all-errors -o /dev/null "$url"
+                echo "OK $url"
+              done
