@@ -27,7 +27,7 @@ export type CreateServerBackupResult = {
 /** Payload of the `server-backups-changed` event (an automatic backup finished). */
 export type ServerBackupsChangedEvent = {
 	directory: string;
-	reason: 'on_start' | 'on_close' | 'interval';
+	reason: 'on_start' | 'on_close' | 'interval' | 'scheduled';
 	deletedBackupsCount: number;
 	error: string | null;
 };

@@ -78,9 +78,11 @@ describe('toybox registry', () => {
 			'players',
 			'everyone',
 			'messages',
+			'timers',
 		]);
+		// A section shows once it has actions or editors (Timers & schedules has editors only).
 		for (const section of TOYBOX_SECTIONS) {
-			expect(getToyboxSectionActions(section.id).length > 0).toBe(!section.hidden);
+			expect(getToyboxSectionActions(section.id).length > 0 || section.editors === true).toBe(!section.hidden);
 		}
 	});
 

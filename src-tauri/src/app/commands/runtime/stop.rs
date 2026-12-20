@@ -220,6 +220,26 @@ pub(in crate::app) async fn restart_server(
     run_blocking(move || restart_server_blocking(directory, java_executable, processes, app)).await
 }
 
+/// A restart the backend asks for (a Toybox schedule or countdown): the Restart
+/// button's path, with the Java the run was started with.
+pub(in crate::app) fn restart_server_from_backend(
+    directory: &str,
+    processes: &Processes,
+    app: &tauri::AppHandle,
+) -> Result<String, String> {
+    let java_executable = processes
+        .lock()
+        .map_err(|_| "Runtime lock failed.")?
+        .get(&server_key(directory))
+        .and_then(|runtime| runtime.java_executable.clone());
+    restart_server_blocking(
+        directory.to_string(),
+        java_executable,
+        processes.clone(),
+        app.clone(),
+    )
+}
+
 fn restart_server_blocking(
     directory: String,
     java_executable: Option<String>,

@@ -9,6 +9,7 @@ export const REASON_LABELS: Record<string, string> = {
 	on_start: 'Auto · on start',
 	on_close: 'Auto · on close',
 	interval: 'Auto · interval',
+	scheduled: 'Toybox · scheduled',
 	pre_restore: 'Safety · before restore',
 };
 
