@@ -71,17 +71,17 @@ Wave 5 (Toybox):                   U19 → (U20 · U21) → U22 → U23
 | U13 | `feat/sleep-mode-editable` | M | C6, C7 | U11 | [x] #165 |
 | U14 | `feat/player-list-tables` | L | C11 | U10 | [x] #166 |
 | U15a | `feat/pending-settings` | L | C2 | U10, U12, U13 | [x] #169 |
-| U15b | `feat/pending-config-files` | L | C2 | U14, U15a | [~] #171 |
-| U16 | `feat/export-folder` | S/M | D5 | none | [ ] |
-| U17 | `feat/ban-ip-and-join-prompt` | M/L | B4, B5 (Ban-IP) | U1 | [ ] |
-| U18 | `feat/proxy-network-tab` | M | E1 | U4 | [ ] |
+| U15b | `feat/pending-config-files` | L | C2 | U14, U15a | [x] #171 |
+| U16 | `feat/export-folder` | S/M | D5 | none | [x] #180 |
+| U17 | `feat/ban-ip-and-join-prompt` | M/L | B4, B5 (Ban-IP) | U1 | [x] #181 |
+| U18 | `feat/proxy-network-tab` | M | E1 | U4 | [x] #177 |
 | U19 | `feat/toybox-shell` | L | B3, B5 (pins), F1 | U4, U17 | [ ] |
 | U20 | `feat/toybox-world-rules` | M/L | F1 | U1, U19 | [ ] |
 | U21 | `feat/toybox-players` | M | F1 | U19 | [ ] |
 | U22 | `feat/toybox-messages-timers` | L | F1 | U1, U19 | [ ] |
 | U23 | `feat/toybox-fun-custom` | M/L | F1 | U22 | [ ] |
 | U24 | `fix/sleep-wake-polish` | S/M | G1 | none | [x] #145 |
-| U25 | `feat/seamless-wake` | L | G1 | U13, U15a, U24 | [ ] |
+| U25 | `feat/seamless-wake`, `feat/seamless-wake-ui` | L | G1 | U13, U15a, U24 | [~] #182, #183 |
 
 ---
 
