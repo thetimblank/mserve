@@ -14,7 +14,6 @@ import {
 	resolveToyboxRunLabel,
 	type ToyboxAction,
 	type ToyboxCommandAction,
-	type ToyboxInput,
 	type ToyboxLiveState,
 	type ToyboxRunContext,
 	type ToyboxToggleAction,
@@ -24,17 +23,29 @@ import { cn } from '@/lib/utils';
 export type ToyboxRun = (action: ToyboxAction, context: ToyboxRunContext) => Promise<boolean>;
 export type ToyboxSetToggle = (action: ToyboxToggleAction, value: boolean, live: ToyboxLiveState) => Promise<boolean>;
 
-/** The first text input of an action, when it has one. */
-export const getTextInput = (action: ToyboxAction) =>
-	action.kind === 'command'
-		? action.inputs.find((input): input is Extract<ToyboxInput, { kind: 'text' }> => input.kind === 'text')
-		: undefined;
+/** The only input of an action, when it has exactly one. */
+const getOnlyInput = (action: ToyboxAction) =>
+	action.kind === 'command' && action.inputs.length === 1 ? action.inputs[0] : undefined;
 
-/** The first choice input of an action, when it has one. */
-export const getChoiceInput = (action: ToyboxAction) =>
-	action.kind === 'command'
-		? action.inputs.find((input): input is Extract<ToyboxInput, { kind: 'choice' }> => input.kind === 'choice')
-		: undefined;
+/** The text input of an action that is a single text field (Broadcast). */
+export const getTextInput = (action: ToyboxAction) => {
+	const input = getOnlyInput(action);
+	return input?.kind === 'text' ? input : undefined;
+};
+
+/** The choice input of an action that is a single choice (game mode). */
+export const getChoiceInput = (action: ToyboxAction) => {
+	const input = getOnlyInput(action);
+	return input?.kind === 'choice' ? input : undefined;
+};
+
+/**
+ * An action with several inputs, or one that isn't a single text or choice
+ * (coordinates, give item). It has a form on its Toybox card and no place in
+ * the Overview, which only has room for a button, a menu of choices or a text field.
+ */
+export const isFormAction = (action: ToyboxAction): boolean =>
+	action.kind === 'command' && action.inputs.length > 0 && !getTextInput(action) && !getChoiceInput(action);
 
 type ToggleProps = {
 	action: ToyboxToggleAction;
