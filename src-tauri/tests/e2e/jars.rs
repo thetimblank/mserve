@@ -140,6 +140,16 @@ pub(super) fn resolve_fill_jar(
         .expect("a version")
         .clone();
 
+    resolve_fill_build(client, project, &version)
+}
+
+/// Resolves the newest stable `server:default` jar of one `version` of a Fill
+/// project (for a case that needs a known protocol).
+pub(super) fn resolve_fill_build(
+    client: &reqwest::blocking::Client,
+    project: &str,
+    version: &str,
+) -> (String, String) {
     let builds_text = client
         .get(format!(
             "{FILL_BASE}/projects/{project}/versions/{version}/builds"
