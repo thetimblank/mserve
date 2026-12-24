@@ -5,7 +5,7 @@
  * while it is online, in the backend scheduler.
  */
 import React from 'react';
-import { Play, Plus, Square, Trash2 } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { AutoSaveIndicator } from '@/components/auto-save/auto-save-indicator';
 import { Button } from '@/components/ui/button';
@@ -224,14 +224,14 @@ export const ToyboxTimersSection: React.FC<Props> = ({
 									variant='secondary'
 									size='sm'
 									disabled={!canStart || busy}
+									aria-label={`Start ${label}`}
 									onClick={() =>
 										void runCountdownCommand(
 											() => startToyboxTimer(directory, timer),
 											`Could not start ${label}.`,
 										)
 									}>
-									<Play />
-									Start {label}
+									Start
 								</Button>
 								<Button
 									variant='destructive-secondary'
@@ -244,7 +244,6 @@ export const ToyboxTimersSection: React.FC<Props> = ({
 											timers: current.timers.filter((other) => other.id !== timer.id),
 										}))
 									}>
-									<Trash2 />
 									Delete
 								</Button>
 							</div>
@@ -333,7 +332,6 @@ export const ToyboxTimersSection: React.FC<Props> = ({
 											schedules: current.schedules.filter((other) => other.id !== entry.id),
 										}))
 									}>
-									<Trash2 />
 									Delete
 								</Button>
 							</div>
@@ -434,7 +432,6 @@ const RunningCountdowns: React.FC<{
 										disabled={disabled}
 										aria-label={`Cancel ${countdown.name}`}
 										onClick={() => onCancel(countdown.id)}>
-										<Square />
 										Cancel
 									</Button>
 								</div>

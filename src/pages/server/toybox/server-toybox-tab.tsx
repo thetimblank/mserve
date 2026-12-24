@@ -86,6 +86,7 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 	});
 	const {
 		live,
+		rulesRead,
 		error: liveError,
 		refresh: refreshLive,
 	} = useToyboxLiveState({
@@ -115,7 +116,9 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 	const schedules = useToyboxSchedules(server.directory);
 	const { countdowns, setCountdowns } = useToyboxCountdowns(server.directory, isOnline);
 
-	const disabled = !isOnline || isBusy || runner.isSending;
+	// Sending is kept apart: a card that is itself the control only ignores clicks
+	// meanwhile, so it doesn't dim or lose the keyboard focus.
+	const unavailable = !isOnline || isBusy;
 
 	// Only a list that was read counts: without RCON the list is unknown, and @a commands still go out over stdin.
 	const nobodyOnline = data?.players.length === 0;
@@ -129,8 +132,10 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 					context={{ player: target, live, players: playerNames }}
 					players={players}
 					disabled={
-						disabled || (action.needsPlayersOnline === true && nobodyOnline) || (needsTarget && !target)
+						unavailable || (action.needsPlayersOnline === true && nobodyOnline) || (needsTarget && !target)
 					}
+					sending={runner.isSending}
+					rulesRead={rulesRead}
 					unavailableReason={resolveToyboxUnavailableReason(action, version, target)}
 					pinned={pins.has(action.id)}
 					pinsLoading={loadedPins === null}
@@ -238,7 +243,7 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 				save={schedules.save}
 				players={data ? data.players : null}
 				live={live}
-				canRun={!disabled}
+				canRun={!unavailable && !runner.isSending}
 				onRun={runner.run}
 				pins={pins}
 				pinsLoading={loadedPins === null}
@@ -254,7 +259,7 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 			title: section.title,
 			description: section.description,
 			keywords: [
-				...actions.flatMap((action) => [action.label, action.description]),
+				...actions.flatMap((action) => [action.label, action.description ?? '', ...(action.keywords ?? [])]),
 				...(EDITOR_KEYWORDS[section.id] ?? []),
 			],
 			render: () => {

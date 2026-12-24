@@ -97,8 +97,11 @@ through `pages/server/toybox/toybox-input-form.tsx` and isn't pinnable; values a
 Overview disable it while no one is. Pins live in `.mserve-toybox.json`, read and saved through
 `lib/toybox/toybox-store.ts`; actions run through `pages/server/toybox/use-toybox-runner.tsx`
 (a `build` may return several commands, sent in order: a title and its subtitle).
-Add an action to the registry rather than a button in a panel. The announcements, countdown
-timers and schedules (`lib/toybox/schedules.ts`) are saved data in the same sidecar
+Add an action to the registry rather than a button in a panel. A tab card is the control
+itself for on/off rules, a command with a `switchFlag` (Operator) and an action without inputs
+(`toybox-action-card.tsx`); give a `description` only when it says more than the label. A card
+that is itself an on/off control uses `lib/toggle-surface.ts`, as `ToggleCard` does. The
+announcements, countdown timers and schedules (`lib/toybox/schedules.ts`) are saved data in the same sidecar
 (`get/set_server_toybox_schedules`), edited in the Messages and Timers & schedules sections
 (`editors: true` on the section) through auto-saving drafts (`use-toybox-draft.ts`, fields in
 `toybox-schedule-fields.tsx`), and run by the backend scheduler. Their actions are one tagged

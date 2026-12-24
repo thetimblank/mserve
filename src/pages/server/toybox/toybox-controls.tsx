@@ -1,8 +1,10 @@
 /**
- * The controls that run a Toybox action, shared by the Toybox cards and the
- * Overview's Toybox - World panel: a run button, one button per choice, a text
- * field with Send, or a checkbox or number field bound to a live value. The
- * form of an action with several inputs is `./toybox-input-form.tsx`.
+ * The controls inside a Toybox card or the Overview's Toybox - World panel:
+ * one button per choice, a text field with Send, a number field bound to a
+ * live value, the Overview's checkbox and the pin button. On/off actions and
+ * actions without inputs have no control of their own on a card: the card is
+ * it (`./toybox-action-card.tsx`). The form of an action with several inputs is
+ * `./toybox-input-form.tsx`.
  */
 import React from 'react';
 import { Pin } from 'lucide-react';
@@ -43,43 +45,48 @@ export const getChoiceInput = (action: ToyboxAction) => {
 	return input?.kind === 'choice' ? input : undefined;
 };
 
+/**
+ * A live on/off value as a switch shows it. A flip shows at once; the next
+ * answer from the server (a new `source` object, even with the same value)
+ * replaces it, and a failed send puts the old value back.
+ */
+export const useOptimisticToggle = (value: boolean | null, source: unknown) => {
+	const [optimistic, setOptimistic] = React.useState<boolean | null>(null);
+	React.useEffect(() => setOptimistic(null), [source]);
+	const shown = optimistic ?? value;
+	const flip = async (send: (next: boolean, current: boolean) => Promise<boolean>) => {
+		if (shown === null) return;
+		setOptimistic(!shown);
+		if (!(await send(!shown, shown))) setOptimistic(null);
+	};
+	return { shown, flip };
+};
+
 type ToggleProps = {
 	action: ToyboxToggleAction;
 	live: ToyboxLiveState;
 	disabled: boolean;
 	onSet: ToyboxSetToggle;
-	/** Shows the action's label next to the checkbox. */
-	showLabel?: boolean;
 	idPrefix: string;
 };
 
 /**
- * A checkbox for a live on/off value. The click shows at once; the next
- * answer from the server (a new `live` object, even with the same value)
- * replaces it, and a failed send puts the old value back.
+ * A labelled checkbox for a live on/off value, where there is no card to be
+ * the switch (the Overview's Toybox - World panel).
  */
-export const ToyboxToggle: React.FC<ToggleProps> = ({ action, live, disabled, onSet, showLabel, idPrefix }) => {
-	const value = action.read(live);
-	const [optimistic, setOptimistic] = React.useState<boolean | null>(null);
-	React.useEffect(() => setOptimistic(null), [live]);
-	const shown = optimistic ?? value;
+export const ToyboxToggle: React.FC<ToggleProps> = ({ action, live, disabled, onSet, idPrefix }) => {
+	const { shown, flip } = useOptimisticToggle(action.read(live), live);
 	const id = `${idPrefix}-${action.id}`;
-
-	const handleChange = async (next: boolean) => {
-		setOptimistic(next);
-		if (!(await onSet(action, next, live))) setOptimistic(null);
-	};
 
 	return (
 		<Label htmlFor={id} className='font-normal'>
 			<Checkbox
 				id={id}
 				checked={shown === true}
-				disabled={disabled || value === null}
-				onCheckedChange={(checked) => void handleChange(checked === true)}
-				aria-label={showLabel ? undefined : action.label}
+				disabled={disabled || shown === null}
+				onCheckedChange={() => void flip((next) => onSet(action, next, live))}
 			/>
-			{showLabel ? action.label : value === null ? 'Unknown' : shown ? 'On' : 'Off'}
+			{action.label}
 		</Label>
 	);
 };
@@ -89,10 +96,12 @@ type TextFormProps = {
 	context: Omit<ToyboxRunContext, 'values'>;
 	disabled: boolean;
 	onRun: ToyboxRun;
+	/** The action's icon on the button, where no card header shows it. */
+	showIcon?: boolean;
 };
 
 /** A text field with a Send button; the text clears once it went out. */
-export const ToyboxTextForm: React.FC<TextFormProps> = ({ action, context, disabled, onRun }) => {
+export const ToyboxTextForm: React.FC<TextFormProps> = ({ action, context, disabled, onRun, showIcon }) => {
 	const input = getTextInput(action);
 	const [text, setText] = React.useState('');
 	if (!input) return null;
@@ -117,7 +126,7 @@ export const ToyboxTextForm: React.FC<TextFormProps> = ({ action, context, disab
 				disabled={disabled}
 			/>
 			<Button type='submit' variant='secondary' disabled={disabled || !canSend} aria-label={action.label}>
-				<Icon />
+				{showIcon && <Icon />}
 				{resolveToyboxRunLabel(action, runContext)}
 			</Button>
 		</form>
@@ -192,7 +201,7 @@ export const ToyboxNumberRule: React.FC<NumberRuleProps> = ({ action, live, disa
 				min={action.rule.min}
 				max={action.rule.max}
 				value={shown}
-				placeholder={value === null ? 'Unknown' : undefined}
+				placeholder={value === null ? '–' : undefined}
 				onChange={(event) => setDraft(event.target.value)}
 				aria-label={action.label}
 				disabled={disabled || value === null}
@@ -228,7 +237,7 @@ export const ToyboxPinButton: React.FC<PinProps> = ({ label, pinned, disabled, o
 					aria-label={text}
 					disabled={disabled}
 					onClick={() => onPinnedChange(!pinned)}
-					className={cn(pinned ? 'text-accent-foreground' : 'text-muted-foreground', className)}>
+					className={cn(pinned ? 'text-foreground' : 'text-muted-foreground', className)}>
 					<Pin className={cn(pinned && 'fill-current')} />
 				</Button>
 			</TooltipTrigger>

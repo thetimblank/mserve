@@ -128,7 +128,6 @@ export const ToyboxWorldPanel: React.FC<WorldPanelProps> = ({
 							live={live}
 							disabled={disabled}
 							onSet={onSetToggle}
-							showLabel
 							idPrefix='overview-toybox'
 						/>
 					),
@@ -136,7 +135,14 @@ export const ToyboxWorldPanel: React.FC<WorldPanelProps> = ({
 			{forms.map(
 				(action) =>
 					action.kind === 'command' && (
-						<ToyboxTextForm key={action.id} action={action} context={context} disabled={disabled} onRun={onRun} />
+						<ToyboxTextForm
+							key={action.id}
+							action={action}
+							context={context}
+							disabled={disabled}
+							onRun={onRun}
+							showIcon
+						/>
 					),
 			)}
 		</div>
