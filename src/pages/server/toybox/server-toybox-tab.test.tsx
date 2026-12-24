@@ -168,13 +168,17 @@ describe('ServerToyboxTab', () => {
 		}));
 		renderTab(makeServer('online'), '#game-rules');
 
-		const keep = await screen.findByRole('checkbox', { name: 'Keep items after dying' });
+		const keep = await screen.findByRole('switch', { name: 'Keep items after dying' });
 		await waitFor(() => expect(keep).toBeEnabled());
+		expect(keep).not.toBeChecked();
 		const [{ names }] = calls('get_gamerules') as [{ names: string[] }];
 		expect(names).toEqual([...names].sort());
 		expect(names).toEqual(expect.arrayContaining(['keep_inventory', 'players_sleeping_percentage', 'advance_time']));
-		// A rule the server didn't answer can't be changed.
-		expect(screen.getByRole('checkbox', { name: 'Mob griefing' })).toBeDisabled();
+		// A rule the server didn't answer can't be changed, and the card says so.
+		const griefing = screen.getByRole('article', { name: 'Mob griefing' });
+		expect(within(griefing).getByRole('button', { name: 'Mob griefing' })).toBeDisabled();
+		expect(within(griefing).getByText("The server didn't report this rule.")).toBeInTheDocument();
+		expect(within(griefing).queryByText(/^(On|Off)$/)).toBeNull();
 
 		fireEvent.click(keep);
 		await waitFor(() =>
@@ -203,24 +207,24 @@ describe('ServerToyboxTab', () => {
 		await waitFor(() => expect(calls('send_server_command')).toContainEqual({ directory: DIR, command: 'time set 6000' }));
 
 		fireEvent.change(within(time).getByRole('textbox', { name: 'Time' }), { target: { value: '24001' } });
-		expect(within(time).getByRole('button', { name: 'Set time' })).toBeDisabled();
+		expect(within(time).getByRole('button', { name: 'Set' })).toBeDisabled();
 		fireEvent.change(within(time).getByRole('textbox', { name: 'Time' }), { target: { value: '18000' } });
-		fireEvent.click(within(time).getByRole('button', { name: 'Set time' }));
+		fireEvent.click(within(time).getByRole('button', { name: 'Set' }));
 		await waitFor(() => expect(calls('send_server_command')).toContainEqual({ directory: DIR, command: 'time set 18000' }));
 
 		const weather = screen.getByRole('article', { name: 'Weather' });
 		expect(within(weather).getByRole('combobox', { name: 'Weather' })).toHaveTextContent('Clear');
 		// A blank duration is fine (the game decides), and shows no error.
-		expect(within(weather).getByRole('button', { name: 'Set weather' })).toBeEnabled();
+		expect(within(weather).getByRole('button', { name: 'Set' })).toBeEnabled();
 		expect(within(weather).queryByText(/A whole number/)).toBeNull();
 		fireEvent.change(within(weather).getByRole('textbox', { name: 'Duration' }), { target: { value: '5' } });
-		fireEvent.click(within(weather).getByRole('button', { name: 'Set weather' }));
+		fireEvent.click(within(weather).getByRole('button', { name: 'Set' }));
 		// 1.18.2 reads a bare number as seconds.
 		await waitFor(() => expect(calls('send_server_command')).toContainEqual({ directory: DIR, command: 'weather clear 300' }));
 
 		const center = screen.getByRole('article', { name: 'World border center' });
 		fireEvent.change(within(center).getByRole('textbox', { name: 'X' }), { target: { value: '-200' } });
-		fireEvent.click(within(center).getByRole('button', { name: 'Set center' }));
+		fireEvent.click(within(center).getByRole('button', { name: 'Set' }));
 		await waitFor(() =>
 			expect(calls('send_server_command')).toContainEqual({ directory: DIR, command: 'worldborder center -200 0' }),
 		);
@@ -234,13 +238,17 @@ describe('ServerToyboxTab', () => {
 		expect(
 			await screen.findByText('Could not read the game rules. It needs RCON, which is off for this server.'),
 		).toBeInTheDocument();
-		expect(screen.getByRole('checkbox', { name: 'Keep items after dying' })).toBeDisabled();
+		expect(screen.getByRole('button', { name: 'Keep items after dying' })).toBeDisabled();
 	});
 
 	it('does not read game rules while offline', async () => {
 		renderTab(makeServer('offline'), '#game-rules');
-		expect(await screen.findByRole('checkbox', { name: 'Keep items after dying' })).toBeDisabled();
-		expect(screen.getByRole('spinbutton', { name: 'Players needed to sleep' })).toBeDisabled();
+		expect(await screen.findByRole('button', { name: 'Keep items after dying' })).toBeDisabled();
+		const sleep = screen.getByRole('spinbutton', { name: 'Players needed to sleep' });
+		expect(sleep).toBeDisabled();
+		expect(sleep).toHaveAttribute('placeholder', '–');
+		// The offline notice says why: no card claims a state or repeats a reason.
+		expect(screen.queryByText(/Unknown|^On$|^Off$|didn't report/)).toBeNull();
 		await waitFor(() => expect(calls('get_server_toybox')).toHaveLength(1));
 		expect(calls('get_gamerules')).toEqual([]);
 	});
@@ -253,7 +261,7 @@ describe('ServerToyboxTab', () => {
 			renderTab(makeServer('online'), '#players');
 			const card = await screen.findByRole('article', { name: 'Teleport to a player' });
 			await waitFor(() => expect(within(card).getByRole('combobox', { name: 'Teleport to' })).toHaveTextContent('Bob'));
-			fireEvent.click(within(card).getByRole('button', { name: 'Teleport' }));
+			fireEvent.click(within(card).getByRole('button', { name: 'Move' }));
 			await waitFor(() => expect(sent()).toContainEqual({ directory: DIR, command: 'tp Alex Bob' }));
 		});
 
@@ -273,14 +281,14 @@ describe('ServerToyboxTab', () => {
 			);
 
 			expect(await within(card).findByText('Bob left the server. Pick another player.')).toBeInTheDocument();
-			expect(within(card).getByRole('button', { name: 'Teleport' })).toBeDisabled();
+			expect(within(card).getByRole('button', { name: 'Move' })).toBeDisabled();
 		});
 
 		it('gives an item only for a valid id and count', async () => {
 			mockInvoke('get_online_players', () => players());
 			renderTab(makeServer('online'), '#players');
 			const card = await screen.findByRole('article', { name: 'Give an item' });
-			const give = within(card).getByRole('button', { name: 'Give' });
+			const give = within(card).getByRole('button', { name: 'Add' });
 			expect(give).toBeDisabled();
 
 			fireEvent.change(within(card).getByLabelText('Item id'), { target: { value: ' Diamond ' } });
@@ -314,7 +322,7 @@ describe('ServerToyboxTab', () => {
 			const card = await screen.findByRole('article', { name: 'Teleport to coordinates' });
 			fireEvent.change(within(card).getByLabelText('X'), { target: { value: '-12.5' } });
 			fireEvent.change(within(card).getByLabelText('Z'), { target: { value: '40' } });
-			fireEvent.click(within(card).getByRole('button', { name: 'Teleport' }));
+			fireEvent.click(within(card).getByRole('button', { name: 'Move' }));
 			await waitFor(() => expect(sent()).toContainEqual({ directory: DIR, command: 'tp Alex -12.5 100 40' }));
 		});
 
@@ -344,7 +352,7 @@ describe('ServerToyboxTab', () => {
 
 			const card = screen.getByRole('article', { name: 'Teleport everyone to a player' });
 			await waitFor(() => expect(within(card).getByRole('combobox')).toHaveTextContent('Alex'));
-			fireEvent.click(within(card).getByRole('button', { name: 'Teleport everyone' }));
+			fireEvent.click(within(card).getByRole('button', { name: 'Move' }));
 			await waitFor(() =>
 				expect(calls('send_server_command')).toContainEqual({ directory: DIR, command: 'tp @a[name=!Alex] Alex' }),
 			);
@@ -355,6 +363,76 @@ describe('ServerToyboxTab', () => {
 			renderTab(makeServer('online'), '#everyone');
 			expect(await screen.findByText('No one is online')).toBeInTheDocument();
 			expect(screen.getByRole('button', { name: 'Heal everyone' })).toBeDisabled();
+		});
+	});
+
+	describe('cards that are the control', () => {
+		const rules = () => ({ keep_inventory: { rule: 'keep_inventory', value: false } });
+		const sent = () => calls('send_server_command');
+
+		it('switches a game rule from its card and shows it at once', async () => {
+			mockInvoke('get_gamerules', rules);
+			renderTab(makeServer('online'), '#game-rules');
+			const card = await screen.findByRole('article', { name: 'Keep items after dying' });
+			const keep = await within(card).findByRole('switch', { name: 'Keep items after dying' });
+			expect(keep).toHaveAccessibleDescription('Players keep their experience too.');
+			expect(within(card).getByText('Off')).toBeInTheDocument();
+
+			fireEvent.click(keep);
+			expect(keep).toBeChecked();
+			expect(within(card).getByText('On')).toBeInTheDocument();
+			await waitFor(() => expect(sent()).toEqual([{ directory: DIR, command: 'gamerule keep_inventory true' }]));
+		});
+
+		it('puts the switch back when the command fails', async () => {
+			mockInvoke('get_gamerules', rules);
+			mockInvoke('send_server_command', () => {
+				throw 'Not running.';
+			});
+			renderTab(makeServer('online'), '#game-rules');
+			const keep = await screen.findByRole('switch', { name: 'Keep items after dying' });
+			fireEvent.click(keep);
+			await waitFor(() => expect(keep).not.toBeChecked());
+		});
+
+		it('ignores clicks while an action is being sent, without disabling the card', async () => {
+			let finish = () => {};
+			mockInvoke('send_server_command', () => new Promise<void>((resolve) => (finish = resolve)));
+			renderTab(makeServer('online'));
+			const day = await screen.findByRole('button', { name: 'Day' });
+			fireEvent.click(day);
+			fireEvent.click(day);
+			fireEvent.click(screen.getByRole('button', { name: 'Night' }));
+			expect(sent()).toEqual([{ directory: DIR, command: 'time set day' }]);
+			expect(day).toBeEnabled();
+			expect(day).toHaveAttribute('aria-disabled', 'true');
+
+			finish();
+			await waitFor(() => expect(day).not.toHaveAttribute('aria-disabled'));
+		});
+
+		it('pins without running the card', async () => {
+			renderTab(makeServer('online'));
+			const pin = await screen.findByRole('button', { name: 'Unpin Day from the Overview' });
+			await waitFor(() => expect(pin).toBeEnabled());
+			fireEvent.click(pin);
+			await waitFor(() => expect(calls('set_server_toybox')).toHaveLength(1));
+			expect(sent()).toEqual([]);
+			expect(screen.getByRole('button', { name: 'Day' }).querySelector('button')).toBeNull();
+		});
+
+		it('switches operator for the picked player', async () => {
+			mockInvoke('get_online_players', () => players());
+			renderTab(makeServer('online'), '#players');
+			const operator = await screen.findByRole('switch', { name: 'Operator' });
+			expect(operator).not.toBeChecked();
+			fireEvent.click(operator);
+			expect(operator).toBeChecked();
+			await waitFor(() => expect(sent()).toEqual([{ directory: DIR, command: 'op Alex' }]));
+			// Before the player list is read again, a second click takes it back.
+			await waitFor(() => expect(operator).not.toHaveAttribute('aria-disabled'));
+			fireEvent.click(operator);
+			await waitFor(() => expect(sent()).toContainEqual({ directory: DIR, command: 'deop Alex' }));
 		});
 	});
 

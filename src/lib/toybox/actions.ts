@@ -221,8 +221,10 @@ type ToyboxActionBase = {
 	section: ToyboxSectionId;
 	/** The card title, and the name in pin labels. */
 	label: string;
-	/** One line on the card. */
-	description: string;
+	/** One line on the card, only when it says more than the title does. */
+	description?: string;
+	/** More words the Toybox's search finds the action's section by. */
+	keywords?: readonly string[];
 	icon: LucideIcon;
 	/** Acts on one online player (the Players section, the Overview's player menus). */
 	needsPlayer: boolean;
@@ -258,6 +260,12 @@ export type ToyboxCommandAction = ToyboxActionBase & {
 	build: (context: ToyboxRunContext) => string | readonly string[] | null;
 	/** The toast once it was sent. */
 	describe: (context: ToyboxRunContext) => string;
+	/**
+	 * For a command without inputs that turns something about the player on and
+	 * off (Operator): the player field it reflects. Its card is a switch, and
+	 * `build` flips the value it is given.
+	 */
+	switchFlag?: 'isOp';
 };
 
 /** An on/off value read live from the server (a game rule). */
@@ -328,7 +336,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'messages',
 		kind: 'command',
 		label: 'Broadcast',
-		description: 'Sends a chat message to everyone online.',
+		description: 'Shows in chat with the [Server] tag.',
 		icon: Megaphone,
 		needsPlayer: false,
 		pinnable: true,
@@ -351,7 +359,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'messages',
 		kind: 'command',
 		label: 'Message in color',
-		description: 'A chat message in the color you pick, without the [Server] tag.',
+		description: 'A chat message without the [Server] tag.',
 		icon: MessageSquareText,
 		needsPlayer: false,
 		pinnable: false,
@@ -369,7 +377,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'messages',
 		kind: 'command',
 		label: 'Title',
-		description: "Big text across everyone's screen, with an optional subtitle under it.",
+		description: "Big text across everyone's screen.",
 		icon: Presentation,
 		needsPlayer: false,
 		minVersion: TITLE_VERSION,
@@ -380,7 +388,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 			{ kind: 'text', id: 'subtitle', label: 'Subtitle', placeholder: 'Optional', maxLength: BROADCAST_MAX_LENGTH },
 			colorInput,
 		],
-		runLabel: () => 'Show title',
+		runLabel: () => 'Show',
 		build: (context) => buildTitleCommands(context.values.title, context.values.subtitle, context.values.color),
 		describe: () => 'Title shown to everyone.',
 	},
@@ -410,13 +418,14 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'command',
 		label: 'Operator',
-		description: 'Gives or takes away operator powers (all commands).',
+		description: 'Operators can use every command.',
 		icon: Shield,
 		needsPlayer: true,
 		pinnable: true,
 		defaultPinned: true,
 		inputs: [],
 		runLabel: (context) => (context.player?.isOp ? 'Remove operator' : 'Make operator'),
+		switchFlag: 'isOp',
 		build: (context) =>
 			context.player?.isOp ? buildDeopCommand(playerName(context)) : buildOpCommand(playerName(context)),
 		describe: (context) =>
@@ -429,7 +438,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'command',
 		label: 'Add to whitelist',
-		description: 'Lets the player join while the whitelist is on.',
+		description: 'Lets them join while the whitelist is on.',
 		icon: UserPlus,
 		needsPlayer: true,
 		pinnable: true,
@@ -444,7 +453,6 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'command',
 		label: 'Game mode',
-		description: 'Switches the player to another game mode.',
 		icon: Gamepad2,
 		needsPlayer: true,
 		pinnable: true,
@@ -458,7 +466,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'command',
 		label: 'Heal',
-		description: "Fills the player's health.",
+		keywords: ['health'],
 		icon: Heart,
 		needsPlayer: true,
 		minVersion: MODERN_COMMANDS_VERSION,
@@ -473,7 +481,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'command',
 		label: 'Feed',
-		description: "Fills the player's hunger and saturation.",
+		keywords: ['hunger', 'saturation'],
 		icon: Drumstick,
 		needsPlayer: true,
 		minVersion: MODERN_COMMANDS_VERSION,
@@ -488,13 +496,12 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'command',
 		label: 'Teleport to a player',
-		description: 'Moves the player to another player.',
 		icon: Navigation,
 		needsPlayer: true,
 		pinnable: false,
 		defaultPinned: false,
 		inputs: [{ kind: 'player', id: 'target', label: 'Teleport to' }],
-		runLabel: () => 'Teleport',
+		runLabel: () => 'Move',
 		build: (context) => buildTeleportToPlayerCommand(playerName(context), context.values.target),
 		describe: (context) => `Teleported ${playerName(context)} to ${context.values.target}.`,
 	},
@@ -503,7 +510,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'command',
 		label: 'Teleport to coordinates',
-		description: 'Moves the player to a spot in the world they are in.',
+		description: 'Stays in the world they are in.',
 		icon: MapPin,
 		needsPlayer: true,
 		pinnable: false,
@@ -513,7 +520,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 			number('y', 'Y', '100', HEIGHT_RULE),
 			number('z', 'Z', '0', COORDINATE_RULE),
 		],
-		runLabel: () => 'Teleport',
+		runLabel: () => 'Move',
 		build: (context) =>
 			buildTeleportToCoordsCommand(playerName(context), context.values.x, context.values.y, context.values.z),
 		describe: (context) =>
@@ -524,7 +531,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'command',
 		label: 'Give an item',
-		description: 'Puts an item in their inventory.',
+		keywords: ['inventory'],
 		icon: Gift,
 		needsPlayer: true,
 		pinnable: false,
@@ -540,7 +547,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 			},
 			number('count', 'Count', '1', GIVE_COUNT_RULE),
 		],
-		runLabel: () => 'Give',
+		runLabel: () => 'Add',
 		build: (context) => buildGiveCommand(playerName(context), context.values.item, context.values.count),
 		describe: (context) =>
 			`Gave ${playerName(context)} ${context.values.count} ${context.values.item?.trim().toLowerCase()}.`,
@@ -550,7 +557,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'command',
 		label: 'Give experience',
-		description: 'Adds experience points or whole levels.',
+		keywords: ['points', 'levels'],
 		icon: Sparkles,
 		needsPlayer: true,
 		minVersion: MODERN_COMMANDS_VERSION,
@@ -565,7 +572,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 				options: XP_UNITS.map((unit) => ({ value: unit, label: unit === 'points' ? 'Points' : 'Levels' })),
 			},
 		],
-		runLabel: () => 'Give',
+		runLabel: () => 'Add',
 		build: (context) => buildExperienceCommand(playerName(context), context.values.amount, context.values.unit),
 		describe: (context) =>
 			`Gave ${playerName(context)} ${context.values.amount} experience ${context.values.unit}.`,
@@ -575,7 +582,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'command',
 		label: 'Apply an effect',
-		description: 'Gives a potion effect for some seconds.',
+		keywords: ['potion'],
 		icon: FlaskConical,
 		needsPlayer: true,
 		minVersion: MODERN_COMMANDS_VERSION,
@@ -586,7 +593,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 			number('seconds', 'Seconds', '30', EFFECT_SECONDS_RULE),
 			number('amplifier', 'Strength (0 is level I)', '0', EFFECT_AMPLIFIER_RULE),
 		],
-		runLabel: () => 'Apply',
+		runLabel: () => 'Add',
 		build: (context) =>
 			buildEffectGiveCommand(
 				playerName(context),
@@ -604,7 +611,6 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'command',
 		label: 'Strike with lightning',
-		description: 'Summons a lightning bolt on the player.',
 		icon: Zap,
 		needsPlayer: true,
 		minVersion: MODERN_COMMANDS_VERSION,
@@ -620,7 +626,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'command',
 		label: 'Kick',
-		description: 'Disconnects the player. They can join again.',
+		description: 'They can join again.',
 		icon: LogOut,
 		needsPlayer: true,
 		pinnable: true,
@@ -634,7 +640,8 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'command',
 		label: 'Clear inventory',
-		description: 'Removes every item the player carries.',
+		description: 'Armor and offhand included.',
+		keywords: ['items'],
 		icon: Trash2,
 		needsPlayer: true,
 		destructive: true,
@@ -654,7 +661,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'command',
 		label: 'Ban',
-		description: 'Kicks the player and keeps them out until unbanned.',
+		description: 'Keeps them out until you unban them.',
 		icon: Ban,
 		needsPlayer: true,
 		destructive: true,
@@ -674,7 +681,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'players',
 		kind: 'ban-ip',
 		label: 'Ban IP',
-		description: "Bans the player's IP address, so no one can join from it.",
+		description: 'No one can join from their address.',
 		icon: Globe,
 		needsPlayer: true,
 		destructive: true,
@@ -694,7 +701,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'everyone',
 		kind: 'command',
 		label: 'Heal everyone',
-		description: "Fills every online player's health.",
+		keywords: ['health'],
 		icon: Heart,
 		needsPlayer: false,
 		needsPlayersOnline: true,
@@ -710,7 +717,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'everyone',
 		kind: 'command',
 		label: 'Feed everyone',
-		description: "Fills every online player's hunger and saturation.",
+		keywords: ['hunger', 'saturation'],
 		icon: Drumstick,
 		needsPlayer: false,
 		needsPlayersOnline: true,
@@ -726,7 +733,6 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'everyone',
 		kind: 'command',
 		label: 'Game mode for everyone',
-		description: 'Switches every online player to one game mode.',
 		icon: Gamepad2,
 		needsPlayer: false,
 		needsPlayersOnline: true,
@@ -741,14 +747,13 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'everyone',
 		kind: 'command',
 		label: 'Teleport everyone to a player',
-		description: 'Brings every other online player to one player.',
 		icon: UsersRound,
 		needsPlayer: false,
 		needsPlayersOnline: true,
 		pinnable: false,
 		defaultPinned: false,
 		inputs: [{ kind: 'player', id: 'target', label: 'Teleport everyone to' }],
-		runLabel: () => 'Teleport everyone',
+		runLabel: () => 'Move',
 		build: (context) => buildTeleportAllCommand(context.values.target),
 		describe: (context) => `Teleported everyone to ${context.values.target}.`,
 	},
@@ -757,7 +762,7 @@ export const TOYBOX_ACTIONS: readonly ToyboxAction[] = [
 		section: 'everyone',
 		kind: 'command',
 		label: "Clear everyone's effects",
-		description: 'Removes every potion effect from every online player.',
+		keywords: ['potion'],
 		icon: Eraser,
 		needsPlayer: false,
 		needsPlayersOnline: true,
