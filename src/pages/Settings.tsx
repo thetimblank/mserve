@@ -156,8 +156,8 @@ const Settings: React.FC = () => {
 			id: 'data',
 			group: 'data',
 			title: 'Data & storage',
-			description: 'Where your servers live, where exports go, and the data mserve stores.',
-			keywords: ['data', 'storage', 'privacy', 'root', 'path', 'folder', 'directory', 'export', 'downloads', 'clear', 'reset'],
+			description: 'Where your servers live, where exports go, and the data mserve stores and sends.',
+			keywords: ['data', 'storage', 'privacy', 'root', 'path', 'folder', 'directory', 'export', 'downloads', 'clear', 'reset', 'error', 'crash', 'report', 'sentry'],
 			render: () => (
 				<SettingsDataSection onClearAllData={handleClearAllData} canClearAllData={!hasRunningServers} />
 			),
