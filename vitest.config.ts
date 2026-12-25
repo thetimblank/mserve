@@ -16,8 +16,8 @@ export default defineConfig({
 		environment: 'jsdom',
 		globals: true,
 		setupFiles: ['./src/test/setup.ts'],
-		// Frontend tests only — the Rust suite is driven by `cargo test`.
-		include: ['src/**/*.{test,spec}.{ts,tsx}'],
+		// Frontend and release-script tests. The Rust suite is driven by `cargo test`.
+		include: ['src/**/*.{test,spec}.{ts,tsx}', 'scripts/**/*.test.mjs'],
 		css: false,
 	},
 });
