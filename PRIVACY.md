@@ -127,7 +127,7 @@ Reports go to [Sentry](https://sentry.io/privacy/), a service run by Functional 
 - the app version, your operating system and its version, and the browser engine that draws the window
 - the time, and technical details about the reporting software
 
-**What mserve removes first:** home folder names, IPv4 addresses, and passwords, secrets and tokens, where mserve recognizes them. This is not perfect. An error message can still contain other text, such as the name of a server, folder or player. mserve does not attach your console output, but an error message can quote a line of it.
+**What mserve removes first:** home folder names, IP addresses, and passwords, secrets and tokens, where mserve recognizes them. This is not perfect. An error message can still contain other text, such as the name of a server, folder or player. mserve does not attach your console output, but an error message can quote a line of it.
 
 **Your IP address:** Sentry sees it while your computer is connected, as every service does. We have set Sentry to remove the IP address and approximate location from error reports when they arrive, so they are not stored with the report.
 

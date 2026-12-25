@@ -212,7 +212,7 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 				description={
 					<>
 						{isReportingAvailable
-							? 'When the app hits an unexpected error, mserve sends it privately to the developer through Sentry: the error message and stack trace, the app version, your operating system and WebView version, and the pages and app commands used just before. mserve removes the home folder names, IPv4 addresses and passwords it recognizes, but a message can still name a server or player. Reports you send from the Feedback page are not affected by this setting.'
+							? 'When the app hits an unexpected error, mserve sends it privately to the developer through Sentry: the error message and stack trace, the app version, your operating system and WebView version, and the pages and app commands used just before. mserve removes the home folder names, IP addresses and passwords it recognizes, but a message can still name a server or player. Reports you send from the Feedback page are not affected by this setting.'
 							: 'This build of mserve has no error reporting, so nothing is sent.'}{' '}
 						<Link to='/settings#privacy' className='font-medium text-foreground underline underline-offset-4'>
 							Privacy Policy
