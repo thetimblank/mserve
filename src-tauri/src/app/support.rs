@@ -24,6 +24,7 @@ pub(in crate::app) mod playit;
 mod ports;
 mod process;
 mod proxy_config;
+mod quit_state;
 mod rcon;
 mod runtime_io;
 mod scan;
@@ -44,7 +45,8 @@ mod windows_firewall;
 mod world_folders;
 
 pub(super) use auto_backup::{
-    AutoBackupClaim, is_backup_slot_taken, try_claim_auto_backup, wait_for_auto_backup,
+    AutoBackupClaim, is_backup_slot_taken, servers_with_backup_tasks, try_claim_auto_backup,
+    wait_for_auto_backup,
 };
 pub(super) use auto_ram::*;
 pub(super) use backups::*;
@@ -71,6 +73,7 @@ pub(super) use players::{
 pub(super) use ports::{ALL_INTERFACES, can_bind_port, listen_ips_overlap, resolve_listen_ip};
 pub(super) use process::*;
 pub(super) use proxy_config::ProxyKind;
+pub(super) use quit_state::*;
 pub(super) use rcon::*;
 pub(super) use runtime_io::*;
 pub(super) use scan::*;
@@ -93,3 +96,6 @@ pub(super) use wake_relay::{
 };
 #[cfg(windows)]
 pub(super) use windows_firewall::*;
+pub(super) use world_folders::{
+    launch_level_name, level_name, nested_level_folders, subfolder_worlds, worlds_below,
+};

@@ -4,6 +4,7 @@ use super::support;
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::process::Child;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -171,6 +172,11 @@ pub(super) struct ServerRuntime {
     pub(super) generation: u64,
     pub(super) stop_requested: bool,
     pub(super) stop_requested_at: Option<Instant>,
+    /// The console has been told that the stop is taking a while.
+    pub(super) slow_stop_said: bool,
+    /// Set while a restart waits for this run to end. Force Kill sets the flag
+    /// to call the restart off.
+    pub(super) restart_cancel: Option<Arc<AtomicBool>>,
     /// Stop handle for this server's in-process playit agent (when tunneling is
     /// enabled): cancel it to shut the agent down. `None` until the tunnel has
     /// finished coming up (it is provisioned asynchronously after start).
@@ -266,6 +272,9 @@ pub(super) struct ServerRuntimeStateEvent {
     /// can keep its view of the address current (e.g. when we reassigned a
     /// conflicting port before spawn).
     pub(super) server_port: Option<u16>,
+    /// The run is ending because it was asked to (Stop, Force Kill, Restart or
+    /// a console stop), so it isn't a failed boot to recover from.
+    pub(super) stop_requested: bool,
 }
 
 /// Emitted on each telemetry sample for a running server.

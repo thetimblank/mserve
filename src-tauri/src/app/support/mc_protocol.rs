@@ -8,7 +8,7 @@
 //! and Linux.
 
 use std::io::Read;
-use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::net::{IpAddr, SocketAddr};
 
 /// Encodes a Minecraft protocol VarInt.
 pub(in crate::app) fn encode_varint(value: i32) -> Vec<u8> {
@@ -56,7 +56,7 @@ fn read_varint(mut next_byte: impl FnMut() -> Result<u8, String>) -> Result<i32,
     Ok(result)
 }
 
-pub(in crate::app) fn read_varint_from_stream(stream: &mut TcpStream) -> Result<i32, String> {
+pub(in crate::app) fn read_varint_from_stream(stream: &mut impl Read) -> Result<i32, String> {
     read_varint(|| {
         let mut byte = [0_u8; 1];
         stream
@@ -126,7 +126,7 @@ pub(in crate::app) const MAX_HANDSHAKE_LENGTH: usize = 1024;
 /// Reads one length-prefixed handshake packet from a freshly-accepted client.
 /// Layout: [len][packetId=0x00][protocolVersion VarInt][serverAddress String]
 /// [serverPort u16][nextState VarInt].
-pub(in crate::app) fn read_handshake(stream: &mut TcpStream) -> Result<Handshake, String> {
+pub(in crate::app) fn read_handshake(stream: &mut impl Read) -> Result<Handshake, String> {
     let packet_length = read_varint_from_stream(stream)?;
     let packet_length =
         usize::try_from(packet_length).map_err(|_| "Invalid handshake length.".to_string())?;
@@ -264,6 +264,7 @@ pub(in crate::app) fn proxy_v2_local_header() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpStream;
 
     #[test]
     fn a_mapped_ipv4_player_is_sent_as_ipv4() {

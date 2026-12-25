@@ -26,7 +26,7 @@ export const BannedList: React.FC<Props> = ({ entries, disabled, onUnban }) => {
 				<h3 className='text-xs font-semibold uppercase tracking-wide text-muted-foreground'>Banned</h3>
 				{hasIps && <IpRevealToggle revealed={ipRevealed} onRevealedChange={setIpRevealed} />}
 			</div>
-			<ul className='max-h-48 divide-y overflow-y-auto app-scroll-area'>
+			<ul className='max-h-48 divide-y-2 overflow-y-auto app-scroll-area'>
 				{entries.map((entry) => {
 					const ipTitle = entry.kind === 'ip' ? describeIpBan(entry) : null;
 					return (

@@ -88,10 +88,17 @@ export const noteRecoveryOutput = (recovery: StartRecovery, server: RecoveryServ
 
 /**
  * A run that ended before the server came up, after printing a cause recovery
- * can act on. Usually that's a `crashed` exit, but some launchers exit with 0.
+ * can act on, yet isn't `crashed`: some launchers exit with 0. A stop the user
+ * asked for also ends `offline`, and is never a failed boot.
  */
-export const hasFlaggedBootFailure = (recovery: StartRecovery) =>
-	!recovery.everRunning && (recovery.javaErrorFlagged || recovery.noguiErrorFlagged);
+export const hasFlaggedBootFailure = (
+	recovery: StartRecovery,
+	exit: { exitCode: number | null; stopRequested: boolean },
+) =>
+	!exit.stopRequested &&
+	exit.exitCode === 0 &&
+	!recovery.everRunning &&
+	(recovery.javaErrorFlagged || recovery.noguiErrorFlagged);
 
 /**
  * Records that the server came up. Returns the executable to pin when a

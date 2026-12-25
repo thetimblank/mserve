@@ -252,6 +252,60 @@ describe('ServerRuntimeMonitor boot crash during the startup Java scan', () => {
 	});
 });
 
+describe('ServerRuntimeMonitor boot failures of a server with no page open (BUG-085)', () => {
+	const state = { directory: 'C:/servers/a', pid: null, startedAt: null, stderrTail: [], serverPort: null };
+
+	const startWithFlaggedError = async () => {
+		const provider = createProvider('paper', { file: 'server.jar', minecraft_version: '1.21' });
+		window.localStorage.setItem(
+			STORAGE_KEY,
+			JSON.stringify([{ ...storedServer('a'), provider, custom_flags: ['--nogui'] }]),
+		);
+		mockInvoke('detect_java_runtimes', () => ({
+			runtimes: [{ executablePath: 'C:/jdk21/bin/java.exe', majorVersion: 21, version: '21', source: 'path' }],
+			errors: [],
+			scannedCandidates: 1,
+		}));
+		mockInvoke('get_server_runtime', () => ({ state: 'offline', stderrTail: [], sample: null }));
+		mockInvoke('set_server_custom_flags', () => undefined);
+		mockInvoke('start_server', () => undefined);
+
+		const { result } = renderHook(() => useServers(), { wrapper });
+		await waitFor(() => expect(result.current.isReady).toBe(true));
+		await waitFor(() => expect(listenMock).toHaveBeenCalledWith('server-runtime-state', expect.any(Function)));
+		await act(async () => {
+			emitTauriEvent('server-runtime-state', { ...state, state: 'starting', exitCode: null });
+			emitTauriEvent('server-output', {
+				directory: 'C:/servers/a',
+				stream: 'stderr',
+				line: 'Unrecognized option: --nogui',
+			});
+		});
+		return { result };
+	};
+
+	const startCalls = () => invokeMock.mock.calls.filter(([command]) => command === 'start_server');
+
+	it('ends a requested stop offline with no new start', async () => {
+		const { result } = await startWithFlaggedError();
+		await act(async () => {
+			emitTauriEvent('server-runtime-state', { ...state, state: 'stopping', exitCode: null, stopRequested: true });
+			emitTauriEvent('server-runtime-state', { ...state, state: 'offline', exitCode: 0, stopRequested: true });
+		});
+
+		expect(startCalls()).toEqual([]);
+		expect(result.current.servers[0].status).toBe('offline');
+	});
+
+	it('still recovers a boot that failed by itself with exit code 0', async () => {
+		await startWithFlaggedError();
+		await act(async () => {
+			emitTauriEvent('server-runtime-state', { ...state, state: 'offline', exitCode: 0, stopRequested: false });
+		});
+		await waitFor(() => expect(startCalls()).toHaveLength(1));
+	});
+});
+
 describe('ServerRuntimeMonitor whitelist join prompts', () => {
 	const NOT_WHITELISTED =
 		'[12:00:01 INFO]: Disconnecting Steve (/10.0.0.2:51234): You are not whitelisted on this server!';

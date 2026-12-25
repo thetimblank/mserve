@@ -4,6 +4,16 @@ a desktop app that helps manage and set up minecraft servers easily with full cu
 
 mserve is a Tauri + React desktop app for end-to-end Minecraft server management: it lets users create or import servers, run a guided setup flow (directory, jar, RAM, backups, auto-restart), control server runtime with start/stop/restart plus terminal access, manage server contents (plugins, worlds, datapacks, backups, provider-aware settings), run a Java compatibility guide that detects installed runtimes and checks them against server requirements, and use a hosting setup wizard for firewall/port-forwarding and connection basics; it also includes data repair/sync for mserve.json and in-app update handling.
 
+mserve is not an official Minecraft product. It is not approved by or associated with Mojang or Microsoft.
+
+[Privacy Policy](PRIVACY.md) · [Terms of Service](TERMS.md) (also in the app, under Settings)
+
+## License
+
+The code is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md): use, change and share it for any noncommercial purpose, and keep the license and its copyright notice with it. Selling mserve or a changed version of it is not allowed. You can use the official releases for any server you run, see the [Terms of Service](TERMS.md).
+
+Work by others in this repository keeps its own license, for example the fonts in `src/lib/fonts` and the background effect in `src/components/dark-veil-effect.tsx`. The app lists these and every bundled library under Settings > Third-party licenses. That list is `src/lib/third-party-licenses.json`: run `node scripts/third-party-licenses.mjs` after changing a dependency.
+
 ## Recommended IDE Setup
 
 - [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
@@ -24,13 +34,38 @@ from the latest GitHub release.
 
 1. Bump `version` to the same semver in `package.json`, `src-tauri/Cargo.toml` and
    `src-tauri/tauri.conf.json`.
-2. Push a matching tag (e.g. `v3.6.0`).
+2. Add the version's section to [CHANGELOG.md](CHANGELOG.md). It becomes the release
+   notes on GitHub and in the app.
+3. Push a matching tag (e.g. `v3.8.0`).
 
 The [release workflow](.github/workflows/release-tauri.yml) checks the tag matches the
 three files, builds and signs the Windows and Linux installers, uploads them to the
 [Releases page](https://github.com/thetimblank/mserve/releases), and publishes
 `latest.json`. Don't upload assets by hand: a release without `latest.json` is
 invisible to the updater.
+
+## Error and bug reports
+
+Reports go to [Sentry](https://sentry.io). The release workflow takes the DSN from the
+`VITE_SENTRY_DSN` repository secret; without it the build still succeeds (the run shows
+a warning) and has reporting off. For local builds, put it in `.env.local` (see
+[.env.example](.env.example)).
+
+- **Automatic reports:** unexpected errors in the interface (not Rust-side ones), with
+  stack trace, app version and recent pages and commands. Users turn them off in
+  Settings > Data & storage. Each distinct error is sent once per run, 20 at most.
+- **Reports sent by hand:** the Feedback page sends the text, an optional email, the app
+  version and the platform, whatever that setting says. A build without a DSN offers
+  "Copy report" and Discord instead.
+- **Privacy:** home folder names are replaced with `~`, and console output and element
+  labels are never attached. See `src/lib/sentry.ts` before adding anything to an event,
+  and keep [PRIVACY.md](PRIVACY.md) in step with it.
+- **Stack traces** name the minified bundle: no source maps are uploaded.
+- **In the Sentry project:** the DSN only allows sending, but anyone can extract it, so
+  keep a rate limit and spike protection on, and set up an alert for new feedback. Keep
+  the rule that removes the IP address and location from stored events: the privacy
+  policy says they aren't kept. Leave
+  the localhost inbound filter off: on Linux the app's pages come from `tauri://localhost`.
 
 ## RCON: everything mserve uses it for
 
@@ -54,7 +89,7 @@ This is the full inventory to cover if RCON is ever replaced. Paths are under
 | Applying an ops or ban list edit live while the server runs | `op`, `deop`, `ban`, `pardon`, `ban-ip`, `pardon-ip` | `commands/config_files/player_lists.rs` `save_running_player_list`, via `send_list_command_blocking` in `commands/runtime/console.rs` | RCON (its reply says whether the server took it) | Sent through stdin when mserve started the server, and also staged, since stdin has no reply. Otherwise staged and merged into the file on the next start |
 | Ban IP and Unban of an IP ban in the players panel | `ban-ip <name>`, `pardon-ip <ip>` (then reads `banned-ips.json` to note who the new address was for in `.mserve-ip-bans.json`) | `commands/runtime/ip_bans.rs` `ban_player_ip` / `pardon_player_ip`, via `send_list_command_blocking` in `commands/runtime/console.rs` | RCON (its reply says whether the server took it) | Not offered, since the players panel needs RCON. The banned-ips.json editor still works |
 | Toybox actions (the Toybox tab, the Overview's Toybox - World panel and each player's menu), Fun events and custom buttons included | whatever the action builds (`time set day`, `gamerule keepInventory true`, `kick <name>`, `summon firework_rocket …`…), from `src/lib/toybox/actions.ts`, or a custom button's own commands; Ban IP goes through `ban_player_ip` above | `commands/runtime/console.rs` `send_server_command_blocking` | stdin, not RCON | Refused with an error for a server mserve didn't start |
-| Toybox game rule values (keep items, mob griefing, sleep %…, in the Toybox and the pinned toggles on the Overview) | `gamerule <rule>` per rule, the 1.21.11+ snake_case name or the older camelCase one (`keep_inventory` / `keepInventory`) | `support/gamerules.rs` `query_gamerules`, via `get_gamerules` in `commands/runtime/console.rs` | RCON only | The values read Unknown and their toggles and fields are disabled |
+| Toybox game rule values (keep items, mob griefing, sleep %…, in the Toybox and the pinned toggles on the Overview) | `gamerule <rule>` per rule, the 1.21.11+ snake_case name or the older camelCase one (`keep_inventory` / `keepInventory`) | `support/gamerules.rs` `query_gamerules`, via `get_gamerules` in `commands/runtime/console.rs` | RCON only | Their cards, toggles and fields are dimmed and disabled, and the Toybox says why |
 | Toybox announcements, schedules and countdowns (the backend scheduler) | messages as `tellraw` / `title`, countdown displays (`bossbar …` every second, `title @a actionbar`), a schedule's custom command, random fun event or custom button; a restart or backup takes the normal restart and backup paths | `support/toybox_scheduler.rs`, through `send_server_command_blocking` in `commands/runtime/console.rs`; the per-second display lines through `send_display_line` | RCON for the per-second display lines (so the console isn't flooded with their replies), stdin for everything else | Display lines go through stdin too, and their replies show in the console. On a server mserve didn't start nothing can be sent, so each scheduled line fails with a note in the console |
 | A custom button run for each online player (from the Toybox, the Overview or a schedule) | `list uuids` (as the players panel), then the button's commands once per player with `{player}` filled in | in the app, the player list from `get_online_players`; from a schedule, `support/toybox_scheduler.rs` `send_for_each_player` through `query_online_player_names` in `support/players.rs` | RCON for the list, stdin for the commands | The button is disabled in the app; a schedule that runs it sends nothing and notes why in the console |
 | Reconnecting to a running server | none (reads `rcon.port` and `rcon.password` from server.properties) | `commands/runtime/snapshot.rs` `register_external` via `read_rcon_config` | n/a | Not read, so every RCON feature above stops working for that server |
@@ -164,22 +199,6 @@ responder (the sleep-mode wake listener), so no real server has to run. Options:
 - UPnP (crate such as `igd-next`): let mserve open the port automatically on routers
   that allow it. It can only see mappings it created itself, and some users disable
   UPnP on purpose, so this would be opt-in.
-
-**Feedback without a GitHub account (Sentry User Feedback).** Sentry is already
-wired in (`src/lib/sentry.ts`, opt-in via `VITE_SENTRY_DSN`). `Sentry.captureFeedback`
-would send a message (plus an optional email) to the Sentry dashboard with email
-alerts, so players without GitHub can report bugs. Security notes:
-
-- The DSN only allows *sending* events. It can't read, change, or delete anything,
-  and Sentry intends it to ship inside client apps. That's why it's safer than a
-  Discord webhook (which lets anyone post into the server).
-- Main risk: someone who extracts the DSN can send junk reports and use up quota.
-  Mitigate with per-key rate limits, spike protection, and inbound filters in the
-  Sentry project settings.
-- Privacy: feedback text is stored by Sentry. Keep `sendDefaultPii: false` and the
-  existing home-directory scrubbing, keep email optional, and tell the user what is
-  sent. Release builds need `VITE_SENTRY_DSN` set as a CI secret; builds without it
-  fall back to the GitHub link.
 
 **IPv6 address for advanced users.** Show the public IPv6 as a secondary address.
 IPv4 stays primary: about half of internet connections still lack IPv6, and Windows

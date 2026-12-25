@@ -1,7 +1,7 @@
 ﻿import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './index.css';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
 import Nav from './components/nav';
 import Animations from './lib/animations/lazy';
@@ -12,6 +12,7 @@ import { ServersProvider } from './data/servers';
 import { ServerUpdatesProvider } from './data/server-updates';
 import { ServerRuntimeMonitor } from './components/server-runtime-monitor';
 import { NetworksProvider } from './data/networks';
+import { NetworkSyncProvider } from './data/network-sync';
 import { UserProvider } from './data/user';
 import { JavaRuntimesProvider } from './data/java-runtimes';
 import { JavaDownloadProvider } from './data/java-download';
@@ -28,12 +29,15 @@ import { OnboardingOverlay } from '@/components/onboarding/onboarding-overlay';
 import { CloseWarningDialog } from '@/components/close-warning-dialog';
 import { AppUpdateNotifier } from '@/components/app-update-notifier';
 import { UpdateRescueButton } from '@/components/update-rescue-button';
+import { WhatsNewDialog } from '@/components/whats-new-dialog';
 import { NativeContextMenu } from '@/components/native-context-menu';
 import CreateServerPage from './pages/CreateServer';
 import { CreateServerProvider } from './pages/create-server/CreateServerContext';
 import Feedback from './pages/Feedback';
 import { initSentry, reportError } from './lib/sentry';
+import { DISCORD_INVITE_URL } from './lib/mserve-consts';
 import { clearAppStorage, THEME_STORAGE_KEY } from './lib/local-storage';
+import { SERVER_NETWORKS_PAGE_ENABLED } from './lib/features';
 
 
 class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {
@@ -58,7 +62,7 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 
 		return (
 			<div className='flex h-svh w-full items-center justify-center bg-background px-6 text-foreground'>
-				<div className='w-full max-w-xl rounded-3xl border bg-card p-8 shadow-2xl'>
+				<div className='w-full max-w-xl rounded-3xl border-2 bg-card p-8 shadow-2xl'>
 					<p className='text-sm font-bold text-muted-foreground uppercase'>
 						mserve could not finish loading
 					</p>
@@ -67,9 +71,9 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 						A rendering error occurred before the interface could open. This is usually caused by a
 						browser-side module issue or incompatible local data.
 						<br />
-						If this issue persists, please create an issue at https://github.com/thetimblank/mserve
+						If this keeps happening, tell us on Discord: {DISCORD_INVITE_URL}
 					</p>
-					<pre className='mt-4 max-h-56 overflow-auto rounded-md border bg-muted/50 p-4 text-xs text-destructive'>
+					<pre className='mt-4 max-h-56 overflow-auto rounded-md border-2 bg-muted/50 p-4 text-xs text-destructive'>
 						{this.state.error.message}
 					</pre>
 					<div className='mt-6 flex flex-wrap gap-3'>
@@ -81,7 +85,7 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 						</button>
 						<button
 							type='button'
-							className='rounded-xl border px-4 py-2 text-sm font-medium'
+							className='rounded-xl border-2 px-4 py-2 text-sm font-medium'
 							onClick={() => {
 								clearAppStorage();
 								window.location.reload();
@@ -109,30 +113,42 @@ const RootLayout: React.FC = () => {
 								<ServersProvider>
 									<ServerUpdatesProvider>
 										<NetworksProvider>
-											<CreateServerProvider>
-												<JavaDownloadProvider>
-													<ServerRuntimeMonitor />
-													<MserveRepairDialog />
-													<CloseWarningDialog />
-													<AppUpdateNotifier />
-													<Nav />
-													<AppSidebar />
-													<OnboardingOverlay />
-													<SidebarInset className='h-full min-h-0 overflow-hidden'>
-														<Routes>
-															<Route path='/' element={<Home />} />
-															<Route path='/servers' element={<AllServers />} />
-															<Route path='/setup' element={<Setup />} />
-															<Route path='/java-guide' element={<JavaGuide />} />
-															<Route path='/network' element={<NetworkPage />} />
-															<Route path='/servers/new' element={<CreateServerPage />} />
-															<Route path='/servers/:serverId/:tab?' element={<Server />} />
-															<Route path='/feedback' element={<Feedback />} />
-															<Route path='/settings' element={<Settings />} />
-														</Routes>
-													</SidebarInset>
-												</JavaDownloadProvider>
-											</CreateServerProvider>
+											<NetworkSyncProvider>
+												<CreateServerProvider>
+													<JavaDownloadProvider>
+														<ServerRuntimeMonitor />
+														<MserveRepairDialog />
+														<CloseWarningDialog />
+														<AppUpdateNotifier />
+														<WhatsNewDialog />
+														<Nav />
+														<AppSidebar />
+														<OnboardingOverlay />
+														<SidebarInset className='h-full min-h-0 overflow-hidden'>
+															<Routes>
+																<Route path='/' element={<Home />} />
+																<Route path='/servers' element={<AllServers />} />
+																<Route path='/setup' element={<Setup />} />
+																<Route path='/java-guide' element={<JavaGuide />} />
+																<Route
+																	path='/network'
+																	element={
+																		SERVER_NETWORKS_PAGE_ENABLED ? (
+																			<NetworkPage />
+																		) : (
+																			<Navigate to='/servers' replace />
+																		)
+																	}
+																/>
+																<Route path='/servers/new' element={<CreateServerPage />} />
+																<Route path='/servers/:serverId/:tab?' element={<Server />} />
+																<Route path='/feedback' element={<Feedback />} />
+																<Route path='/settings' element={<Settings />} />
+															</Routes>
+														</SidebarInset>
+													</JavaDownloadProvider>
+												</CreateServerProvider>
+											</NetworkSyncProvider>
 										</NetworksProvider>
 									</ServerUpdatesProvider>
 								</ServersProvider>

@@ -183,7 +183,7 @@ export const JsonTableRow = ({
 
 	return (
 		<>
-			<tr data-row-id={row.id} className={cn('border-t', selected && 'bg-accent/20')}>
+			<tr data-row-id={row.id} className={cn('border-t-2', selected && 'bg-accent/20')}>
 				{isSelectionMode && (
 					<td className='py-2 pl-2 align-top'>
 						<CheckboxCell

@@ -13,7 +13,9 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SettingsRow, SettingsRows } from '@/components/settings/settings-row';
+import { ReleaseNotes } from '@/components/release-notes';
 import { isWindows } from '@/lib/platform';
+import { getReleaseNotes, toReleaseVersion } from '@/lib/release-notes';
 
 type SettingsUpdateSectionProps = {
 	currentVersion: string;
@@ -23,9 +25,11 @@ type SettingsUpdateSectionProps = {
 	isCheckingUpdate: boolean;
 	isInstallingUpdate: boolean;
 	availableUpdateVersion: string | null;
+	/** `Update.body` of the available update: untrusted text. */
+	availableUpdateNotes: string | null;
 	onCheckForUpdates: () => Promise<void> | void;
 	onInstallUpdate: () => Promise<void> | void;
-	/** Servers whose process is running: installing on Windows closes mserve and kills them. */
+	/** Servers whose process is running: installing on Windows closes mserve, so they stop first. */
 	liveServerNames: string[];
 };
 
@@ -37,6 +41,7 @@ const SettingsUpdateSection: React.FC<SettingsUpdateSectionProps> = ({
 	isCheckingUpdate,
 	isInstallingUpdate,
 	availableUpdateVersion,
+	availableUpdateNotes,
 	onCheckForUpdates,
 	onInstallUpdate,
 	liveServerNames,
@@ -51,6 +56,7 @@ const SettingsUpdateSection: React.FC<SettingsUpdateSectionProps> = ({
 	// Only the Windows installer closes mserve. On Linux the new version waits for the next launch,
 	// and the close warning covers running servers then.
 	const serversToWarnAbout = isWindows ? liveServerNames : [];
+	const installedNotes = isVersionReady ? getReleaseNotes(currentVersion) : null;
 
 	return (
 		<SettingsRows>
@@ -77,17 +83,17 @@ const SettingsUpdateSection: React.FC<SettingsUpdateSectionProps> = ({
 							</AlertDialogTrigger>
 							<AlertDialogContent>
 								<AlertDialogHeader>
-									<AlertDialogTitle>Stop your servers first?</AlertDialogTitle>
+									<AlertDialogTitle>Stop your servers and install?</AlertDialogTitle>
 									<AlertDialogDescription>
-										Installing the update closes MSERVE, which force shuts down{' '}
-										{serversToWarnAbout.join(', ')}. Anything not saved yet may be lost. Stop them
-										first to shut them down safely.
+										Installing the update closes MSERVE. It first stops{' '}
+										{serversToWarnAbout.join(', ')} so the world and player data are saved. Players
+										will be disconnected.
 									</AlertDialogDescription>
 								</AlertDialogHeader>
 								<AlertDialogFooter>
 									<AlertDialogCancel>Cancel</AlertDialogCancel>
-									<AlertDialogAction variant='destructive' onClick={() => void onInstallUpdate()}>
-										Install anyway
+									<AlertDialogAction onClick={() => void onInstallUpdate()}>
+										Stop servers and install
 									</AlertDialogAction>
 								</AlertDialogFooter>
 							</AlertDialogContent>
@@ -100,6 +106,16 @@ const SettingsUpdateSection: React.FC<SettingsUpdateSectionProps> = ({
 					)}
 				</div>
 			</SettingsRow>
+			{availableUpdateVersion && availableUpdateNotes?.trim() && (
+				<SettingsRow title={`What's in ${availableUpdateVersion}`}>
+					<ReleaseNotes notes={availableUpdateNotes} />
+				</SettingsRow>
+			)}
+			{installedNotes && (
+				<SettingsRow title={`What's new in ${toReleaseVersion(currentVersion)}`}>
+					<ReleaseNotes notes={installedNotes} />
+				</SettingsRow>
+			)}
 		</SettingsRows>
 	);
 };

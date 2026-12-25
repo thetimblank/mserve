@@ -11,6 +11,7 @@ Thanks for your interest. This doc covers everything you need to contribute a bu
 - [Commit style](#commit-style)
 - [Code standards](#code-standards)
 - [Testing](#testing)
+- [License of your contribution](#license-of-your-contribution)
 - [What not to do](#what-not-to-do)
 
 ---
@@ -132,6 +133,12 @@ Keep the subject line under 72 characters. If the change needs more explanation,
 See [docs/testing.md](docs/testing.md) for the full picture.
 
 **New code should come with tests** where it's practical. Bug fixes should ideally add a test that reproduces the bug. If a feature is purely UI-driven and hard to unit test, say so in the PR description.
+
+---
+
+## License of your contribution
+
+mserve is under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). By opening a pull request you confirm that you wrote the change or may submit it, you offer it under that license, and you also allow the maintainer (thetimblank) to use it and to license it under other terms. You keep the copyright to your work.
 
 ---
 

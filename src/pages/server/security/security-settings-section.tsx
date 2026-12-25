@@ -102,7 +102,7 @@ const SecuritySettingsSection: React.FC<Props> = ({ server }) => {
 				)}
 			</div>
 
-			<Container className='divide-y divide-border'>
+			<Container className='divide-y-2 divide-border'>
 				{isLoading ? (
 					<div className='space-y-3 py-2'>
 						<Skeleton className='h-6 w-2/3' />

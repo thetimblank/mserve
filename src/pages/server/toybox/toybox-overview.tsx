@@ -67,7 +67,7 @@ export const ToyboxActionSwatch: React.FC<{ action: ToyboxAction }> = ({ action 
 		<span
 			aria-hidden
 			data-testid='toybox-action-swatch'
-			className='size-2.5 shrink-0 rounded-full border'
+			className='size-2.5 shrink-0 rounded-full border-2'
 			style={{ backgroundColor: TEXT_COLOR_HEX[action.color] }}
 		/>
 	) : null;
@@ -128,7 +128,6 @@ export const ToyboxWorldPanel: React.FC<WorldPanelProps> = ({
 							live={live}
 							disabled={disabled}
 							onSet={onSetToggle}
-							showLabel
 							idPrefix='overview-toybox'
 						/>
 					),
@@ -136,7 +135,14 @@ export const ToyboxWorldPanel: React.FC<WorldPanelProps> = ({
 			{forms.map(
 				(action) =>
 					action.kind === 'command' && (
-						<ToyboxTextForm key={action.id} action={action} context={context} disabled={disabled} onRun={onRun} />
+						<ToyboxTextForm
+							key={action.id}
+							action={action}
+							context={context}
+							disabled={disabled}
+							onRun={onRun}
+							showIcon
+						/>
 					),
 			)}
 		</div>

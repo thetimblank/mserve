@@ -90,10 +90,14 @@ impl AutoBackupSettings {
     }
 }
 
-/// Server keys with their backup slot taken, by a running automatic backup or
-/// by a backup being deleted. A slow backup and the next trigger never copy the
-/// same server at once, starts wait for the slot, and restores are refused.
+/// Server keys with their backup slot taken, by a running backup (automatic or
+/// manual), a delete, or retention being applied. A slow backup and the next
+/// trigger never copy the same server at once, starts wait for the slot, and
+/// restores are refused.
 static IN_FLIGHT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Server keys of the backups waiting for a taken slot.
+static WAITING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// How often waiters re-check [`IN_FLIGHT`].
 const IN_FLIGHT_POLL: Duration = Duration::from_millis(250);
@@ -114,24 +118,48 @@ impl InFlight {
 
     /// Waits until the server's backup slot is free, then claims it.
     fn claim_after_running(key: String) -> Option<Self> {
-        loop {
+        if let Some(claim) = Self::claim(key.clone()) {
+            return Some(claim);
+        }
+        WAITING.lock().ok()?.push(key.clone());
+        let claim = loop {
+            std::thread::sleep(IN_FLIGHT_POLL);
             if let Some(claim) = Self::claim(key.clone()) {
-                return Some(claim);
+                break Some(claim);
             }
             if IN_FLIGHT.lock().is_err() {
-                return None;
+                break None;
             }
-            std::thread::sleep(IN_FLIGHT_POLL);
+        };
+        // Only now that the slot is taken, so a quit never sees neither.
+        if let Ok(mut waiting) = WAITING.lock()
+            && let Some(index) = waiting.iter().position(|waiter| *waiter == key)
+        {
+            waiting.swap_remove(index);
         }
+        claim
     }
 }
 
-/// True while an automatic backup of the server with this key is copying files,
-/// or one of its backups is being deleted.
+/// True while the server with this key is being backed up, or its backups are
+/// being deleted or trimmed.
 pub(in crate::app) fn is_backup_slot_taken(key: &str) -> bool {
     IN_FLIGHT
         .lock()
         .is_ok_and(|in_flight| in_flight.iter().any(|running| running == key))
+}
+
+/// The keys of the servers with a backup task running or queued.
+pub(in crate::app) fn servers_with_backup_tasks() -> Vec<String> {
+    // The waiting ones first: one that claims in between shows up in the second.
+    let mut keys = WAITING
+        .lock()
+        .map(|waiting| waiting.clone())
+        .unwrap_or_default();
+    if let Ok(in_flight) = IN_FLIGHT.lock() {
+        keys.extend(in_flight.iter().cloned());
+    }
+    keys
 }
 
 /// Blocks a start until the server's backup slot is free, so a new JVM never
@@ -171,8 +199,8 @@ impl Drop for InFlight {
     }
 }
 
-/// The claim on a server's backup slot, taken before an automatic backup runs or
-/// a backup is deleted. While it's held, starts wait and restores are refused.
+/// The claim on a server's backup slot, taken before a backup runs or existing
+/// backups are removed. While it's held, starts wait and restores are refused.
 pub(in crate::app) struct AutoBackupClaim(InFlight);
 
 /// Claims the backup slot without waiting. The supervisor takes this for the
@@ -279,5 +307,36 @@ mod tests {
         assert!(InFlight::claim("test-auto-backup-key".to_string()).is_none());
         drop(first);
         assert!(InFlight::claim("test-auto-backup-key".to_string()).is_some());
+    }
+
+    #[test]
+    fn a_queued_backup_counts_as_a_backup_task() {
+        let key = "c:/servers/queued-backup".to_string();
+        let listed = || {
+            servers_with_backup_tasks()
+                .iter()
+                .filter(|server| **server == key)
+                .count()
+        };
+        let running = InFlight::claim(key.clone()).unwrap();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let queued = std::thread::spawn({
+            let key = key.clone();
+            move || {
+                let _claim = InFlight::claim_after_running(key);
+                released.recv().unwrap();
+            }
+        });
+        while listed() < 2 {
+            std::thread::yield_now();
+        }
+
+        // The running one ends before the queued one has looked again.
+        drop(running);
+        assert!(listed() >= 1);
+
+        release.send(()).unwrap();
+        queued.join().unwrap();
+        assert_eq!(listed(), 0);
     }
 }

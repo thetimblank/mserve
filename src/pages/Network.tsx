@@ -83,7 +83,7 @@ const NetworkRunMenu: React.FC<{
 );
 
 const NetworkPage: React.FC = () => {
-	const { servers, isReady: serversReady } = useServers();
+	const { servers } = useServers();
 	const { networks, isReady: networksReady, createNetwork, updateNetwork, removeNetwork } = useNetworks();
 
 	// A dashboard network shortcut passes the target network id via router state.
@@ -112,22 +112,6 @@ const NetworkPage: React.FC = () => {
 			setActiveNetworkId(networks[0].id);
 		}
 	}, [networks, activeNetworkId]);
-
-	// Reconcile network references against the live server list (prune deleted servers).
-	React.useEffect(() => {
-		if (!serversReady || !networksReady) return;
-		const ids = new Set(servers.map((server) => server.id));
-		for (const network of networks) {
-			const validMembers = network.members.filter((member) => ids.has(member.serverId));
-			const proxyValid = network.proxyServerId ? ids.has(network.proxyServerId) : true;
-			if (validMembers.length !== network.members.length || !proxyValid) {
-				updateNetwork(network.id, {
-					members: validMembers,
-					proxyServerId: proxyValid ? network.proxyServerId : null,
-				});
-			}
-		}
-	}, [servers, networks, serversReady, networksReady, updateNetwork]);
 
 	const activeNetwork = React.useMemo(
 		() => networks.find((network) => network.id === activeNetworkId) ?? null,
@@ -340,7 +324,7 @@ const NetworkPage: React.FC = () => {
 				</div>
 			) : activeNetwork ? (
 				<div className='mt-4 flex min-h-0 flex-1 gap-4'>
-					<div className='relative min-h-0 flex-1 overflow-hidden rounded-2xl border bg-muted/10'>
+					<div className='relative min-h-0 flex-1 overflow-hidden rounded-2xl border-2 bg-muted/10'>
 						<NetworkCanvas
 							network={activeNetwork}
 							servers={servers}
@@ -353,7 +337,7 @@ const NetworkPage: React.FC = () => {
 							onAutoLayout={handleAutoLayout}
 						/>
 					</div>
-					<aside className='flex w-90 shrink-0 flex-col overflow-hidden rounded-2xl border bg-background p-3'>
+					<aside className='flex w-90 shrink-0 flex-col overflow-hidden rounded-2xl border-2 bg-background p-3'>
 						<NetworkInspector
 							network={activeNetwork}
 							servers={servers}

@@ -1,5 +1,8 @@
 use super::super::{ItemActionPayload, ToggleItemPayload};
-use super::world_folders::{level_directory, worlds_directory};
+use super::scan::{ListedNestedWorld, listed_nested_worlds};
+use super::world_folders::{
+    launch_level_name, level_directory, subfolder_worlds, worlds_directory,
+};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -15,6 +18,27 @@ pub(in crate::app) fn is_simple_relative_name(name: &str) -> bool {
         (components.next(), components.next()),
         (Some(Component::Normal(_)), None)
     )
+}
+
+/// The world listed as `file` when it lies in a subfolder (`maps/survival`).
+/// Only the worlds the scan lists match, so a name from the frontend can't reach
+/// anything else.
+fn nested_world(directory: &Path, item_type: &str, file: &str) -> Option<ListedNestedWorld> {
+    if item_type != "world" || !file.contains('/') {
+        return None;
+    }
+    listed_nested_worlds(directory, &subfolder_worlds(directory))
+        .into_iter()
+        .find(|world| world.name == file)
+}
+
+/// The folder of `nested_world`.
+pub(in crate::app) fn nested_world_folder(
+    directory: &Path,
+    item_type: &str,
+    file: &str,
+) -> Option<PathBuf> {
+    nested_world(directory, item_type, file).map(|world| world.path)
 }
 
 pub(in crate::app) fn item_roots(
@@ -50,18 +74,22 @@ pub(in crate::app) fn remove_item_to_trash(payload: &ItemActionPayload) -> Resul
     }
 
     let file = payload.file.trim();
-    if !is_simple_relative_name(file) {
-        return Err("Invalid item path.".to_string());
-    }
-
-    let (active_path, inactive_path) =
-        resolve_item_locations(&directory, payload.item_type.as_str(), file)?;
-    let target = if active_path.exists() {
-        active_path
-    } else if inactive_path.exists() {
-        inactive_path
-    } else {
-        return Err("Item not found.".to_string());
+    let target = match nested_world_folder(&directory, &payload.item_type, file) {
+        Some(nested) => nested,
+        None => {
+            if !is_simple_relative_name(file) {
+                return Err("Invalid item path.".to_string());
+            }
+            let (active_path, inactive_path) =
+                resolve_item_locations(&directory, payload.item_type.as_str(), file)?;
+            if active_path.exists() {
+                active_path
+            } else if inactive_path.exists() {
+                inactive_path
+            } else {
+                return Err("Item not found.".to_string());
+            }
+        }
     };
 
     trash::delete(&target).map_err(|err| err.to_string())?;
@@ -76,6 +104,22 @@ pub(in crate::app) fn toggle_item_activation(payload: ToggleItemPayload) -> Resu
     }
 
     let file = payload.file.trim();
+    if let Some(world) = nested_world(&directory, &payload.item_type, file) {
+        // Moved aside, it would lose where it belongs.
+        return Err(
+            if world.is_level && launch_level_name(&directory).is_some() {
+                format!(
+                    "\"{file}\" is in a subfolder and set by a launch option, so mserve can't deactivate it. To load another world, change the launch option that names it (such as --world)."
+                )
+            } else if world.is_level {
+                format!(
+                    "\"{file}\" is in a subfolder (level-name), so mserve can't deactivate it. To load another world, change level-name in server.properties."
+                )
+            } else {
+                format!("\"{file}\" is in a subfolder, so mserve can't deactivate it.")
+            },
+        );
+    }
     if !is_simple_relative_name(file) {
         return Err("Invalid item path.".to_string());
     }
@@ -171,6 +215,45 @@ mod tests {
     }
 
     #[test]
+    fn a_world_in_a_subfolder_is_found_by_its_path_and_not_deactivated() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_level_name(root, "maps/survival");
+        let level = root.join("maps").join("survival");
+        fs::create_dir_all(&level).unwrap();
+        fs::write(level.join("level.dat"), b"x").unwrap();
+        fs::write(root.join("maps").join("notes.txt"), b"keep").unwrap();
+        let directory = root.to_string_lossy().to_string();
+        let action = |file: &str| ItemActionPayload {
+            directory: directory.clone(),
+            item_type: "world".to_string(),
+            file: file.to_string(),
+        };
+
+        let error = toggle_item_activation(ToggleItemPayload {
+            directory: directory.clone(),
+            item_type: "world".to_string(),
+            file: "maps/survival".to_string(),
+            activate: false,
+        })
+        .unwrap_err();
+        assert!(error.contains("level-name"), "{error}");
+        assert!(level.is_dir());
+
+        // Only the listed path is accepted, not any path with a separator.
+        for file in ["maps", "maps/survival/..", "maps/notes.txt"] {
+            assert!(nested_world_folder(root, "world", file).is_none(), "{file}");
+        }
+        // What delete sends to the trash is that folder and nothing else.
+        assert_eq!(
+            nested_world_folder(root, "world", "maps/survival"),
+            Some(level.clone())
+        );
+        assert!(nested_world_folder(root, "datapack", "maps/survival").is_none());
+        assert!(remove_item_to_trash(&action("maps/../maps/survival")).is_err());
+    }
+
+    #[test]
     fn datapack_roots_follow_level_name() {
         let dir = tempfile::tempdir().unwrap();
         let datapacks = |dir: &Path| item_roots(dir, "datapack").unwrap().0;
@@ -200,6 +283,85 @@ mod tests {
             datapacks(dir.path()),
             dir.path().join("survival").join("datapacks")
         );
+    }
+
+    #[test]
+    fn datapack_roots_follow_the_level_a_launch_flag_names() {
+        let root = |provider: &str, flags: &[&str]| {
+            let dir = tempfile::tempdir().unwrap();
+            write_server(dir.path(), provider, "1.21.4", flags);
+            write_level_name(dir.path(), "survival");
+            let datapacks = item_roots(dir.path(), "datapack").unwrap().0;
+            datapacks
+                .strip_prefix(dir.path())
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        };
+
+        assert_eq!(root("paper", &["--world", "lobby"]), "lobby/datapacks");
+        assert_eq!(root("paper", &["-w", "maps/hub"]), "maps/hub/datapacks");
+        assert_eq!(root("purpur", &["--level-name=hub"]), "hub/datapacks");
+        assert_eq!(root("vanilla", &["--world", "lobby"]), "lobby/datapacks");
+        // Vanilla knows no `-w`, and a flag can't lead out of the server folder.
+        assert_eq!(root("vanilla", &["-w", "lobby"]), "survival/datapacks");
+        assert_eq!(root("paper", &["--world", "../other"]), "world/datapacks");
+        assert_eq!(
+            root("paper", &["--universe", "worlds", "--world", "lobby"]),
+            "worlds/lobby/datapacks"
+        );
+    }
+
+    #[test]
+    fn a_world_in_a_subfolder_is_kept_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["maps/arena", "saves/arena_two", "lobby"] {
+            fs::create_dir_all(dir.path().join(folder)).unwrap();
+            fs::write(dir.path().join(folder).join("level.dat"), "nbt").unwrap();
+        }
+        let toggle = |file: &str| {
+            toggle_item_activation(ToggleItemPayload {
+                directory: dir.path().to_string_lossy().to_string(),
+                item_type: "world".to_string(),
+                file: file.to_string(),
+                activate: false,
+            })
+        };
+
+        let error = toggle("maps/arena").unwrap_err();
+        assert!(error.contains("in a subfolder"), "{error}");
+        assert!(!error.contains("level-name"), "{error}");
+        assert_eq!(
+            nested_world_folder(dir.path(), "world", "maps/arena"),
+            Some(dir.path().join("maps").join("arena"))
+        );
+        // Only worlds the scan lists, never any path the frontend names.
+        for file in ["maps/nothing", "maps/../lobby", "../elsewhere/world"] {
+            assert_eq!(nested_world_folder(dir.path(), "world", file), None);
+        }
+    }
+
+    #[test]
+    fn a_level_set_by_a_launch_option_is_named_as_that() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("maps/hub")).unwrap();
+        fs::write(dir.path().join("maps/hub/level.dat"), "nbt").unwrap();
+        fs::write(
+            dir.path().join("mserve.json"),
+            serde_json::json!({ "custom_flags": ["--world", "maps/hub"] }).to_string(),
+        )
+        .unwrap();
+
+        let error = toggle_item_activation(ToggleItemPayload {
+            directory: dir.path().to_string_lossy().to_string(),
+            item_type: "world".to_string(),
+            file: "maps/hub".to_string(),
+            activate: false,
+        })
+        .unwrap_err();
+
+        assert!(error.contains("launch option"), "{error}");
+        assert!(!error.contains("level-name"), "{error}");
     }
 
     #[test]

@@ -220,7 +220,7 @@ export const ServerRuntimeMonitor: React.FC = () => {
 			// supervisor, so it keeps working with the app window closed. The monitor
 			// only reflects the resulting state and recovers boot failures.
 			const recovery = recoveriesRef.current.get(server.id);
-			if (state === 'crashed' || (recovery && hasFlaggedBootFailure(recovery))) {
+			if (state === 'crashed' || (recovery && hasFlaggedBootFailure(recovery, event.payload))) {
 				void handleCrash(server, exitCode);
 				return;
 			}

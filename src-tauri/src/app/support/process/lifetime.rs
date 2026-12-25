@@ -61,6 +61,19 @@ pub(in crate::app) fn tie_child_to_app_lifetime(child: &Child) {
 #[cfg(not(any(windows, unix)))]
 pub(in crate::app) fn tie_child_to_app_lifetime(_child: &Child) {}
 
+/// From now on SIGTERM, SIGINT and SIGHUP ask for a quit instead of killing the
+/// servers: the caller must watch [`quit_signal_received`] and quit for it. A
+/// second SIGINT still kills everything at once.
+#[cfg(unix)]
+pub(in crate::app) fn quit_gracefully_on_signals() {
+    unix_lifetime::quit_gracefully();
+}
+
+#[cfg(unix)]
+pub(in crate::app) fn quit_signal_received() -> bool {
+    unix_lifetime::quit_requested()
+}
+
 /// Forgets a reaped child's process group so the exit hooks don't SIGKILL its
 /// pgid later, by which time the PID may belong to an unrelated group. No-op on
 /// Windows, where the job object tracks live processes itself.
@@ -116,6 +129,18 @@ mod unix_lifetime {
     const MAX_TRACKED: usize = 256;
     static TRACKED_PGIDS: [AtomicI32; MAX_TRACKED] = [const { AtomicI32::new(0) }; MAX_TRACKED];
     static HOOKS_INSTALLED: AtomicBool = AtomicBool::new(false);
+    static GRACEFUL: AtomicBool = AtomicBool::new(false);
+    static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+    static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+    pub(super) fn quit_gracefully() {
+        install_exit_hooks_once();
+        GRACEFUL.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) fn quit_requested() -> bool {
+        QUIT_REQUESTED.load(Ordering::SeqCst)
+    }
 
     pub(super) fn track_process_group(pid: u32) {
         install_exit_hooks_once();
@@ -166,7 +191,17 @@ mod unix_lifetime {
         }
     }
 
-    extern "C" fn terminating_signal_handler(_signal: libc::c_int) {
+    /// Async-signal-safe: atomics, `kill(2)` and `_exit(2)`.
+    extern "C" fn terminating_signal_handler(signal: libc::c_int) {
+        if GRACEFUL.load(Ordering::SeqCst) {
+            // Only Ctrl+C twice forces it: a logout sends SIGHUP right after
+            // SIGTERM, and that must not kill a server mid-save.
+            let again = signal == libc::SIGINT && INTERRUPTED.swap(true, Ordering::SeqCst);
+            if !again {
+                QUIT_REQUESTED.store(true, Ordering::SeqCst);
+                return;
+            }
+        }
         kill_tracked_groups();
         unsafe {
             libc::_exit(0);
@@ -185,6 +220,23 @@ mod unix_lifetime {
                     terminating_signal_handler as *const () as libc::sighandler_t,
                 );
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_logout_asks_for_a_quit_instead_of_killing() {
+            quit_gracefully();
+
+            // Called directly: a killing handler would end the test run here.
+            terminating_signal_handler(libc::SIGTERM);
+            terminating_signal_handler(libc::SIGHUP);
+            terminating_signal_handler(libc::SIGTERM);
+
+            assert!(quit_requested());
         }
     }
 }

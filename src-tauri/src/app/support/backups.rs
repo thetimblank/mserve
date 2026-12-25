@@ -5,9 +5,10 @@ mod retention;
 mod sources;
 #[cfg(test)]
 mod test_support;
+mod worlds;
 
-use super::super::ScannedBackup;
-use super::{get_runtime_config, path_size_bytes, world_folders_in};
+use super::super::{ScannedBackup, SkippedWorlds};
+use super::{get_runtime_config, path_size_bytes};
 use std::fs;
 use std::io::{self};
 use std::path::{Path, PathBuf};
@@ -19,6 +20,10 @@ pub(in crate::app) use retention::*;
 use sources::{
     CONFIG_SCOPE_DIR, CONFIG_SCOPE_FILES, backup_source_paths, holds_only_empty_folders,
     pre_restore_source_paths, sources_size_bytes,
+};
+use worlds::{
+    NestedSource, backup_holds_worlds, current_world_container, ensure_container_reachable,
+    ensure_level_is_covered, nested_sources, path_in_backup, world_restore_plan,
 };
 
 /// Backups are pointless for proxy servers (no worlds, no meaningful state),
@@ -67,7 +72,26 @@ pub(in crate::app) fn snapshot_before_restore(
     selected_backup: &Path,
 ) -> Result<(Option<ScannedBackup>, usize), String> {
     let config = resolve_backup_config(server_directory)?;
-    let sources = pre_restore_source_paths(server_directory, &config.scope, selected_backup);
+    let writes = world_restore_plan(server_directory, selected_backup)?.writes;
+    // The level folders in subfolders: the ones there now, and the ones the
+    // restore will replace.
+    let mut nested = nested_sources(server_directory);
+    nested.extend(writes.iter().filter_map(|write| {
+        Some(NestedSource {
+            source: write.destination.clone(),
+            in_backup: write.safety_path.clone()?,
+        })
+    }));
+    let world_destinations = writes
+        .into_iter()
+        .map(|write| write.destination)
+        .collect::<Vec<PathBuf>>();
+    let sources = pre_restore_source_paths(
+        server_directory,
+        &config.scope,
+        selected_backup,
+        &world_destinations,
+    );
     if holds_only_empty_folders(&sources) {
         return Ok((None, 0));
     }
@@ -80,9 +104,19 @@ pub(in crate::app) fn snapshot_before_restore(
         sources_size_bytes(&sources),
         &extra_protected,
     )?;
-    let backup = create_snapshot_from_sources(server_directory, &sources, None, "pre_restore")?;
+    let backup =
+        create_snapshot_from_sources(server_directory, &sources, &nested, None, "pre_restore")?;
     let (backup, deleted) = retain_after_snapshot(server_directory, backup, &extra_protected)?;
     Ok((Some(backup), deleted))
+}
+
+/// The worlds a restore of `backup` would leave out, to tell the user about.
+/// Ask before restoring: the answer depends on the settings it replaces.
+pub(in crate::app) fn skipped_restore_worlds(
+    server_directory: &Path,
+    backup: &Path,
+) -> Result<Option<SkippedWorlds>, String> {
+    Ok(world_restore_plan(server_directory, backup)?.skipped)
 }
 
 /// Applies retention with the just-created `backup` protected, rolling it back
@@ -116,7 +150,7 @@ fn detect_backup_contents(
     }
 
     let mut contents = vec![];
-    if !world_folders_in(backup_directory).is_empty() {
+    if backup_holds_worlds(backup_directory) {
         contents.push("worlds".to_string());
     }
     for dir in ["plugins", "mods"] {
@@ -168,13 +202,29 @@ pub(in crate::app) fn create_backup_snapshot(
     reason: &str,
 ) -> Result<ScannedBackup, String> {
     let config = resolve_backup_config(directory)?;
+    ensure_worlds_reachable(directory, &config.scope)?;
     let sources = backup_source_paths(directory, &config.scope);
-    create_snapshot_from_sources(directory, &sources, name, reason)
+    let nested = nested_sources(directory);
+    create_snapshot_from_sources(directory, &sources, &nested, name, reason)
+}
+
+/// A backup of the worlds fails when the folder they are kept in is missing, or
+/// the level is somewhere mserve doesn't copy, rather than succeeding without
+/// them.
+fn ensure_worlds_reachable(directory: &Path, scope: &[String]) -> Result<(), String> {
+    if !scope.iter().any(|item| item == "worlds") {
+        return Ok(());
+    }
+    if let Some(container) = current_world_container(directory) {
+        ensure_container_reachable(directory, &container)?;
+    }
+    ensure_level_is_covered(directory)
 }
 
 fn create_snapshot_from_sources(
     directory: &Path,
     sources: &[(String, Vec<PathBuf>)],
+    nested: &[NestedSource],
     name: Option<String>,
     reason: &str,
 ) -> Result<ScannedBackup, String> {
@@ -187,6 +237,7 @@ fn create_snapshot_from_sources(
 
     let backup_root = directory.join(".backups");
     fs::create_dir_all(&backup_root).map_err(|err| err.to_string())?;
+    remove_incomplete_backups(&backup_root);
 
     let now = chrono::Local::now();
     let timestamp = now.format("%Y-%m-%d_%H.%M.%S").to_string();
@@ -206,9 +257,14 @@ fn create_snapshot_from_sources(
         }
     }
 
-    // A half-copied snapshot must never be listed (or restored) as a backup.
-    if let Err(err) = copy_backup_sources(sources, &backup_dir) {
-        let _ = fs::remove_dir_all(&backup_dir);
+    // A half-copied snapshot must never be listed (or restored) as a backup,
+    // also when mserve ends in the middle of the copy.
+    let marker = backup_dir.join(INCOMPLETE_MARKER);
+    if let Err(err) = fs::write(&marker, b"")
+        .map_err(|err| err.to_string())
+        .and_then(|()| copy_backup_sources(directory, sources, nested, &backup_dir))
+    {
+        remove_unfinished_backup(&backup_dir);
         return Err(err);
     }
     // Copied during a seamless-wake run, the configs hold the relay's internal
@@ -235,9 +291,22 @@ fn create_snapshot_from_sources(
         reason: Some(reason.to_string()),
         locked: false,
         contents: contents.clone(),
+        used_world_container: Some(current_world_container(directory).is_some()),
+        level_worlds: nested
+            .iter()
+            .filter(|level| {
+                level.source.is_dir()
+                    && sources
+                        .iter()
+                        .any(|(_, paths)| paths.contains(&level.source))
+            })
+            .map(|level| level.in_backup.to_string_lossy().replace('\\', "/"))
+            .collect(),
     };
-    if let Err(err) = write_backup_metadata(&backup_dir, &metadata) {
-        let _ = fs::remove_dir_all(&backup_dir);
+    if let Err(err) = write_backup_metadata(&backup_dir, &metadata)
+        .and_then(|()| fs::remove_file(&marker).map_err(|err| err.to_string()))
+    {
+        remove_unfinished_backup(&backup_dir);
         return Err(err);
     }
 
@@ -253,15 +322,17 @@ fn create_snapshot_from_sources(
 }
 
 fn copy_backup_sources(
+    directory: &Path,
     sources: &[(String, Vec<PathBuf>)],
+    nested: &[NestedSource],
     backup_dir: &Path,
 ) -> Result<(), String> {
     for (_, paths) in sources {
         for source in paths {
-            let Some(entry_name) = source.file_name() else {
+            let Some(path) = path_in_backup(directory, source, nested) else {
                 continue;
             };
-            let destination = backup_dir.join(entry_name);
+            let destination = backup_dir.join(path);
             if source.is_dir() {
                 copy_dir_filtered(source, &destination)?;
             } else {
@@ -285,6 +356,36 @@ mod characterization_tests;
 mod tests {
     use super::test_support::write_mserve_json;
     use super::*;
+
+    /// A force quit, a crash or a power cut during the copy leaves the folder
+    /// with its marker and without metadata, which used to read as an old backup.
+    #[test]
+    fn a_cut_off_backup_is_not_listed_and_the_next_one_removes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        write_mserve_json(
+            dir.path(),
+            serde_json::json!({ "backup_scope": ["configs"], "backup_max_count": 1 }),
+        );
+        fs::write(dir.path().join("server.properties"), "motd=x\n").unwrap();
+        let cut_off = dir.path().join(".backups").join("2026-12-01_10.00.00");
+        fs::create_dir_all(cut_off.join("world")).unwrap();
+        fs::write(cut_off.join("world").join("level.dat"), b"half").unwrap();
+        fs::write(cut_off.join(INCOMPLETE_MARKER), b"").unwrap();
+
+        assert!(list_backups(dir.path()).is_empty());
+        // Retention doesn't count it either: nothing of it is kept or deleted.
+        assert_eq!(enforce_backup_retention(dir.path(), &[]).unwrap(), 0);
+        assert!(cut_off.exists());
+
+        let backup = create_backup_snapshot(dir.path(), None, "manual").unwrap();
+        assert!(!cut_off.exists());
+        assert!(
+            !Path::new(&backup.directory)
+                .join(INCOMPLETE_MARKER)
+                .exists()
+        );
+        assert_eq!(list_backups(dir.path()).len(), 1);
+    }
 
     #[test]
     fn same_second_backups_get_distinct_directories() {
@@ -311,5 +412,30 @@ mod tests {
 
         let contents = detect_backup_contents(&backup, None);
         assert_eq!(contents, vec!["worlds".to_string(), "plugins".to_string()]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_cut_off_backup_that_cannot_be_fully_removed_keeps_its_marker() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cut_off = dir.path().join("cut-off");
+        fs::create_dir_all(cut_off.join("world")).unwrap();
+        fs::write(cut_off.join(INCOMPLETE_MARKER), b"").unwrap();
+        fs::write(cut_off.join("world").join("level.dat"), b"x").unwrap();
+        // Shared with no one, so it can't be deleted while open.
+        let locked = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(cut_off.join("world").join("level.dat"))
+            .unwrap();
+
+        remove_incomplete_backups(dir.path());
+
+        assert!(is_incomplete_backup(&cut_off));
+        drop(locked);
+        remove_incomplete_backups(dir.path());
+        assert!(!cut_off.exists());
     }
 }

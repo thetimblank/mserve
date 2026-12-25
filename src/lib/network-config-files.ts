@@ -11,6 +11,8 @@ interface ServerNetworkFileContent {
 	relative: string;
 	exists: boolean;
 	content: string | null;
+	/** Read: a staged copy was returned. Write: staged for the next start. */
+	staged: boolean;
 }
 
 export const readNetworksConfig = (rootPath: string) =>
@@ -22,8 +24,16 @@ export const writeNetworksConfig = (rootPath: string, content: string) =>
 export const readServerNetworkFile = (directory: string, relative: string) =>
 	invoke<ServerNetworkFileContent>('read_server_network_file', { payload: { directory, relative } });
 
-export const writeServerNetworkFile = (directory: string, relative: string, content: string) =>
-	invoke<ServerNetworkFileContent>('write_server_network_file', { payload: { directory, relative, content } });
+/** `loadedContent` is the text `content` was edited from, when the file existed. */
+export const writeServerNetworkFile = (
+	directory: string,
+	relative: string,
+	content: string,
+	loadedContent: string | null,
+) =>
+	invoke<ServerNetworkFileContent>('write_server_network_file', {
+		payload: { directory, relative, content, loadedContent },
+	});
 
 /** OS "file/path not found" (errno 2 on Linux, ERROR_FILE/PATH_NOT_FOUND 2/3 on Windows). */
 const isNotFoundError = (error: unknown) => /\(os error [23]\)/.test(String(error));

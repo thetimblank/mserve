@@ -36,6 +36,11 @@ export type RestoreServerBackupResult = {
 	deletedBackupsCount: number;
 	/** False when nothing the restore replaces held any data, so no safety snapshot was taken. */
 	snapshotCreated: boolean;
+	/**
+	 * Worlds the restore left alone because their folder is outside the server folder and they
+	 * may be another server's. `folder` is where the backup keeps them.
+	 */
+	skippedWorlds: { names: string[]; folder: string } | null;
 };
 
 export type ScanServerContentsResult = {
@@ -46,6 +51,7 @@ export type ScanServerContentsResult = {
 	backups: ScannedBackupEntry[];
 	worldsSizeBytes: number;
 	backupsSizeBytes: number;
+	unbackedWorlds: NonNullable<MserveServer['unbackedWorlds']>;
 };
 
 /** Backend lifecycle states (mirrors the Rust `LifecycleState`, kebab-case). */
@@ -88,6 +94,8 @@ export type ServerRuntimeStateEvent = {
 	stderrTail: string[];
 	/** The actual port the server is bound to (authoritative over local config). */
 	serverPort: number | null;
+	/** The run is ending because it was asked to (stop, force kill, restart). */
+	stopRequested: boolean;
 };
 
 /** Payload of the `server-telemetry` event. */

@@ -378,7 +378,7 @@ const JsonArrayConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 						</div>
 
 						{/* Fixed layout: key columns only, the rest in the expandable row, so it never scrolls sideways. */}
-						<div className='overflow-hidden rounded-lg border' data-testid='json-table'>
+						<div className='overflow-hidden rounded-lg border-2' data-testid='json-table'>
 							<table className='w-full table-fixed text-sm'>
 								<thead className='bg-secondary/50 text-left'>
 									<tr>
