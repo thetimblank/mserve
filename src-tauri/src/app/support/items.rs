@@ -1,6 +1,6 @@
 use super::super::{ItemActionPayload, ToggleItemPayload};
-use super::scan::listed_nested_worlds;
-use super::world_folders::{level_directory, worlds_directory};
+use super::scan::{ListedNestedWorld, listed_nested_worlds};
+use super::world_folders::{level_directory, subfolder_worlds, worlds_directory};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -18,20 +18,25 @@ pub(in crate::app) fn is_simple_relative_name(name: &str) -> bool {
     )
 }
 
-/// The folder of the world listed as `file` when it lies in a subfolder
-/// (`maps/survival`). Only the server's own level folders match, so a name from
-/// the frontend can't reach anything else.
+/// The world listed as `file` when it lies in a subfolder (`maps/survival`).
+/// Only the worlds the scan lists match, so a name from the frontend can't reach
+/// anything else.
+fn nested_world(directory: &Path, item_type: &str, file: &str) -> Option<ListedNestedWorld> {
+    if item_type != "world" || !file.contains('/') {
+        return None;
+    }
+    listed_nested_worlds(directory, &subfolder_worlds(directory))
+        .into_iter()
+        .find(|world| world.name == file)
+}
+
+/// The folder of `nested_world`.
 pub(in crate::app) fn nested_world_folder(
     directory: &Path,
     item_type: &str,
     file: &str,
 ) -> Option<PathBuf> {
-    if item_type != "world" || !file.contains('/') {
-        return None;
-    }
-    listed_nested_worlds(directory)
-        .into_iter()
-        .find_map(|(name, path)| (name == file).then_some(path))
+    nested_world(directory, item_type, file).map(|world| world.path)
 }
 
 pub(in crate::app) fn item_roots(
@@ -97,11 +102,15 @@ pub(in crate::app) fn toggle_item_activation(payload: ToggleItemPayload) -> Resu
     }
 
     let file = payload.file.trim();
-    if nested_world_folder(&directory, &payload.item_type, file).is_some() {
+    if let Some(world) = nested_world(&directory, &payload.item_type, file) {
         // Moved aside, it would lose where it belongs.
-        return Err(format!(
-            "\"{file}\" is in a subfolder (level-name), so mserve can't deactivate it. To load another world, change level-name in server.properties."
-        ));
+        return Err(if world.is_level {
+            format!(
+                "\"{file}\" is in a subfolder (level-name), so mserve can't deactivate it. To load another world, change level-name in server.properties."
+            )
+        } else {
+            format!("\"{file}\" is in a subfolder, so mserve can't deactivate it.")
+        });
     }
     if !is_simple_relative_name(file) {
         return Err("Invalid item path.".to_string());

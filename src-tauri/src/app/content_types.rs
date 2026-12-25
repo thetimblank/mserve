@@ -83,6 +83,8 @@ pub(super) struct ScannedWorld {
     pub(super) size: Option<u64>,
     pub(super) activated: bool,
     pub(super) added_at: Option<u64>,
+    /// A world in a subfolder that backups leave out.
+    pub(super) not_backed_up: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -110,6 +112,17 @@ pub(super) struct ServerScanResult {
     pub(super) backups: Vec<ScannedBackup>,
     pub(super) worlds_size_bytes: u64,
     pub(super) backups_size_bytes: u64,
+    pub(super) unbacked_worlds: UnbackedWorlds,
+}
+
+/// Worlds in subfolders that a backup of the worlds leaves out.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct UnbackedWorlds {
+    /// Worlds, and folders ending in `/` that look like copies and hold some.
+    pub(super) folders: Vec<String>,
+    /// The search gave up early, so there may be more.
+    pub(super) incomplete: bool,
 }
 
 /// Disk-usage rollup for one server directory, batched for the dashboard.
