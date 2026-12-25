@@ -80,9 +80,6 @@ pub(super) struct ScannedWorld {
     /// Where the world is on disk. Active worlds follow the server's world
     /// container, so the frontend can't build this path itself.
     pub(super) path: String,
-    /// Whether a backup that includes worlds copies this one. Backups only
-    /// look for worlds in the server's root folder.
-    pub(super) backed_up: bool,
     pub(super) size: Option<u64>,
     pub(super) activated: bool,
     pub(super) added_at: Option<u64>,

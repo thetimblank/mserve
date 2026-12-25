@@ -75,41 +75,6 @@ describe('ServerBackupsTab header', () => {
 	});
 });
 
-describe('ServerBackupsTab worlds outside the backups', () => {
-	const world = (file: string, over: Partial<Server['worlds'][number]> = {}): Server['worlds'][number] => ({
-		file,
-		activated: true,
-		backedUp: true,
-		...over,
-	});
-
-	it('names the active worlds that backups leave out (BUG-047)', () => {
-		renderTab(
-			makeServer({
-				worlds: [
-					world('survival', { backedUp: false }),
-					world('survival_nether', { backedUp: false }),
-					world('lobby'),
-					world('retired', { activated: false, backedUp: false }),
-				],
-			}),
-		);
-		const note = screen.getByRole('note');
-		expect(note).toHaveTextContent('survival, survival_nether');
-		expect(note).not.toHaveTextContent('lobby');
-		expect(note).not.toHaveTextContent('retired');
-	});
-
-	it('shows no warning when every active world is backed up, or not scanned yet', () => {
-		renderTab(
-			makeServer({
-				worlds: [world('world'), world('legacy', { backedUp: undefined }), world('retired', { activated: false, backedUp: false })],
-			}),
-		);
-		expect(screen.queryByRole('note')).not.toBeInTheDocument();
-	});
-});
-
 describe('ServerBackupsTab empty state', () => {
 	it('offers to back up now and to turn on automatic backups', () => {
 		const handlers = renderTab(makeServer({ backups: [], auto_backup: [] }));

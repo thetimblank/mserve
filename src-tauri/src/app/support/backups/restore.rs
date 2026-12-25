@@ -2,7 +2,8 @@
 
 use super::file_ops::copy_dir_filtered;
 use super::sources::{CONFIG_SCOPE_DIR, CONFIG_SCOPE_FILES};
-use crate::app::support::{forget_pending_file, world_folders_in};
+use super::worlds::world_restore_plan;
+use crate::app::support::forget_pending_file;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -43,27 +44,24 @@ pub(in crate::app) fn is_restoring(key: &str) -> bool {
         .contains(key)
 }
 
-/// Restores everything a backup contains back into the server directory:
-/// worlds (the folders the snapshot takes as worlds, see `is_world_folder`),
-/// the plugins/mods folders, and captured config files. Returns the restored
-/// scope items.
+/// Restores everything a backup contains back into the server: worlds (the
+/// folders the snapshot takes as worlds, see `is_world_folder`, into the folders
+/// `world_restore_plan` picks), the plugins/mods folders, and captured config
+/// files. Returns the restored scope items.
 pub(in crate::app) fn restore_backup_contents(
     server_directory: &Path,
     backup_directory: &Path,
 ) -> Result<Vec<String>, String> {
     let mut restored = vec![];
 
-    let backup_worlds = world_folders_in(backup_directory);
-    if !backup_worlds.is_empty() {
-        for backup_world in &backup_worlds {
-            let Some(world_name) = backup_world.file_name() else {
-                continue;
-            };
-            let destination = server_directory.join(world_name);
+    // Planned before the config files below change what it reads.
+    let worlds = world_restore_plan(server_directory, backup_directory)?;
+    if !worlds.is_empty() {
+        for (backup_world, destination) in &worlds {
             if destination.exists() {
-                fs::remove_dir_all(&destination).map_err(|err| err.to_string())?;
+                fs::remove_dir_all(destination).map_err(|err| err.to_string())?;
             }
-            copy_dir_filtered(backup_world, &destination)?;
+            copy_dir_filtered(backup_world, destination)?;
         }
         restored.push("worlds".to_string());
     }

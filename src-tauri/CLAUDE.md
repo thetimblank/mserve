@@ -149,6 +149,8 @@ src/app/
     ├── process.rs         OS process plumbing (port→PID kill); process/lifetime.rs ties a
     │                      server to the app (job object / process groups)
     ├── backups.rs         backup creation; backups/ has restore, retention, sources, metadata
+    │                      and worlds.rs (world containers: a backup keeps their worlds in
+    │                      `mserve-world-container/`, a restore puts them where the server looks)
     ├── auto_backup.rs     automatic backups the supervisor triggers (on start/close,
     │                      interval); emits server-backups-changed
     ├── auto_ram.rs        auto RAM (`ram_mode: "auto"`): the one heap estimate, system

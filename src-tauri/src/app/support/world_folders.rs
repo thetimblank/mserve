@@ -1,5 +1,7 @@
 //! Where a server keeps its worlds. `worlds_directory` is the one answer the
 //! world scan, uploads, toggles and deletes use; `level_directory` builds on it.
+//! Backups use `server_world_container`, which also reaches outside the server
+//! folder.
 
 use super::super::RuntimeServerConfig;
 use super::mserve_config::normalize_provider_name;
@@ -33,14 +35,52 @@ pub(in crate::app) fn level_directory(directory: &Path) -> PathBuf {
 fn world_container(directory: &Path) -> PathBuf {
     get_runtime_config(directory)
         .ok()
-        .and_then(|config| configured_container(directory, &config))
+        .and_then(|config| configured_container(&config, |file| directory.join(file)))
         .and_then(|value| path_inside(Path::new(&value)))
         .unwrap_or_default()
 }
 
+/// The folder the server really keeps its worlds in when that isn't the server
+/// folder, also when it lies outside it. Absolute, with `.` and `..` resolved
+/// lexically. `config_file` says where to read each config file from, so a
+/// restore can ask about the settings it is going to bring back.
+pub(in crate::app) fn server_world_container(
+    directory: &Path,
+    config_file: impl Fn(&str) -> PathBuf,
+) -> Option<PathBuf> {
+    let config = get_runtime_config(directory).ok()?;
+    let value = configured_container(&config, config_file)?;
+    let container = without_dots(&directory.join(value));
+    (container.is_absolute() && !is_same_folder(&container, directory)).then_some(container)
+}
+
+/// Whether two paths name the same folder, however they are spelled.
+pub(in crate::app) fn is_same_folder(first: &Path, second: &Path) -> bool {
+    without_dots(first) == without_dots(second)
+        || dunce::canonicalize(first)
+            .is_ok_and(|first| dunce::canonicalize(second).is_ok_and(|second| first == second))
+}
+
+fn without_dots(path: &Path) -> PathBuf {
+    let mut resolved = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            other => resolved.push(other),
+        }
+    }
+    resolved
+}
+
 /// The container as configured. Every server takes `--universe`; Bukkit adds
 /// more spellings of it and a config setting, which the flag overrides.
-fn configured_container(directory: &Path, config: &RuntimeServerConfig) -> Option<String> {
+fn configured_container(
+    config: &RuntimeServerConfig,
+    config_file: impl Fn(&str) -> PathBuf,
+) -> Option<String> {
     let provider = normalize_provider_name(config.provider_name()).unwrap_or_default();
     let is_paper = matches!(provider.as_str(), "paper" | "purpur" | "folia");
     let is_spigot = provider == "spigot";
@@ -56,7 +96,7 @@ fn configured_container(directory: &Path, config: &RuntimeServerConfig) -> Optio
     }
 
     let setting = |file: &str, section: &str| {
-        let bytes = fs::read(directory.join(file)).ok()?;
+        let bytes = fs::read(config_file(file)).ok()?;
         let text = String::from_utf8_lossy(&bytes);
         yaml_setting(&text, section, "world-container").map(str::to_string)
     };

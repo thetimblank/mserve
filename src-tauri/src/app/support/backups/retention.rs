@@ -56,6 +56,7 @@ pub(in crate::app) fn ensure_backup_fits(
     protected: &[PathBuf],
 ) -> Result<(), String> {
     let config = resolve_backup_config(directory)?;
+    super::ensure_worlds_reachable(directory, &config.scope)?;
     let size = sources_size_bytes(&backup_source_paths(directory, &config.scope));
     if size == 0 {
         return Err("Nothing to back up: the selected backup contents are empty.".to_string());

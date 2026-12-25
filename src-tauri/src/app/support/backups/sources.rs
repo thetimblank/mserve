@@ -1,7 +1,8 @@
 //! Which files a backup copies.
 
 use super::detect_backup_contents;
-use crate::app::support::{normalize_backup_scope, path_size_bytes, world_folders_in};
+use super::worlds::server_world_folders;
+use crate::app::support::{normalize_backup_scope, path_size_bytes};
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
@@ -49,8 +50,7 @@ pub(super) fn backup_source_paths(
 
     for item in scope {
         let paths = match item.as_str() {
-            // Not `worlds_directory`: a restore puts worlds back in the root.
-            "worlds" => world_folders_in(directory),
+            "worlds" => server_world_folders(directory),
             "plugins" | "mods" => {
                 let root = directory.join(item);
                 if root.is_dir() { vec![root] } else { vec![] }
@@ -80,12 +80,13 @@ pub(super) fn backup_source_paths(
 
 /// The sources the pre-restore snapshot must copy: the current scope, every
 /// scope item the backup holds (the restore replaces those), and any existing
-/// folder a backed-up world will replace even if the world scan doesn't
-/// recognize it (e.g. a world that lost its level.dat).
+/// folder a backed-up world will replace (`world_destinations`) even if the
+/// world scan doesn't recognize it (e.g. a world that lost its level.dat).
 pub(super) fn pre_restore_source_paths(
     directory: &Path,
     scope: &[String],
     backup_directory: &Path,
+    world_destinations: &[PathBuf],
 ) -> Vec<(String, Vec<PathBuf>)> {
     // The on-disk layout (not the metadata) is what the restore acts on.
     let mut combined = scope.to_vec();
@@ -94,21 +95,23 @@ pub(super) fn pre_restore_source_paths(
 
     let world_index = groups.iter().position(|(item, _)| item == "worlds");
     let mut world_paths = world_index.map_or_else(Vec::new, |index| groups[index].1.clone());
-    let captured = groups
+    let mut captured = groups
         .iter()
         .flat_map(|(_, paths)| paths.iter())
         .filter_map(|path| canonicalized_path(path))
         .collect::<Vec<PathBuf>>();
-    for backup_world in world_folders_in(backup_directory) {
-        let Some(world_name) = backup_world.file_name() else {
+    for destination in world_destinations {
+        if !destination.is_dir() {
             continue;
-        };
-        let destination = directory.join(world_name);
+        }
         // When in doubt, copy: a duplicate is harmless, a missing copy is data loss.
-        if destination.is_dir()
-            && canonicalized_path(&destination).is_none_or(|path| !captured.contains(&path))
+        let canonical = canonicalized_path(destination);
+        if canonical
+            .as_ref()
+            .is_none_or(|path| !captured.contains(path))
         {
-            world_paths.push(destination);
+            world_paths.push(destination.clone());
+            captured.extend(canonical);
         }
     }
     match world_index {
