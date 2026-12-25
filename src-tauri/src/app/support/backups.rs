@@ -7,7 +7,7 @@ mod sources;
 mod test_support;
 mod worlds;
 
-use super::super::ScannedBackup;
+use super::super::{ScannedBackup, SkippedWorlds};
 use super::{get_runtime_config, path_size_bytes};
 use std::fs;
 use std::io::{self};
@@ -73,6 +73,7 @@ pub(in crate::app) fn snapshot_before_restore(
 ) -> Result<(Option<ScannedBackup>, usize), String> {
     let config = resolve_backup_config(server_directory)?;
     let world_destinations = world_restore_plan(server_directory, selected_backup)?
+        .writes
         .into_iter()
         .map(|(_, destination)| destination)
         .collect::<Vec<PathBuf>>();
@@ -97,6 +98,15 @@ pub(in crate::app) fn snapshot_before_restore(
     let backup = create_snapshot_from_sources(server_directory, &sources, None, "pre_restore")?;
     let (backup, deleted) = retain_after_snapshot(server_directory, backup, &extra_protected)?;
     Ok((Some(backup), deleted))
+}
+
+/// The worlds a restore of `backup` would leave out, to tell the user about.
+/// Ask before restoring: the answer depends on the settings it replaces.
+pub(in crate::app) fn skipped_restore_worlds(
+    server_directory: &Path,
+    backup: &Path,
+) -> Result<Option<SkippedWorlds>, String> {
+    Ok(world_restore_plan(server_directory, backup)?.skipped)
 }
 
 /// Applies retention with the just-created `backup` protected, rolling it back

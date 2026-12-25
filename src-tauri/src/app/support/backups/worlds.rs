@@ -3,13 +3,17 @@
 //! holds two sets: the folders from the server folder at its top level, and the
 //! ones from the container in `CONTAINER_DIR`.
 
+use super::detect_backup_contents;
 use super::metadata::read_backup_metadata;
 use super::sources::{CONFIG_SCOPE_DIR, canonicalized_path};
-use crate::app::support::world_folders::{is_same_folder, server_world_container};
-use crate::app::support::world_folders_in;
+use crate::app::SkippedWorlds;
+use crate::app::support::world_folders::{
+    is_same_folder, launch_level_name, server_world_container,
+};
+use crate::app::support::{read_property, world_folders_in};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The folder inside a backup that holds the world container's worlds.
 pub(super) const CONTAINER_DIR: &str = "mserve-world-container";
@@ -96,15 +100,67 @@ pub(super) fn ensure_container_reachable(directory: &Path, container: &Path) -> 
     ))
 }
 
-/// The world folders restoring `backup` writes, as (folder in the backup,
-/// destination). The worlds the server was using when the backup was taken go
-/// where it keeps its worlds after the restore. Worlds that lay unused in the
-/// server folder go back there. Fails, before anything is changed, when a
-/// destination can't be used safely.
+/// Whether `container` lies outside the server folder, where other servers can
+/// keep their worlds too.
+fn is_outside_server_folder(directory: &Path, container: &Path) -> bool {
+    // Followed through links; a folder that doesn't exist yet is judged by name.
+    match (canonicalized_path(container), canonicalized_path(directory)) {
+        (Some(container), Some(directory)) => !container.starts_with(directory),
+        _ => !container.starts_with(directory),
+    }
+}
+
+/// The server's level name once `backup` is restored: a launch flag, else
+/// `level-name` in the server.properties it will have then.
+fn level_name_after_restore(directory: &Path, backup: &Path) -> String {
+    let properties = if backup.join("server.properties").is_file() {
+        backup
+    } else {
+        directory
+    };
+    launch_level_name(directory)
+        .or_else(|| read_property(properties, "level-name"))
+        .unwrap_or_else(|| "world".to_string())
+}
+
+/// Whether the folder `world` is the level or one of the two dimension folders
+/// Bukkit puts beside it. A level name that is a path matches nothing.
+fn is_own_world(level: &str, world: &Path) -> bool {
+    let mut parts = Path::new(level)
+        .components()
+        .filter(|part| *part != Component::CurDir);
+    let (Some(Component::Normal(level)), None) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let (Some(level), Some(world)) = (level.to_str(), world.file_name().and_then(|n| n.to_str()))
+    else {
+        return false;
+    };
+    ["", "_nether", "_the_end"].iter().any(|dimension| {
+        let own = format!("{level}{dimension}");
+        if cfg!(windows) {
+            own.eq_ignore_ascii_case(world)
+        } else {
+            own == world
+        }
+    })
+}
+
+/// What restoring a backup does with its worlds.
+pub(super) struct WorldRestorePlan {
+    /// (folder in the backup, destination), in the order to write them.
+    pub(super) writes: Vec<(PathBuf, PathBuf)>,
+    pub(super) skipped: Option<SkippedWorlds>,
+}
+
+/// The worlds the server was using when the backup was taken go where it keeps
+/// its worlds after the restore; outside the server folder, only the server's
+/// own are written. Worlds that lay unused in the server folder go back there.
+/// Fails, before anything is changed, when a destination can't be used safely.
 pub(super) fn world_restore_plan(
     directory: &Path,
     backup: &Path,
-) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+) -> Result<WorldRestorePlan, String> {
     let at_top = world_folders_in(backup);
     let contained = world_folders_in(&backup.join(CONTAINER_DIR));
     let used_container = read_backup_metadata(backup).and_then(|value| value.used_world_container);
@@ -136,9 +192,40 @@ pub(super) fn world_restore_plan(
         ensure_container_reachable(directory, container)?;
     }
 
+    let mut in_use = in_use;
+    let mut skipped = None;
+    if let Some(container) = &after
+        && is_outside_server_folder(directory, container)
+    {
+        let level = level_name_after_restore(directory, backup);
+        let (own, others): (Vec<_>, Vec<_>) = in_use
+            .into_iter()
+            .partition(|world| is_own_world(&level, world));
+        in_use = own;
+        if let Some(folder) = others.first().and_then(|world| world.parent()) {
+            let folder = folder.to_string_lossy().into_owned();
+            if in_use.is_empty()
+                && detect_backup_contents(backup, None)
+                    .iter()
+                    .all(|item| item == "worlds")
+            {
+                return Err(format!(
+                    "Nothing was restored. The worlds in this backup belong in a folder outside the server folder that other servers may share, and none of them is named after this server's level ({level}). Copy what you need by hand from {folder}."
+                ));
+            }
+            let mut names = others
+                .iter()
+                .filter_map(|world| world.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect::<Vec<_>>();
+            names.sort();
+            skipped = Some(SkippedWorlds { names, folder });
+        }
+    }
+
     let target = after.as_deref().unwrap_or(directory);
     // The worlds in use come last, so they win when both land on one folder.
-    let plan = beside
+    let writes = beside
         .into_iter()
         .map(|world| (world, directory))
         .chain(in_use.into_iter().map(|world| (world, target)))
@@ -147,7 +234,7 @@ pub(super) fn world_restore_plan(
             Some((world, destination))
         })
         .collect::<Vec<_>>();
-    if plan
+    if writes
         .iter()
         .any(|(_, destination)| holds_server_folder(directory, destination))
     {
@@ -156,5 +243,5 @@ pub(super) fn world_restore_plan(
                 .to_string(),
         );
     }
-    Ok(plan)
+    Ok(WorldRestorePlan { writes, skipped })
 }

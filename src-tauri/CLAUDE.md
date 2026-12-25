@@ -150,7 +150,10 @@ src/app/
     │                      server to the app (job object / process groups)
     ├── backups.rs         backup creation; backups/ has restore, retention, sources, metadata
     │                      and worlds.rs (world containers: a backup keeps their worlds in
-    │                      `mserve-world-container/`, a restore puts them where the server looks)
+    │                      `mserve-world-container/`, a restore puts them where the server looks.
+    │                      A container outside the server folder may be shared, so a restore
+    │                      writes only the server's level folder, `_nether` and `_the_end` there
+    │                      and reports the rest, `skippedWorlds`)
     ├── auto_backup.rs     automatic backups the supervisor triggers (on start/close,
     │                      interval); emits server-backups-changed
     ├── auto_ram.rs        auto RAM (`ram_mode: "auto"`): the one heap estimate, system
