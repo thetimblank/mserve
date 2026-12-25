@@ -27,6 +27,8 @@ updating, so write what a server owner notices, in plain words.
 
 ### Fixed
 
+- Quitting MSERVE lets running servers save and stop first, instead of cutting them off.
+- Backups include a world kept in a subfolder, such as a level-name of maps/survival.
 - Restoring a backup first saves everything it replaces, and uploaded worlds and datapacks land in the right folder.
 - Editing server.properties and velocity.toml no longer loses, blanks or invents settings.
 - Starting, stopping, sleeping and port conflicts behave more reliably.
