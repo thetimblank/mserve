@@ -72,7 +72,7 @@ Seven providers in `data/` (plus the theme). Three persist to `localStorage`
 | `JavaRuntimesProvider` | `data/java-runtimes.tsx` | none (rescanned on startup) |
 | `JavaDownloadProvider` | `data/java-download.tsx` | none (transient dialog state) |
 | `ServerUpdatesProvider` | `data/server-updates.tsx` | none (jar update checks, re-run each launch) |
-| `NetworkSyncProvider` | `data/network-sync.tsx` | none (writes network edits to config files; prunes deleted servers) |
+| `NetworkSyncProvider` | `data/network-sync.tsx` | none (writes network edits to config files; prunes servers that left mserve, writing config only when the folder was deleted) |
 | Theme | `components/theme-provider.tsx` | `vite-ui-theme` (default `dark`) |
 
 > Bumping a persisted schema = bump the key version suffix (`.v4`, `.v1`) so old

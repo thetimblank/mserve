@@ -49,6 +49,18 @@ export interface RemovedMember {
 	proxyOnly?: boolean;
 }
 
+/**
+ * A backend that only left mserve (its folder and settings are as they were).
+ * Nothing is written for it; this is what it needs if it comes back.
+ */
+export interface RememberedMember {
+	serverId: string;
+	alias: string | null;
+	/** Its entry stays in the proxy's config, so the port isn't given away. */
+	port: number;
+	original: BackendOriginal | null;
+}
+
 export interface NetworkNodePosition {
 	x: number;
 	y: number;
@@ -72,6 +84,7 @@ export interface ManagedNetwork {
 	/** React Flow node positions, keyed by Server id (proxy + members). */
 	layout: Record<string, NetworkNodePosition>;
 	removed?: RemovedMember[];
+	remembered?: RememberedMember[];
 	/** The network is being deleted: its record goes once its backends are restored. */
 	deleting?: boolean;
 }
@@ -190,6 +203,19 @@ const normalizeRemoved = (value: unknown): RemovedMember[] =>
 		];
 	});
 
+const normalizeRemembered = (value: unknown): RememberedMember[] =>
+	(Array.isArray(value) ? (value as Partial<RememberedMember>[]) : []).flatMap((entry) => {
+		if (!entry || typeof entry.serverId !== 'string' || !entry.serverId) return [];
+		return [
+			{
+				serverId: entry.serverId,
+				alias: typeof entry.alias === 'string' && entry.alias ? entry.alias : null,
+				port: normalizePort(entry.port, DEFAULT_NETWORK_BASE_PORT),
+				original: normalizeOriginal(entry.original),
+			},
+		];
+	});
+
 const normalizeMember = (member: Partial<NetworkMember>, index: number): NetworkMember | null => {
 	const serverId = typeof member.serverId === 'string' ? member.serverId.trim() : '';
 	if (!serverId) return null;
@@ -302,6 +328,7 @@ export const normalizeNetwork = (network: Partial<ManagedNetwork>): ManagedNetwo
 			: generateForwardingSecret();
 
 	const removed = normalizeRemoved(network.removed);
+	const remembered = normalizeRemembered(network.remembered);
 
 	return {
 		id: typeof network.id === 'string' && network.id.trim() ? network.id.trim() : generateNetworkId(),
@@ -317,6 +344,7 @@ export const normalizeNetwork = (network: Partial<ManagedNetwork>): ManagedNetwo
 		basePort,
 		layout: normalizeLayout(network.layout),
 		...(removed.length > 0 ? { removed } : {}),
+		...(remembered.length > 0 ? { remembered } : {}),
 		...(network.deleting ? { deleting: true } : {}),
 	};
 };

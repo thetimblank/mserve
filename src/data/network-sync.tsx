@@ -1,8 +1,8 @@
 /**
  * Writes network edits to the servers' config files as they are made, one write
  * at a time, and keeps the outcome per network (the Network tab shows it, and a
- * save survives leaving the tab). Also drops references to deleted servers,
- * whichever page is open.
+ * save survives leaving the tab). Also drops references to servers that left
+ * mserve, whichever page is open; only a deleted folder leads to config writes.
  */
 import React from 'react';
 import { toast } from 'sonner';
@@ -11,7 +11,7 @@ import type { AutoSaveStatus } from '@/hooks/use-auto-save';
 import { useNetworks } from '@/data/networks';
 import { useServers } from '@/data/servers';
 import { normalizeNetwork, type ManagedNetwork } from '@/lib/network-schema';
-import { pruneNetwork } from '@/lib/network/membership';
+import { findKeptOriginal, pruneNetwork } from '@/lib/network/membership';
 import { planNetwork, writeNetworkChanges, type NetworkFileChange } from '@/lib/network/plan';
 
 /** How long "Saved" stays up after a save. */
@@ -47,7 +47,7 @@ const describeFailures = (
 
 export const NetworkSyncProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 	const { networks, isReady: networksReady, addNetwork, updateNetwork, removeNetwork } = useNetworks();
-	const { servers, isReady: serversReady, updateServer } = useServers();
+	const { servers, isReady: serversReady, updateServer, wasServerDeleted } = useServers();
 	const [states, setStates] = React.useState<Record<string, NetworkSaveState>>({});
 	const [revision, setRevision] = React.useState(0);
 	const [removed, setRemoved] = React.useState<Record<string, string[]>>({});
@@ -136,7 +136,14 @@ export const NetworkSyncProvider: React.FC<{ children: React.ReactNode }> = ({ c
 				const error = describeFailures(plan.problems, failed);
 				if (error) throw new Error(error);
 				const after = networksRef.current.find((candidate) => candidate.id === networkId);
-				if (after?.deleting && !after.removed?.length) dropRecord(networkId);
+				if (after?.deleting && !after.removed?.length) {
+					// What a server that left mserve had before is still worth keeping.
+					if (after.remembered?.length) {
+						changeRecord(networkId, (current) => ({ ...current, proxyServerId: null, deleting: false }));
+					} else {
+						dropRecord(networkId);
+					}
+				}
 				setState(networkId, { status: 'saved', error: null });
 			} catch (caught) {
 				const error = caught instanceof Error ? caught.message : String(caught);
@@ -167,48 +174,78 @@ export const NetworkSyncProvider: React.FC<{ children: React.ReactNode }> = ({ c
 		setRemoved((current) => ({ ...current, [before.id]: [...new Set([...(current[before.id] ?? []), ...left])] }));
 	}, []);
 
+	/**
+	 * Servers joining `record` bring what other records know of them from before
+	 * they were behind a proxy, and leave those records.
+	 */
+	const claim = React.useCallback(
+		(record: ManagedNetwork, joining: Set<string>): ManagedNetwork => {
+			if (joining.size === 0) return record;
+			const others = networksRef.current.filter((network) => network.id !== record.id);
+			const members = record.members.map((member) => {
+				if (!joining.has(member.serverId)) return member;
+				const kept = findKeptOriginal(others, serversRef.current, member.serverId);
+				return kept === undefined ? member : { ...member, original: kept };
+			});
+
+			for (const other of others) {
+				const knows = (entry: { serverId: string }) => joining.has(entry.serverId);
+				if (!other.members.some(knows) && !other.remembered?.some(knows)) continue;
+				const next = {
+					...other,
+					members: other.members.filter((member) => !knows(member)),
+					remembered: other.remembered?.filter((entry) => !knows(entry)),
+				};
+				const empty = !next.members.length && !next.remembered?.length && !next.removed?.length;
+				if (empty && !serversRef.current.some((server) => server.id === next.proxyServerId)) {
+					dropRecord(other.id);
+				} else {
+					changeRecord(other.id, () => next);
+				}
+			}
+			return { ...record, members };
+		},
+		[changeRecord, dropRecord],
+	);
+
 	const editNetwork = React.useCallback(
 		(networkId: string, update: (network: ManagedNetwork) => ManagedNetwork) => {
 			const before = networksRef.current.find((network) => network.id === networkId);
-			changeRecord(networkId, update);
+			changeRecord(networkId, (current) => {
+				const next = update(current);
+				const had = new Set(current.members.map((member) => member.serverId));
+				const joining = next.members.filter((member) => !had.has(member.serverId));
+				return claim(next, new Set(joining.map((member) => member.serverId)));
+			});
 			if (before) rememberRemoved(before);
 			return syncNetwork(networkId);
 		},
-		[changeRecord, rememberRemoved, syncNetwork],
+		[changeRecord, claim, rememberRemoved, syncNetwork],
 	);
 
 	const createNetwork = React.useCallback(
 		(network: ManagedNetwork) => {
-			const record = normalizeNetwork(network);
-			// Backends of a network whose proxy is gone move here.
-			const joining = new Set(record.members.map((member) => member.serverId));
-			for (const other of networksRef.current) {
-				if (!other.members.some((member) => joining.has(member.serverId))) continue;
-				changeRecord(other.id, (current) => ({
-					...current,
-					members: current.members.filter((member) => !joining.has(member.serverId)),
-				}));
-			}
+			const joining = new Set(network.members.map((member) => member.serverId));
+			const record = normalizeNetwork(claim(normalizeNetwork(network), joining));
 			networksRef.current = [...networksRef.current, record];
 			addNetwork(record);
 			return syncNetwork(record.id);
 		},
-		[addNetwork, changeRecord, syncNetwork],
+		[addNetwork, claim, syncNetwork],
 	);
 
-	// Deleted servers leave their networks, once both lists have loaded. An empty
-	// server list is left alone: it may be lost local data rather than deletions.
+	// Servers that left mserve leave their networks, once both lists have loaded.
+	// An empty server list is left alone: it may be lost local data.
 	const serverIdsKey = servers.map((server) => server.id).join('\n');
-	const seenIdsRef = React.useRef<Set<string> | null>(null);
+	const firstLookRef = React.useRef(true);
 	React.useEffect(() => {
 		if (!serversReady || !networksReady || serverIdsKey === '') return;
 		const ids = new Set(serverIdsKey.split('\n'));
-		const firstLook = seenIdsRef.current === null;
-		const deletedNow = new Set([...(seenIdsRef.current ?? [])].filter((id) => !ids.has(id)));
-		seenIdsRef.current = ids;
+		const firstLook = firstLookRef.current;
+		firstLookRef.current = false;
 
 		for (const network of networksRef.current) {
-			const pruned = pruneNetwork(network, (id) => ids.has(id), deletedNow);
+			const pruned = pruneNetwork(network, (id) => ids.has(id), wasServerDeleted);
 			if (!pruned) {
 				// A deletion the last session didn't finish.
 				if (firstLook && network.deleting) void syncNetwork(network.id).catch(() => undefined);
@@ -225,7 +262,7 @@ export const NetworkSyncProvider: React.FC<{ children: React.ReactNode }> = ({ c
 				toast.error(`Could not clean up after a deleted server. ${error instanceof Error ? error.message : error}`);
 			});
 		}
-	}, [serverIdsKey, serversReady, networksReady, syncNetwork, dropRecord, replaceRecord]);
+	}, [serverIdsKey, serversReady, networksReady, syncNetwork, dropRecord, replaceRecord, wasServerDeleted]);
 
 	const value = React.useMemo<NetworkSyncContextValue>(
 		() => ({

@@ -149,7 +149,7 @@ function ServerSettingsPanelBody({
 		try {
 			await invoke('delete_server', { directory: server.directory });
 			clearTerminalSession();
-			removeServer(server.id);
+			removeServer(server.id, { folderDeleted: true });
 			navigate('/');
 		} catch (err) {
 			const message = getErrorMessage(err, 'Failed to delete server.');
