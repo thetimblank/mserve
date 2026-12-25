@@ -149,32 +149,80 @@ fn folders_mserve_and_the_server_fill_are_never_looked_into() {
     assert!(found.copies.is_empty(), "{:?}", found.copies);
 }
 
-#[test]
-fn links_are_not_followed() {
-    let dir = server();
-    let elsewhere = tempfile::tempdir().unwrap();
-    world(elsewhere.path(), "linked_world");
-    fs::create_dir_all(dir.path().join("maps")).unwrap();
-    let link = dir.path().join("maps").join("link");
+/// A symlink, or a junction on Windows: it needs no special rights there.
+fn link_folder(target: &Path, link: &Path) {
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
     #[cfg(unix)]
-    std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
-    // A junction needs no special rights, unlike a symlink on Windows.
+    std::os::unix::fs::symlink(target, link).unwrap();
     #[cfg(windows)]
     assert!(
         std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
-            .arg(&link)
-            .arg(elsewhere.path())
+            .arg(link)
+            .arg(target)
             .output()
             .unwrap()
             .status
             .success()
     );
-    assert!(link.join("linked_world").join("level.dat").is_file());
+}
+
+#[test]
+fn worlds_behind_links_are_named_and_not_backed_up() {
+    let dir = server();
+    let elsewhere = tempfile::tempdir().unwrap();
+    world(elsewhere.path(), "pack/linked_world");
+    world(elsewhere.path(), "single");
+    fs::create_dir_all(elsewhere.path().join("textures/blocks")).unwrap();
+    // A linked folder of worlds, a linked world, and a link without any.
+    link_folder(&elsewhere.path().join("pack"), &dir.path().join("maps"));
+    link_folder(
+        &elsewhere.path().join("single"),
+        &dir.path().join("arenas").join("single"),
+    );
+    link_folder(
+        &elsewhere.path().join("textures"),
+        &dir.path().join("textures"),
+    );
+    assert!(dir.path().join("maps/linked_world/level.dat").is_file());
 
     let found = subfolder_worlds(dir.path());
 
     assert!(found.live.is_empty(), "{:?}", found.live);
+    assert!(found.unprotected.is_empty(), "{:?}", found.unprotected);
+    assert_eq!(named(&found.linked), ["arenas/single", "maps"]);
+    assert!(worlds_below(&dir.path().join("arenas")).is_empty());
+}
+
+#[test]
+fn a_linked_world_keeps_its_name_from_a_copy_of_it() {
+    let dir = server();
+    let elsewhere = tempfile::tempdir().unwrap();
+    world(elsewhere.path(), "lobby");
+    link_folder(&elsewhere.path().join("lobby"), &dir.path().join("lobby"));
+    world(dir.path(), "spare/lobby");
+
+    let found = subfolder_worlds(dir.path());
+
+    assert!(found.live.is_empty(), "{:?}", found.live);
+    assert_eq!(named(&found.unprotected), ["spare/lobby"]);
+}
+
+#[test]
+fn a_level_reached_through_a_link_is_not_named_as_left_out() {
+    let dir = server();
+    fs::write(
+        dir.path().join("server.properties"),
+        "level-name=maps/survival\n",
+    )
+    .unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    world(elsewhere.path(), "survival");
+    link_folder(elsewhere.path(), &dir.path().join("maps"));
+
+    let found = subfolder_worlds(dir.path());
+
+    assert!(found.linked.is_empty(), "{:?}", found.linked);
 }
 
 #[test]

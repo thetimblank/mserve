@@ -345,6 +345,7 @@ pub(in crate::app) fn unbacked_worlds(found: &SubfolderWorlds) -> UnbackedWorlds
             found
                 .copies
                 .iter()
+                .chain(&found.linked)
                 .map(|folder| format!("{}/", slashed(folder))),
         )
         .collect::<Vec<_>>();

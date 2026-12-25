@@ -5,14 +5,16 @@
 //!
 //! - it, or a folder above it, is named like a backup or copy (see
 //!   `looks_like_copy`), or holds a whole server: named, not backed up;
+//! - it is reached through a link: named, not backed up (links aren't followed;
+//!   one is only looked into far enough to tell that it holds a world);
 //! - its folder name is that of another world (backup plugins keep the name), so
 //!   the original can't be told from the copy: listed, not backed up;
 //! - the server keeps its worlds outside its own folder, where other servers may
 //!   keep theirs and a restore writes only the level: not backed up. A folder
 //!   holding a server there is another server, and isn't looked into.
 //!
-//! Folders mserve or the server fill themselves, hidden folders, worlds (their
-//! dimensions aren't worlds) and links are never looked into.
+//! Folders mserve or the server fill themselves, hidden folders and worlds (their
+//! dimensions aren't worlds) are never looked into.
 
 use super::{
     OWNED_FOLDERS, level_name, nested_level_folders, server_world_container, without_dots,
@@ -49,6 +51,8 @@ pub(in crate::app) struct SubfolderWorlds {
     pub(in crate::app) unprotected: Vec<PathBuf>,
     /// Folders that look like backups or copies and hold worlds.
     pub(in crate::app) copies: Vec<PathBuf>,
+    /// Links that lead to worlds. What is behind a link isn't backed up.
+    pub(in crate::app) linked: Vec<PathBuf>,
     /// The search stopped at `MAX_FOLDERS_READ`, so worlds may be missing.
     pub(in crate::app) gave_up: bool,
 }
@@ -67,13 +71,17 @@ pub(in crate::app) fn subfolder_worlds(directory: &Path) -> SubfolderWorlds {
     };
     // Names that are taken already: the worlds directly here, and the level.
     let mut taken: HashMap<String, usize> = HashMap::new();
-    for entry in folders_in(&base) {
+    for (entry, is_link) in folders_in(&base) {
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = entry.path();
         if is_world_folder(&path, &name) {
             *taken.entry(name.to_lowercase()).or_default() += 1;
         } else if !is_skipped(&name, 1) {
-            search.walk(&path, Path::new(&name), 1, None);
+            if is_link {
+                search.name_link(&path, Path::new(&name), 1);
+            } else {
+                search.walk(&path, Path::new(&name), 1, None);
+            }
         }
     }
     if let Some(leaf) = Path::new(&level).file_name() {
@@ -95,6 +103,8 @@ pub(in crate::app) fn subfolder_worlds(directory: &Path) -> SubfolderWorlds {
         unprotected.append(&mut live);
     }
     let mut copies = search.copies;
+    let mut linked = search.linked;
+    linked.sort();
     live.sort();
     unprotected.sort();
     copies.sort();
@@ -104,6 +114,7 @@ pub(in crate::app) fn subfolder_worlds(directory: &Path) -> SubfolderWorlds {
         live,
         unprotected,
         copies,
+        linked,
         gave_up: search.gave_up,
     }
 }
@@ -112,7 +123,10 @@ pub(in crate::app) fn subfolder_worlds(directory: &Path) -> SubfolderWorlds {
 /// named. For a restore, which must not delete a world it doesn't bring back.
 pub(in crate::app) fn worlds_below(folder: &Path) -> Vec<PathBuf> {
     fn walk(folder: &Path, relative: &Path, depth: usize, found: &mut Vec<PathBuf>) {
-        for entry in folders_in(folder) {
+        for (entry, is_link) in folders_in(folder) {
+            if is_link {
+                continue;
+            }
             let relative = relative.join(entry.file_name());
             if entry.path().join("level.dat").is_file() {
                 found.push(relative);
@@ -127,13 +141,18 @@ pub(in crate::app) fn worlds_below(folder: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// The folders directly in `folder`. Links (symlinks, junctions) aren't followed.
-fn folders_in(folder: &Path) -> impl Iterator<Item = fs::DirEntry> {
+/// The folders directly in `folder`, each with whether it is a link (symlink,
+/// junction) to one.
+fn folders_in(folder: &Path) -> impl Iterator<Item = (fs::DirEntry, bool)> {
     fs::read_dir(folder)
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| {
+            let kind = entry.file_type().ok()?;
+            let is_link = kind.is_symlink() && entry.path().is_dir();
+            (kind.is_dir() || is_link).then_some((entry, is_link))
+        })
 }
 
 /// Whether two relative paths name the same folder.
@@ -219,6 +238,7 @@ struct Search {
     outside: bool,
     worlds: Vec<PathBuf>,
     copies: Vec<PathBuf>,
+    linked: Vec<PathBuf>,
     folders_read: usize,
     gave_up: bool,
 }
@@ -242,7 +262,7 @@ impl Search {
             .unwrap_or_default();
         let copy =
             copy.or_else(|| (looks_like_copy(&name) || holds_a_server(folder)).then_some(relative));
-        for entry in folders_in(folder) {
+        for (entry, is_link) in folders_in(folder) {
             // One world is enough to name an archive.
             if copy.is_some_and(|copy| self.copies.iter().any(|known| known == copy)) {
                 return;
@@ -253,12 +273,10 @@ impl Search {
             }
             let path = entry.path();
             let relative = relative.join(&name);
-            if path.join("level.dat").is_file() {
-                if self
-                    .level_folders
-                    .iter()
-                    .any(|level| is_same_name(level, &relative))
-                {
+            if is_link {
+                self.name_link(&path, &relative, depth + 1);
+            } else if path.join("level.dat").is_file() {
+                if self.is_level_folder(&relative) {
                     continue;
                 }
                 match copy {
@@ -270,6 +288,42 @@ impl Search {
                 self.walk(&path, &relative, depth + 1, copy);
             }
         }
+    }
+
+    fn is_level_folder(&self, relative: &Path) -> bool {
+        self.level_folders
+            .iter()
+            .any(|level| is_same_name(level, relative))
+    }
+
+    /// Records `link` when it leads to a world the backup would miss.
+    fn name_link(&mut self, link: &Path, relative: &Path, depth: usize) {
+        if !(self.outside && holds_a_server(link)) && self.holds_a_world(link, relative, depth) {
+            self.linked.push(relative.to_path_buf());
+        }
+    }
+
+    /// Whether `folder`, at `depth`, is or holds a world other than the level's
+    /// own folders (those are backed up however they are reached).
+    fn holds_a_world(&mut self, folder: &Path, relative: &Path, depth: usize) -> bool {
+        if folder.join("level.dat").is_file() {
+            return !self.is_level_folder(relative);
+        }
+        if depth >= MAX_DEPTH {
+            return false;
+        }
+        if self.folders_read >= MAX_FOLDERS_READ {
+            self.gave_up = true;
+            return false;
+        }
+        self.folders_read += 1;
+        folders_in(folder)
+            .filter(|(_, is_link)| !is_link)
+            .any(|(entry, _)| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                !is_skipped(&name, depth + 1)
+                    && self.holds_a_world(&entry.path(), &relative.join(&name), depth + 1)
+            })
     }
 }
 

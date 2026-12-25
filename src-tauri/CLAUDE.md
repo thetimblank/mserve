@@ -183,7 +183,7 @@ src/app/
     │                      bukkit.yml, paper-global.yml) + the level name (launch flags, then
     │                      level-name). world_folders/subfolders.rs finds worlds up to two
     │                      folders deep and says which are live: archive-like folder names,
-    │                      names another world has and worlds outside the server folder are
+    │                      names another world has, worlds behind links or outside the server are
     │                      not backed up (the Backups tab names them). A world in a subfolder
     │                      is listed by its relative path; it can be exported and deleted, but
     │                      not deactivated or uploaded over
