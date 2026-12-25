@@ -14,23 +14,19 @@ export const findProxyNetwork = (networks: ManagedNetwork[], proxyServerId: stri
 	networks.find((network) => network.proxyServerId === proxyServerId) ?? null;
 
 /**
- * The members of a network as rows: try-list backends first in `try` order, then
- * the rest in `tryIndex` order. The try position counts only backends that are
- * in the list, so it matches what the generated `velocity.toml` `try` holds even
- * when a backend in between was left out. Members whose server no longer exists
- * are skipped.
+ * The members of a network as rows, in card order (`tryIndex`), which is the
+ * order of the proxy's try list. The try position counts only backends that are
+ * in the list. Members whose server no longer exists are skipped.
  */
 export const getNetworkMemberRows = (network: ManagedNetwork, servers: Server[]): NetworkMemberRow[] => {
 	const byId = new Map(servers.map((server) => [server.id, server]));
-	const ordered = [...network.members].sort((left, right) => left.tryIndex - right.tryIndex);
-	const tried = ordered.filter((member) => member.inTry);
-	const untried = ordered.filter((member) => !member.inTry);
 
 	const rows: NetworkMemberRow[] = [];
-	for (const member of [...tried, ...untried]) {
+	let tried = 0;
+	for (const member of [...network.members].sort((left, right) => left.tryIndex - right.tryIndex)) {
 		const server = byId.get(member.serverId);
 		if (!server) continue;
-		rows.push({ server, member, tryPosition: member.inTry ? tried.indexOf(member) + 1 : null });
+		rows.push({ server, member, tryPosition: member.inTry ? (tried += 1) : null });
 	}
 	return rows;
 };
