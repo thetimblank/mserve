@@ -1,0 +1,44 @@
+# Changelog
+
+One section per version, newest first, with simple bullets under New, Improved and
+Fixed. A version's section is its GitHub release notes and what mserve shows after
+updating, so write what a server owner notices, in plain words.
+
+## 3.8.0
+
+### New
+
+- Toybox tab: change the time, weather and game rules, act on players, and set off fun events. Pin your favorites to the Overview.
+- Announcements, countdown timers, scheduled actions and your own custom buttons, which keep running with the server's page closed.
+- Seamless wake (optional, for Paper, Purpur and Folia): a player who joins a sleeping server waits on the loading screen, then lands in the world.
+- Velocity and BungeeCord proxies have a Network tab: add, remove and order the servers behind them, and MSERVE sets up their configs.
+- Ban a player's IP address, and get asked to whitelist someone who tried to join.
+- MSERVE checks for updates on its own and shows you what changed.
+- Terms of Service, a Privacy Policy and third-party licenses in Settings. The policy lists what MSERVE stores, what it sends and what you can turn off.
+- A switch in Settings to stop MSERVE from looking up your public IP address.
+
+### Improved
+
+- Settings and config files save as you change them. Changes made while a server runs are saved for its next start.
+- A server list message editor for every server type, with a closer preview, plus its own message while a server sleeps.
+- Add operators, whitelisted and banned players by name.
+- Auto RAM learns how much memory each server really needs.
+- The new server wizard asks how friends will connect, and no longer downloads the same jar twice.
+- Choose where exported worlds go, and turn off MSERVE's use of RCON per server.
+- Smoother status animations, clearer Java choices and a safer RAM slider.
+- Borders and dividers are the same thickness everywhere.
+
+### Fixed
+
+- Quitting MSERVE lets running servers save and stop first, instead of cutting them off.
+- Installing an update on Windows stops running servers safely before it installs.
+- Shutting down, restarting or signing out of Windows, or logging out on Linux, saves and stops running servers first.
+- Stopping, restarting or sleeping a large server waits up to 5 minutes for it to save, instead of cutting it off after 10 seconds.
+- Backups include a world kept in a subfolder, such as a level-name of maps/survival.
+- Backups include the worlds a multi-world plugin keeps in subfolders, such as maps/arena. Folders that look like copies are left out, and the Backups tab names them.
+- The Datapacks tab follows the world set by a launch option such as --world.
+- Restoring a backup first saves everything it replaces, and uploaded worlds and datapacks land in the right folder.
+- Editing server.properties and velocity.toml no longer loses, blanks or invents settings.
+- Starting, stopping, sleeping and port conflicts behave more reliably.
+- The right Java is picked, and Forge and NeoForge start their newest installed version.
+- Update checks, downloads and firewall setup report problems instead of claiming success.

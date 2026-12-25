@@ -65,7 +65,22 @@ the **run-debug** skill.
   `version`, [src-tauri/tauri.conf.json](src-tauri/tauri.conf.json) `version`.
   Forgetting one breaks the OTA updater (`latest.json` derives from
   `tauri.conf.json`). Use the **release** skill. CI (`.github/workflows/release-tauri.yml`)
-  fires on a pushed `v*` tag.
+  fires on a pushed `v*` tag. A pre-release is `X.Y.Z-N` (number only, or the MSI
+  build fails).
+- **[CHANGELOG.md](CHANGELOG.md) is the one source of release notes:** a `## X.Y.Z`
+  section with bullets under New, Improved and Fixed. A change a server owner notices
+  adds its line to the next version's section. The workflow publishes that section as
+  the GitHub release body (so as `latest.json` notes) and fails without it, and the
+  app bundles the file for Settings > Updates and the "What's new" dialog
+  (`lib/release-notes.ts`, `components/whats-new-dialog.tsx`).
+- **A change to what the app sends or stores must update [PRIVACY.md](PRIVACY.md)** (and its
+  date), which Settings bundles with [TERMS.md](TERMS.md) (`lib/legal-documents.ts`).
+  `lib/legal-documents.test.ts` fails on a host the policy doesn't cover, but CI and the
+  pre-push hook skip it when only `src-tauri/` or `.md` files changed: run it yourself then.
+- **A dependency change must regenerate `src/lib/third-party-licenses.json`** with
+  `node scripts/third-party-licenses.mjs`. Work copied in without a package (a font, a
+  component) goes in that script's `EXTRAS`. The repo itself is under
+  [PolyForm Noncommercial](LICENSE.md), so nothing under the GPL can be bundled.
 - **IPC contract:** every `#[tauri::command]` returns `Result<T, String>` (errors
   become plain strings on the JS side). Structs crossing the boundary use
   `#[serde(rename_all = "camelCase")]`, so Rust `snake_case` fields arrive as
@@ -79,7 +94,7 @@ the **run-debug** skill.
   `stopping`, `crashed`, `running-external`, `sleeping` (process parked, port held
   by the wake listener). This — not console scraping — is the authoritative server
   status, set by the supervisor via TCP port probing and by the runtime commands.
-- **Backend → frontend events** (12 of them):
+- **Backend → frontend events** (14 of them):
   - `server-runtime-state` — lifecycle change (`support/supervisor.rs` + `supervisor/run_end.rs`, `commands/runtime/`, `support/sleep_listener.rs`)
   - `server-telemetry` — a metrics sample (`support/supervisor.rs`)
   - `server-output` — a stdout/stderr console line, or a `system` line explaining a backend action (`support/runtime_io.rs`)
@@ -89,9 +104,27 @@ the **run-debug** skill.
   - `playit-claim-state` — playit.gg account claim flow (`support/playit.rs`)
   - `playit-tunnel-state` — per-server tunnel status/address, plus playit's progress text while starting (`support/playit.rs`)
   - `server-upnp-state` — per-server UPnP router forward status/address (`support/upnp.rs`, driven by `commands/upnp.rs`)
-  - `app-close-requested` — window close/tray quit, carrying the servers a quit would kill (`app/window.rs`)
+  - `app-close-requested` — window close/tray quit, carrying the servers a quit would stop (`app/window.rs`)
+  - `app-quit-progress` — what a quit (or an update's stop) is still waiting for (`commands/runtime/quit.rs`)
+  - `app-quit-cancelled` — an update didn't install, so mserve carries on (`app/window.rs`)
   - `server-backups-changed` — an automatic backup (on start, on close, interval, or a Toybox schedule's `scheduled`) finished or failed (`support/auto_backup.rs`)
   - `toybox-timer-state` — the Toybox countdowns running on a server, with their time left, on every start, end or cancel (`support/toybox_scheduler.rs`, `commands/toybox.rs`)
+- **Quitting stops servers, it doesn't kill them:** every normal quit goes through
+  `confirm_close` → `commands/runtime/quit.rs`: each owned server gets the Stop
+  button's stop at once, nothing can start (`support/quit_state.rs`), and mserve
+  exits once they have saved and their backups and restores are done. Leftovers
+  are force killed after 5 minutes, or at once by "Force quit" (dialog or tray).
+  A Windows update install downloads first, then runs the same stop
+  (`stop_servers_for_update`) before installing, since the installer ends mserve;
+  `resume_after_failed_update` lifts it when the install fails.
+  A session ending runs the same quit without a dialog (`app/session_end.rs`):
+  Windows is told yes at `WM_QUERYENDSESSION` and is held at `WM_ENDSESSION`
+  behind a block reason until mserve exits. It ends each program before asking the
+  next, mserve first, so a shutdown canceled there or by a later program still
+  leaves the servers stopped and mserve closed. On Linux, SIGTERM, SIGINT and
+  SIGHUP start it (a second SIGINT kills at once).
+  Adopted servers are left running. A backup cut off by a force quit or a crash
+  keeps its `.mserve-backup-incomplete` marker: never listed, removed by the next.
 - **Automatic backups run in the backend:** the supervisor triggers the
   `auto_backup` modes (`support/auto_backup.rs`), so they work with the server's
   page closed or the window in the background, like auto-restart. The Toybox's

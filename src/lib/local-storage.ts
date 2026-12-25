@@ -44,8 +44,21 @@ export const toDate = (value?: string | Date): Date => {
 /** The theme provider's key; every other key the app stores starts with `mserve.`. */
 export const THEME_STORAGE_KEY = 'vite-ui-theme';
 
-/** Removes everything the app keeps in localStorage, including stores added later. */
+/** `false` when the user turned automatic error reports off (see `lib/sentry.ts`). */
+export const AUTO_REPORTS_STORAGE_KEY = 'mserve.errorReports.v1';
+
+/** `false` when the user turned the public IP lookup off (see `hooks/use-ip-address.ts`). */
+export const PUBLIC_IP_LOOKUP_STORAGE_KEY = 'mserve.publicIpLookup.v1';
+
+/** What the app sends unless told not to. */
+const PRIVACY_SWITCH_KEYS = [AUTO_REPORTS_STORAGE_KEY, PUBLIC_IP_LOOKUP_STORAGE_KEY];
+
+/**
+ * Removes everything the app keeps in localStorage, including stores added later.
+ * Privacy switches the user turned off stay off: a reset must not opt them back in.
+ */
 export const clearAppStorage = (): void => {
+	const switchedOff = PRIVACY_SWITCH_KEYS.filter((key) => readStoredJson(key) === false);
 	try {
 		const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));
 		for (const key of keys) {
@@ -54,4 +67,5 @@ export const clearAppStorage = (): void => {
 	} catch {
 		// Storage unavailable: nothing to clear.
 	}
+	for (const key of switchedOff) writeStoredString(key, 'false');
 };

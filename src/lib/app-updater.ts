@@ -1,4 +1,4 @@
-import { isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { check, type DownloadEvent, type Update } from '@tauri-apps/plugin-updater';
 import { getErrorMessage } from '@/lib/utils';
 
@@ -11,7 +11,7 @@ import { getErrorMessage } from '@/lib/utils';
  * (`src-tauri/src/app/update_rescue.rs`); this module is the normal flow.
  */
 
-export type AppUpdaterStatus = 'idle' | 'checking' | 'downloading' | 'installed';
+export type AppUpdaterStatus = 'idle' | 'checking' | 'downloading' | 'installing' | 'installed';
 
 export type AppUpdaterSnapshot = {
 	status: AppUpdaterStatus;
@@ -60,7 +60,7 @@ export const isUpdaterAvailable = () => isTauri();
  */
 export const checkForAppUpdate = (): Promise<Update | null> => {
 	if (!isUpdaterAvailable()) return Promise.resolve(null);
-	if (snapshot.status === 'downloading' || snapshot.status === 'installed') {
+	if (snapshot.status !== 'idle' && snapshot.status !== 'checking') {
 		return Promise.resolve(snapshot.available);
 	}
 	if (inFlightCheck) return inFlightCheck;
@@ -88,17 +88,18 @@ export const checkForAppUpdate = (): Promise<Update | null> => {
 /**
  * Downloads and installs the update found by the last check. Resolves true once it is
  * installed. On Windows the installer closes mserve and starts the new version, so this
- * may never resolve there. Never rejects: a failure is stored in `error`.
+ * may never resolve there, and running servers are stopped properly between the download
+ * and the install. Never rejects: a failure is stored in `error`.
  */
 export const installAppUpdate = async (): Promise<boolean> => {
 	const update = snapshot.available;
-	if (!update || snapshot.status === 'downloading') return false;
+	if (!update || snapshot.status === 'downloading' || snapshot.status === 'installing') return false;
 
 	let total = 0;
 	let received = 0;
 	setSnapshot({ status: 'downloading', error: null, progress: null });
 	try {
-		await update.downloadAndInstall((event: DownloadEvent) => {
+		await update.download((event: DownloadEvent) => {
 			if (event.event === 'Started') {
 				total = event.data.contentLength ?? 0;
 			} else if (event.event === 'Progress') {
@@ -108,6 +109,11 @@ export const installAppUpdate = async (): Promise<boolean> => {
 				setSnapshot({ progress: 1 });
 			}
 		});
+		setSnapshot({ status: 'installing', progress: null });
+		// Returns once the servers have saved and stopped (at once where installing
+		// doesn't close mserve).
+		await invoke('stop_servers_for_update');
+		await installDownloaded(update);
 		setSnapshot({ status: 'installed', progress: null });
 		return true;
 	} catch (err) {
@@ -117,6 +123,17 @@ export const installAppUpdate = async (): Promise<boolean> => {
 			error: getErrorMessage(err, 'Failed to install update.'),
 		});
 		return false;
+	}
+};
+
+const installDownloaded = async (update: Update) => {
+	try {
+		await update.install();
+	} catch (err) {
+		// Lets servers be started again. True when they had been stopped for this.
+		const stopped = await invoke<boolean>('resume_after_failed_update').catch(() => false);
+		const message = getErrorMessage(err, 'Failed to install update.');
+		throw new Error(stopped ? `${message} Servers that were running are stopped now.` : message);
 	}
 };
 

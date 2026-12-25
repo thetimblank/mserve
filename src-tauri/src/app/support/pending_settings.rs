@@ -24,7 +24,9 @@
 //!   [`PENDING_JAR_FILE`] (the wizard's download folder is swept after a day).
 //!   It replaces the jar mserve.json names, which keeps its file name.
 //! - `files`: staged config files by file name: row changes to the player
-//!   lists, merged row by row, or a whole edited file (see [`files`]).
+//!   lists, merged row by row, or a whole edited file (see [`files`]). A file
+//!   name is a name in the server directory, or one of
+//!   [`NESTED_STAGEABLE_FILES`].
 //!
 //! A staged value equal to the saved one is dropped from the set, so the set is
 //! always "what would change".
@@ -509,7 +511,7 @@ pub(in crate::app) fn apply_pending_settings(directory: &Path) -> PendingApplyRe
 fn apply_files(directory: &Path, pending: &mut PendingSettings, report: &mut PendingApplyReport) {
     let names: Vec<String> = pending.files.keys().cloned().collect();
     for name in names {
-        if !is_plain_file_name(&name) {
+        if !is_stageable_file_name(&name) {
             pending.files.remove(&name);
             report.failures.push(format!(
                 "A pending change to \"{name}\" was dropped: it is not a file in the server folder."

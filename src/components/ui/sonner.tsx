@@ -24,6 +24,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
 					'--border-radius': 'var(--radius)',
 				} as React.CSSProperties
 			}
+			// Sonner's own stylesheet draws a 1px border on toasts.
+			toastOptions={{ classNames: { toast: 'border-2!' } }}
 			{...props}
 		/>
 	);

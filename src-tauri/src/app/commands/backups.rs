@@ -1,6 +1,7 @@
 use super::super::support::{
     AutoBackupClaim, RestoreClaim, claim_restore, enforce_backup_retention, ensure_not_proxy,
-    is_backup_slot_taken, is_restoring, restore_backup_contents, server_key, set_backup_locked,
+    is_backup_slot_taken, is_incomplete_backup, is_restoring, refuse_while_quitting,
+    restore_backup_contents, server_key, set_backup_locked, skipped_restore_worlds,
     snapshot_before_restore, snapshot_then_retain, try_claim_auto_backup,
 };
 use super::super::{
@@ -11,6 +12,8 @@ use super::run_blocking;
 use std::path::{Path, PathBuf};
 use tauri::State;
 
+const BACKUP_BEING_RESTORED: &str =
+    "A backup is being restored for this server. Try again when it's done.";
 const BACKUP_SLOT_TAKEN: &str =
     "A backup of this server is being created or deleted. Try again when it's done.";
 
@@ -60,6 +63,12 @@ fn resolve_backup_inside_root(
         );
     }
 
+    if is_incomplete_backup(&entry) {
+        return Err(
+            "This backup was cut off while it was being made, so it can't be used.".to_string(),
+        );
+    }
+
     dunce::canonicalize(&entry).map_err(|err| err.to_string())
 }
 
@@ -71,6 +80,7 @@ pub(in crate::app) async fn create_server_backup(
 ) -> Result<CreateBackupResult, String> {
     run_blocking(move || {
         let server_directory = resolve_server_with_backups(&directory)?;
+        let _claim = claim_backup_slot(&directory)?;
 
         let reason = reason.unwrap_or_else(|| "manual".to_string());
         let (backup, deleted_backups_count) =
@@ -96,6 +106,7 @@ pub(in crate::app) async fn apply_server_backup_retention(
         if !server_directory.exists() || !server_directory.is_dir() {
             return Err("Server directory does not exist.".to_string());
         }
+        let _claim = claim_backup_slot(&directory)?;
 
         enforce_backup_retention(&server_directory, &[])
     })
@@ -112,6 +123,8 @@ fn claim_stopped_server(state: &RuntimeState, directory: &str) -> Result<Restore
         .processes
         .lock()
         .map_err(|_| "Runtime lock failed.".to_string())?;
+    // A quit mustn't cut a restore off half way, so none begins during one.
+    refuse_while_quitting(&state.processes)?;
     let key = server_key(directory);
     if processes
         .get(&key)
@@ -119,7 +132,7 @@ fn claim_stopped_server(state: &RuntimeState, directory: &str) -> Result<Restore
     {
         return Err("Stop the server before restoring a backup.".to_string());
     }
-    // Claim first, then check. `claim_backup_deletion` and `run_auto_backup` do
+    // Claim first, then check. `claim_backup_slot` and `run_auto_backup` do
     // the same with the two swapped, so when both start at once, at least one
     // of them sees the other.
     let claim = claim_restore(key.clone())?;
@@ -129,14 +142,13 @@ fn claim_stopped_server(state: &RuntimeState, directory: &str) -> Result<Restore
     Ok(claim)
 }
 
-/// Deleting takes the server's backup slot: it's refused while an automatic
-/// backup or a restore runs, and neither can start until the claim is dropped.
-fn claim_backup_deletion(directory: &str) -> Result<AutoBackupClaim, String> {
+/// Creating, deleting and trimming backups take the server's backup slot: each
+/// is refused while another of them, an automatic backup or a restore runs, and
+/// none of those (or a start) goes ahead until the claim is dropped.
+fn claim_backup_slot(directory: &str) -> Result<AutoBackupClaim, String> {
     let claim = try_claim_auto_backup(directory).ok_or(BACKUP_SLOT_TAKEN)?;
     if is_restoring(&server_key(directory)) {
-        return Err(
-            "A backup is being restored for this server. Try again when it's done.".to_string(),
-        );
+        return Err(BACKUP_BEING_RESTORED.to_string());
     }
     Ok(claim)
 }
@@ -155,6 +167,8 @@ pub(in crate::app) async fn restore_server_backup(
         let selected_backup =
             resolve_backup_inside_root(&server_directory, &payload.backup_directory)?;
 
+        let skipped_worlds = skipped_restore_worlds(&server_directory, &selected_backup)?;
+
         // Safety net: snapshot the current state before overwriting it (skipped
         // when nothing the restore replaces exists).
         let (snapshot, deleted_backups_count) =
@@ -165,6 +179,7 @@ pub(in crate::app) async fn restore_server_backup(
         Ok(RestoreBackupResult {
             deleted_backups_count,
             snapshot_created: snapshot.is_some(),
+            skipped_worlds,
         })
     })
     .await
@@ -176,7 +191,7 @@ pub(in crate::app) async fn delete_server_backup(
 ) -> Result<(), String> {
     run_blocking(move || {
         let server_directory = resolve_server_with_backups(&payload.directory)?;
-        let _claim = claim_backup_deletion(&payload.directory)?;
+        let _claim = claim_backup_slot(&payload.directory)?;
 
         let selected_backup =
             resolve_backup_inside_root(&server_directory, &payload.backup_directory)?;
@@ -218,6 +233,14 @@ mod tests {
         let (dir, backup) = server_with_backup("2026-12-12_10.00.00");
         let resolved = resolve_backup_inside_root(dir.path(), backup.to_str().unwrap()).unwrap();
         assert_eq!(resolved, dunce::canonicalize(&backup).unwrap());
+    }
+
+    #[test]
+    fn rejects_a_backup_that_was_cut_off() {
+        let (dir, backup) = server_with_backup("2026-12-12_10.00.00");
+        fs::write(backup.join(".mserve-backup-incomplete"), "").unwrap();
+        let error = resolve_backup_inside_root(dir.path(), backup.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("cut off"), "{error}");
     }
 
     #[test]
@@ -319,7 +342,7 @@ mod tests {
         let (dir, _backup) = server_with_backup("2026-12-12_10.00.00");
         let directory = dir.path().to_str().unwrap();
         let state = RuntimeState::default();
-        let deletion = claim_backup_deletion(directory).unwrap();
+        let deletion = claim_backup_slot(directory).unwrap();
 
         assert_eq!(
             claim_stopped_server(&state, directory).err().unwrap(),
@@ -419,5 +442,105 @@ mod tests {
         let expected = ensure_not_proxy(dir.path()).unwrap_err();
         assert_eq!(delete(dir.path(), &backup).unwrap_err(), expected);
         assert!(backup.is_dir());
+    }
+
+    /// A server folder with one world and two backups, limited to one backup.
+    fn server_over_its_backup_limit() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let (dir, older) = server_with_backup("2026-12-01_10.00.00");
+        let newer = older.with_file_name("2026-12-02_10.00.00");
+        fs::create_dir(&newer).unwrap();
+        for (backup, day) in [(&older, "01"), (&newer, "02")] {
+            let metadata = serde_json::json!({
+                "created_at": format!("2026-12-{day}T10:00:00+00:00"),
+                "size": 1,
+            });
+            fs::write(backup.join(".mserve-backup.json"), metadata.to_string()).unwrap();
+        }
+        let config = serde_json::json!({
+            "file": "server.jar",
+            "backup_policy": "simple",
+            "backup_max_count": 1,
+        });
+        fs::write(dir.path().join("mserve.json"), config.to_string()).unwrap();
+        fs::create_dir(dir.path().join("world")).unwrap();
+        fs::write(dir.path().join("world").join("level.dat"), "nbt").unwrap();
+        (dir, older, newer)
+    }
+
+    fn create(server: &Path) -> Result<CreateBackupResult, String> {
+        tauri::async_runtime::block_on(create_server_backup(
+            server.to_string_lossy().into_owned(),
+            None,
+            None,
+        ))
+    }
+
+    fn apply_retention(server: &Path) -> Result<usize, String> {
+        tauri::async_runtime::block_on(apply_server_backup_retention(
+            server.to_string_lossy().into_owned(),
+        ))
+    }
+
+    #[test]
+    fn a_manual_backup_is_refused_while_the_backup_slot_is_taken() {
+        // BUG-072: an automatic backup or a delete holds the slot.
+        let (dir, older, newer) = server_over_its_backup_limit();
+        let _slot = try_claim_auto_backup(dir.path().to_str().unwrap()).unwrap();
+
+        assert_eq!(create(dir.path()).err().unwrap(), BACKUP_SLOT_TAKEN);
+        assert!(older.is_dir() && newer.is_dir());
+        assert_eq!(
+            fs::read_dir(dir.path().join(".backups")).unwrap().count(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_manual_backup_is_refused_while_a_restore_runs() {
+        // BUG-072: its retention pass would delete the backup being restored.
+        let (dir, older, _newer) = server_over_its_backup_limit();
+        let _claim = claim_restore(server_key(dir.path().to_str().unwrap())).unwrap();
+
+        assert_eq!(create(dir.path()).err().unwrap(), BACKUP_BEING_RESTORED);
+        assert!(older.is_dir());
+    }
+
+    #[test]
+    fn a_manual_backup_frees_the_slot_when_it_succeeds_and_when_it_fails() {
+        let (dir, _older, _newer) = server_over_its_backup_limit();
+        let directory = dir.path().to_str().unwrap();
+
+        create(dir.path()).unwrap();
+        assert!(!is_backup_slot_taken(&server_key(directory)));
+
+        fs::remove_dir_all(dir.path().join("world")).unwrap();
+        assert!(create(dir.path()).is_err());
+        assert!(!is_backup_slot_taken(&server_key(directory)));
+    }
+
+    #[test]
+    fn retention_is_refused_while_a_restore_runs() {
+        // BUG-073: the older backup is the one being restored.
+        let (dir, older, newer) = server_over_its_backup_limit();
+        let claim = claim_restore(server_key(dir.path().to_str().unwrap())).unwrap();
+
+        assert_eq!(
+            apply_retention(dir.path()).unwrap_err(),
+            BACKUP_BEING_RESTORED
+        );
+        assert!(older.is_dir() && newer.is_dir());
+
+        drop(claim);
+        assert_eq!(apply_retention(dir.path()).unwrap(), 1);
+        assert!(!older.exists() && newer.is_dir());
+    }
+
+    #[test]
+    fn retention_is_refused_while_the_backup_slot_is_taken() {
+        let (dir, older, _newer) = server_over_its_backup_limit();
+        let _slot = try_claim_auto_backup(dir.path().to_str().unwrap()).unwrap();
+
+        assert_eq!(apply_retention(dir.path()).unwrap_err(), BACKUP_SLOT_TAKEN);
+        assert!(older.is_dir());
     }
 }

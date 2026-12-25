@@ -33,7 +33,7 @@ interface ApplyChangesDrawerProps {
 }
 
 const FileChangeCard: React.FC<{ change: NetworkFileChange }> = ({ change }) => (
-	<div className='rounded-xl border bg-card p-3'>
+	<div className='rounded-xl border-2 bg-card p-3'>
 		<div className='flex items-center gap-2'>
 			<FileCog className='size-4 text-primary' />
 			<span className='font-mono text-sm font-semibold'>{change.label}</span>
@@ -59,13 +59,13 @@ const FileChangeCard: React.FC<{ change: NetworkFileChange }> = ({ change }) => 
 			<div className='mt-2 grid gap-2 md:grid-cols-2'>
 				<div>
 					<p className='mb-1 text-[10px] font-bold uppercase text-muted-foreground'>Before</p>
-					<pre className='max-h-48 overflow-auto rounded-lg border bg-muted/40 p-2 text-[11px] leading-snug'>
+					<pre className='max-h-48 overflow-auto rounded-lg border-2 bg-muted/40 p-2 text-[11px] leading-snug'>
 						{change.before ?? '(file does not exist yet)'}
 					</pre>
 				</div>
 				<div>
 					<p className='mb-1 text-[10px] font-bold uppercase text-muted-foreground'>After</p>
-					<pre className='max-h-48 overflow-auto rounded-lg border bg-muted/40 p-2 text-[11px] leading-snug'>
+					<pre className='max-h-48 overflow-auto rounded-lg border-2 bg-muted/40 p-2 text-[11px] leading-snug'>
 						{change.after}
 					</pre>
 				</div>
@@ -152,7 +152,7 @@ export const ApplyChangesDrawer: React.FC<ApplyChangesDrawerProps> = ({
 
 				<div className='flex-1 overflow-y-auto px-4 pb-4'>
 					{runtimeBlockers.length > 0 && (
-						<div className='mb-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-600 dark:text-amber-400'>
+						<div className='mb-3 rounded-xl border-2 border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-600 dark:text-amber-400'>
 							<p className='mb-1 flex items-center gap-2 font-semibold'>
 								<TriangleAlert className='size-4 shrink-0' /> Stop these servers before applying
 							</p>
@@ -171,14 +171,14 @@ export const ApplyChangesDrawer: React.FC<ApplyChangesDrawerProps> = ({
 					)}
 
 					{error && (
-						<div className='flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive'>
+						<div className='flex items-start gap-2 rounded-xl border-2 border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive'>
 							<TriangleAlert className='mt-0.5 size-4 shrink-0' />
 							<span>{error}</span>
 						</div>
 					)}
 
 					{!loading && !error && changeCount === 0 && (
-						<div className='flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-600 dark:text-emerald-400'>
+						<div className='flex items-center gap-2 rounded-xl border-2 border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-600 dark:text-emerald-400'>
 							<CheckCircle2 className='size-4' /> Everything is already in sync. No changes needed.
 						</div>
 					)}

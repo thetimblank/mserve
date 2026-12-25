@@ -7,7 +7,7 @@ import { AddressRow } from '@/components/help/help-connection-addresses';
 import { Button } from '@/components/ui/button';
 import { useServers } from '@/data/servers';
 import { useUser } from '@/data/user';
-import { usePublicIp } from '@/hooks/use-ip-address';
+import { missingPublicIpText, usePublicIp } from '@/hooks/use-ip-address';
 import { cn } from '@/lib/utils';
 import { SetupBullets, SetupCallout } from './setup-callout';
 import { DEFAULT_MINECRAFT_PORT } from './setup-steps';
@@ -17,7 +17,7 @@ import { FRIEND_TEST_FALSE_RESULTS, FRIEND_TEST_RESULTS } from './friend-test-re
 type TestOutcome = 'testing' | 'worked' | 'failed';
 
 const ResultsTable: React.FC = () => (
-	<div className='w-full overflow-hidden rounded-xl border text-sm'>
+	<div className='w-full overflow-hidden rounded-xl border-2 text-sm'>
 		<table className='w-full text-left'>
 			<thead className='bg-secondary/50 text-xs text-muted-foreground'>
 				<tr>
@@ -27,7 +27,7 @@ const ResultsTable: React.FC = () => (
 			</thead>
 			<tbody>
 				{FRIEND_TEST_RESULTS.map((result) => (
-					<tr key={result.sees} className='border-t align-top'>
+					<tr key={result.sees} className='border-t-2 align-top'>
 						<td className='w-2/5 px-3 py-2 font-medium'>{result.sees}</td>
 						<td className='px-3 py-2'>
 							<p className={cn('font-medium', result.networkWorks && 'text-green-600 dark:text-green-400')}>
@@ -141,7 +141,7 @@ export default function SlideFriendTest() {
 						<Circle className='mt-0.5 size-5 shrink-0 text-muted-foreground' />
 						<div className='w-full space-y-2'>
 							<p className='font-medium'>They add this address in Multiplayer</p>
-							<AddressRow label='Public' value={address} />
+							<AddressRow label='Public' value={address} missingText={missingPublicIpText()} />
 							<p className='text-sm text-muted-foreground'>
 								Wait about 30 seconds, then press Refresh. If the server shows up with its MOTD and ping
 								bars, it works.

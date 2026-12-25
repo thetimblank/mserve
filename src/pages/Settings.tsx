@@ -4,7 +4,10 @@ import { useNetworks } from '../data/networks';
 import { useUser } from '../data/user';
 import { useTheme } from '@/components/theme-provider';
 import { HelpButton } from '@/components/help/help-button';
+import { LegalDocument } from '@/components/legal-document';
+import { ThirdPartyLicenses } from '@/components/third-party-licenses';
 import { type SettingsGroup, type SettingsSection, SettingsLayout } from '@/components/settings/settings-layout';
+import { PRIVACY_POLICY, TERMS_OF_SERVICE } from '@/lib/legal-documents';
 import { clearAppStorage } from '@/lib/local-storage';
 import { toast } from 'sonner';
 import SettingsAppearanceSection from './settings/settings-appearance-section';
@@ -20,6 +23,7 @@ const SETTINGS_GROUPS: SettingsGroup[] = [
 	{ id: 'app', title: 'App' },
 	{ id: 'servers', title: 'Servers' },
 	{ id: 'data', title: 'Data' },
+	{ id: 'legal', title: 'Legal' },
 ];
 
 const Settings: React.FC = () => {
@@ -96,7 +100,7 @@ const Settings: React.FC = () => {
 			group: 'app',
 			title: 'Updates',
 			description: 'Check for and install over-the-air updates of mserve.',
-			keywords: ['update', 'version', 'upgrade', 'install', 'release'],
+			keywords: ['update', 'version', 'upgrade', 'install', 'release', 'changelog', 'new'],
 			render: () => (
 				<SettingsUpdateSection
 					currentVersion={currentVersion}
@@ -106,6 +110,7 @@ const Settings: React.FC = () => {
 					isCheckingUpdate={isCheckingUpdate}
 					isInstallingUpdate={isInstallingUpdate}
 					availableUpdateVersion={availableUpdate?.version ?? null}
+					availableUpdateNotes={availableUpdate?.body ?? null}
 					onCheckForUpdates={checkForUpdates}
 					onInstallUpdate={installUpdate}
 					liveServerNames={liveServerNames}
@@ -156,11 +161,35 @@ const Settings: React.FC = () => {
 			id: 'data',
 			group: 'data',
 			title: 'Data & storage',
-			description: 'Where your servers live, where exports go, and the data mserve stores.',
-			keywords: ['data', 'storage', 'privacy', 'root', 'path', 'folder', 'directory', 'export', 'downloads', 'clear', 'reset'],
+			description: 'Where your servers live, where exports go, and the data mserve stores and sends.',
+			keywords: ['data', 'storage', 'privacy', 'root', 'path', 'folder', 'directory', 'export', 'downloads', 'clear', 'reset', 'error', 'crash', 'report', 'sentry', 'public ip', 'address', 'ipify'],
 			render: () => (
 				<SettingsDataSection onClearAllData={handleClearAllData} canClearAllData={!hasRunningServers} />
 			),
+		},
+		{
+			id: 'privacy',
+			group: 'legal',
+			title: 'Privacy Policy',
+			description: 'What mserve stores on your computer, what it sends and how to stop it.',
+			keywords: ['legal', 'gdpr', 'personal data', 'sentry', 'error reports', 'ip address', 'services'],
+			render: () => <LegalDocument markdown={PRIVACY_POLICY} />,
+		},
+		{
+			id: 'terms',
+			group: 'legal',
+			title: 'Terms of Service',
+			description: 'The rules for using mserve, and what you and the developer are responsible for.',
+			keywords: ['legal', 'tos', 'license', 'eula', 'mojang', 'minecraft', 'warranty', 'liability'],
+			render: () => <LegalDocument markdown={TERMS_OF_SERVICE} />,
+		},
+		{
+			id: 'licenses',
+			group: 'legal',
+			title: 'Third-party licenses',
+			description: 'The libraries, fonts and other work by others that mserve is built with. Thank you to everyone who made them.',
+			keywords: ['legal', 'open source', 'license', 'libraries', 'credits', 'attribution', 'notices', 'copyright'],
+			render: () => <ThirdPartyLicenses />,
 		},
 	];
 

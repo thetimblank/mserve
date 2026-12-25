@@ -29,10 +29,13 @@ src/app/
 ├── content_types.rs  # scanned content, backups, uploads
 ├── provider_types.rs # provider versions, Java runtimes
 ├── runtime_types.rs  # LifecycleState, ServerRuntime, RuntimeState, telemetry + event payloads
-├── window.rs         # main window, tray, close handling (app-close-requested)
+├── window.rs         # main window, tray, close handling (app-close-requested, quit progress)
+├── session_end.rs    # Windows shutdown/sign-out and Linux SIGTERM start the quit
+│                     # (session_end/win.rs, unix.rs)
 ├── commands/         # #[tauri::command] IPC handlers — the frontend-facing API
 │   ├── runtime.rs        background mode, delete_server, shared helpers; runtime/ has start.rs,
-│   │                     stop.rs (stop/sleep/restart), force_kill.rs, console.rs (send
+│   │                     stop.rs (stop/sleep/restart), force_kill.rs, quit.rs (stops
+│   │                     every owned server and waits before mserve exits), console.rs (send
 │   │                     command, get_online_players for the players panel,
 │   │                     get_gamerules for the Toybox), ip_bans.rs
 │   │                     (the panel's ban_player_ip / pardon_player_ip), snapshot.rs,
@@ -50,7 +53,9 @@ src/app/
 │   ├── network.rs        firewall port forwarding (per-OS dispatch), local/public IP,
 │   │                     default gateway (router address), validate_path, get_system_memory_gb, download_server_jar,
 │   │                     verify/discard_downloaded_jar (+ server-jar-download-progress event)
-│   ├── networks.rs       networks.json + per-server network file (Velocity forwarding)
+│   ├── networks.rs       networks.json, the whitelisted per-server network files
+│   │                     (forwarding.secret, config/paper-global.yml, paper.yml) and the
+│   │                     port mserve checks (telemetry_port); both staged while a JVM runs
 │   ├── settings.rs       update_server_settings / backup settings, Java + custom flags,
 │   │                     default servers root, set/get_server_rcon (RCON opt-out),
 │   │                     set_server_sleep_settings and set_server_whitelist_join_prompt
@@ -83,6 +88,8 @@ src/app/
 │   └── navigation.rs     open_server_folder, open_server_path
 └── support/          # subsystems & helpers (not directly exposed to the frontend)
     ├── supervisor.rs      per-server lifecycle owner (see below)
+    ├── quit_state.rs      whether mserve is quitting (nothing starts then) and which run ends
+    │                      a quit still waits for
     ├── telemetry.rs       live sample collection; telemetry/ has one file per source
     │                      (SLP, RCON TPS, sysinfo)
     ├── telemetry_store.rs  SQLite time-series (append + bucket-averaged range query)
@@ -127,7 +134,8 @@ src/app/
     │                      keys, server.properties keys, a staged jar in .mserve-pending-jar),
     │                      applied before the next start reads its config; pending_settings/
     │                      files.rs holds staged config files (player list rows merged by
-    │                      UUID/name/IP, whole files with a base hash and a .bak on conflict)
+    │                      UUID/name/IP, whole files with a base hash and a .bak on conflict;
+    │                      plain file names plus config/paper-global.yml)
     ├── start_times.rs     learned start time (spawn → online, last 5 starts) in the
     │                      .mserve-start-times.json sidecar: the wake kick's "about N seconds"
     ├── download.rs        HTTP client, per-user scratch dir (not /tmp on Linux), verified
@@ -147,8 +155,18 @@ src/app/
     ├── proxy_config.rs    the address and port a proxy listens on, from velocity.toml or
     │                      BungeeCord's config.yml
     ├── process.rs         OS process plumbing (port→PID kill); process/lifetime.rs ties a
-    │                      server to the app (job object / process groups)
+    │                      server to the app (job object / process groups, Unix signal handlers)
     ├── backups.rs         backup creation; backups/ has restore, retention, sources, metadata
+    │                      and worlds.rs (world containers: a backup keeps their worlds in
+    │                      `mserve-world-container/`, a restore puts them where the server looks.
+    │                      A container outside the server folder may be shared, so a restore
+    │                      writes only the server's level folder, `_nether` and `_the_end` there
+    │                      and reports the rest, `skippedWorlds`.
+    │                      Worlds in subfolders (a `level-name` of `maps/survival` with its
+    │                      `_nether`/`_the_end`, a plugin's `maps/arena`) are copied to the same
+    │                      relative path and listed in the metadata's `level_worlds`. A restore
+    │                      is refused when a folder it replaces holds worlds the backup lacks.
+    │                      A level mserve can't copy (absolute, `..`) fails a worlds backup)
     ├── auto_backup.rs     automatic backups the supervisor triggers (on start/close,
     │                      interval); emits server-backups-changed
     ├── auto_ram.rs        auto RAM (`ram_mode: "auto"`): the one heap estimate, system
@@ -162,7 +180,13 @@ src/app/
     ├── scan.rs            enumerate worlds/plugins/datapacks
     ├── items.rs           move items between active/inactive folders
     ├── world_folders.rs   where the server keeps its worlds: world container (launch flags,
-    │                      bukkit.yml, paper-global.yml) + level-name
+    │                      bukkit.yml, paper-global.yml) + the level name (launch flags, then
+    │                      level-name). world_folders/subfolders.rs finds worlds up to two
+    │                      folders deep and says which are live: archive-like folder names,
+    │                      names another world has, worlds behind links or outside the server are
+    │                      not backed up (the Backups tab names them). A world in a subfolder
+    │                      is listed by its relative path; it can be exported and deleted, but
+    │                      not deactivated or uploaded over
     ├── core.rs            platform helpers (no_window_command, home_dir, file moves), `replace_file`
     │                      (atomic temp file + rename, use it for user config files)
     ├── testkit.rs         test-only fake Minecraft server (SLP + RCON), cfg(test)
@@ -218,11 +242,22 @@ struct RuntimeState { processes: Arc<Mutex<HashMap<String, ServerRuntime>>> }
 
 ## Subsystems worth knowing
 
+- **session end** (`session_end/win.rs`): a hidden top-level window on the main
+  thread holds the block reason, and every window of that thread is subclassed,
+  so tao never sees a `WM_ENDSESSION` while there is work to save (its handling
+  tears the event loop down, which aborts a release build mid-quit). Shutdown
+  level 0x3FF puts mserve ahead of the server processes (0x280). Tests send the
+  messages to their own windows only; never broadcast them. On Linux the signal
+  handler (`support/process/lifetime.rs`) only records the signal.
+
 - **supervisor** (`support/supervisor.rs`): one thread per started/adopted server.
   Owns lifecycle — watches the child for exit, probes the TCP port to flip
   `starting → online`, drives telemetry sampling cadence (~1s starting, ~5s online),
-  and emits `server-runtime-state` + `server-telemetry`. Graceful stop waits ~10s
-  before force-kill. It also triggers the automatic backups: on start (starting →
+  and emits `server-runtime-state` + `server-telemetry`. A stop (button,
+  restart, sleep, console, schedule, quit) gets `STOP_LIMIT` (5 minutes) before
+  force-kill, with a `system` line after 30s; Force Kill works meanwhile and
+  calls off a waiting restart. Anything that waits for a stop must outlast that
+  limit. It also triggers the automatic backups: on start (starting →
   online), on close (after a graceful stop, crash or sleep, never a force-kill)
   and on an interval while online, reading the modes from mserve.json each time.
   Once a run is online it starts the run's Toybox scheduler (`toybox_scheduler.rs`).

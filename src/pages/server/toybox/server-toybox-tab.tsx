@@ -11,6 +11,7 @@ import {
 	getToyboxSectionActions,
 	getToyboxSectionUrl,
 	getVisibleToyboxSections,
+	groupToyboxCards,
 	isToyboxActionSupported,
 	type ToyboxAction,
 	type ToyboxSection,
@@ -86,6 +87,7 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 	});
 	const {
 		live,
+		rulesRead,
 		error: liveError,
 		refresh: refreshLive,
 	} = useToyboxLiveState({
@@ -115,30 +117,38 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 	const schedules = useToyboxSchedules(server.directory);
 	const { countdowns, setCountdowns } = useToyboxCountdowns(server.directory, isOnline);
 
-	const disabled = !isOnline || isBusy || runner.isSending;
+	// Sending is kept apart: a card that is itself the control only ignores clicks
+	// meanwhile, so it doesn't dim or lose the keyboard focus.
+	const unavailable = !isOnline || isBusy;
 
 	// Only a list that was read counts: without RCON the list is unknown, and @a commands still go out over stdin.
 	const nobodyOnline = data?.players.length === 0;
 
 	const renderCards = (actions: ToyboxAction[], target: OnlinePlayer | null, needsTarget: boolean) => (
-		<div className='grid gap-3 @lg:grid-cols-2'>
-			{actions.map((action) => (
-				<ToyboxActionCard
-					key={action.id}
-					action={action}
-					context={{ player: target, live, players: playerNames }}
-					players={players}
-					disabled={
-						disabled || (action.needsPlayersOnline === true && nobodyOnline) || (needsTarget && !target)
-					}
-					unavailableReason={resolveToyboxUnavailableReason(action, version, target)}
-					pinned={pins.has(action.id)}
-					pinsLoading={loadedPins === null}
-					onPinnedChange={(pinned) => setPinned(action.id, pinned)}
-					onRun={runner.run}
-					onSetToggle={runner.setToggle}
-					onSetNumber={runner.setNumber}
-				/>
+		<div className='flex flex-col gap-3'>
+			{groupToyboxCards(actions).map((group) => (
+				<div key={group[0].id} className='grid gap-3 @lg:grid-cols-2'>
+					{group.map((action) => (
+						<ToyboxActionCard
+							key={action.id}
+							action={action}
+							context={{ player: target, live, players: playerNames }}
+							players={players}
+							disabled={
+								unavailable || (action.needsPlayersOnline === true && nobodyOnline) || (needsTarget && !target)
+							}
+							sending={runner.isSending}
+							rulesRead={rulesRead}
+							unavailableReason={resolveToyboxUnavailableReason(action, version, target)}
+							pinned={pins.has(action.id)}
+							pinsLoading={loadedPins === null}
+							onPinnedChange={(pinned) => setPinned(action.id, pinned)}
+							onRun={runner.run}
+							onSetToggle={runner.setToggle}
+							onSetNumber={runner.setNumber}
+						/>
+					))}
+				</div>
 			))}
 		</div>
 	);
@@ -238,7 +248,7 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 				save={schedules.save}
 				players={data ? data.players : null}
 				live={live}
-				canRun={!disabled}
+				canRun={!unavailable && !runner.isSending}
 				onRun={runner.run}
 				pins={pins}
 				pinsLoading={loadedPins === null}
@@ -254,7 +264,7 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 			title: section.title,
 			description: section.description,
 			keywords: [
-				...actions.flatMap((action) => [action.label, action.description]),
+				...actions.flatMap((action) => [action.label, action.description ?? '', ...(action.keywords ?? [])]),
 				...(EDITOR_KEYWORDS[section.id] ?? []),
 			],
 			render: () => {

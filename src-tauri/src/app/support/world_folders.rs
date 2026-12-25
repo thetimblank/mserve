@@ -1,5 +1,7 @@
 //! Where a server keeps its worlds. `worlds_directory` is the one answer the
 //! world scan, uploads, toggles and deletes use; `level_directory` builds on it.
+//! Backups use `server_world_container`, which also reaches outside the server
+//! folder. `world_folders/subfolders.rs` finds worlds kept in subfolders.
 
 use super::super::RuntimeServerConfig;
 use super::mserve_config::normalize_provider_name;
@@ -15,14 +17,13 @@ pub(in crate::app) fn worlds_directory(directory: &Path) -> PathBuf {
 }
 
 /// The folder of the server's main world, where the server loads datapacks
-/// from: `level-name` in `server.properties`, or `world` when it is unset,
-/// inside `worlds_directory`. `.` and `..` are resolved lexically, and a value
-/// that would leave the server folder (absolute, too many `..`) also falls back
-/// to `world`, so item paths always stay under `directory`.
+/// from: the level the server really loads (see `level_name`) inside
+/// `worlds_directory`. `.` and `..` are resolved lexically, and a value that
+/// would leave the server folder (absolute, too many `..`) falls back to
+/// `world`, so item paths always stay under `directory`.
 pub(in crate::app) fn level_directory(directory: &Path) -> PathBuf {
     let container = world_container(directory);
-    let level = read_property(directory, "level-name")
-        .and_then(|name| path_inside(&container.join(name)))
+    let level = path_inside(&container.join(level_name(directory, directory)))
         .filter(|level| *level != container)
         .unwrap_or_else(|| container.join("world"));
     directory.join(level)
@@ -33,14 +34,133 @@ pub(in crate::app) fn level_directory(directory: &Path) -> PathBuf {
 fn world_container(directory: &Path) -> PathBuf {
     get_runtime_config(directory)
         .ok()
-        .and_then(|config| configured_container(directory, &config))
+        .and_then(|config| configured_container(&config, |file| directory.join(file)))
         .and_then(|value| path_inside(Path::new(&value)))
         .unwrap_or_default()
 }
 
+/// The folder the server really keeps its worlds in when that isn't the server
+/// folder, also when it lies outside it. Absolute, with `.` and `..` resolved
+/// lexically. `config_file` says where to read each config file from, so a
+/// restore can ask about the settings it is going to bring back.
+pub(in crate::app) fn server_world_container(
+    directory: &Path,
+    config_file: impl Fn(&str) -> PathBuf,
+) -> Option<PathBuf> {
+    let config = get_runtime_config(directory).ok()?;
+    let value = configured_container(&config, config_file)?;
+    let container = without_dots(&directory.join(value));
+    (container.is_absolute() && !is_same_folder(&container, directory)).then_some(container)
+}
+
+/// The level name a launch flag sets, which overrides `level-name` in
+/// `server.properties`.
+pub(in crate::app) fn launch_level_name(directory: &Path) -> Option<String> {
+    let config = get_runtime_config(directory).ok()?;
+    let provider = normalize_provider_name(config.provider_name()).unwrap_or_default();
+    let spellings: &[&str] = if matches!(provider.as_str(), "paper" | "purpur" | "folia" | "spigot")
+    {
+        &["--world", "--level-name", "-w"]
+    } else {
+        &["--world"]
+    };
+    let flags = config.custom_flags.as_deref().unwrap_or_default();
+    flag_value(flags, spellings).map(str::to_string)
+}
+
+/// The level the server loads: a launch flag, else `level-name` in the
+/// server.properties in `properties_in` (the server folder, or a backup whose
+/// copy a restore brings back), else `world`.
+pub(in crate::app) fn level_name(directory: &Path, properties_in: &Path) -> String {
+    launch_level_name(directory)
+        .or_else(|| read_property(properties_in, "level-name"))
+        .unwrap_or_else(|| "world".to_string())
+}
+
+mod subfolders;
+pub(in crate::app) use subfolders::*;
+
+/// Folders mserve or a backup scope owns. A world in a subfolder can't be in one:
+/// a restore replaces or writes them as a whole.
+const OWNED_FOLDERS: [&str; 6] = [
+    "plugins",
+    "mods",
+    "config",
+    "inactive",
+    ".backups",
+    "mserve-world-container",
+];
+
+/// Whether `path`, relative to the folder worlds are kept in, can hold a world in
+/// a subfolder: two or more plain names, not starting in a folder mserve owns.
+pub(in crate::app) fn is_nested_world_path(path: &Path) -> bool {
+    let plain = path
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)));
+    let mut parts = path.components();
+    let (Some(first), Some(_)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    // Windows ignores trailing dots and spaces: `config.` is `config`.
+    let first = first.as_os_str().to_string_lossy();
+    let first = first.trim_end_matches(['.', ' ']);
+    plain
+        && !OWNED_FOLDERS
+            .iter()
+            .any(|owned| first.eq_ignore_ascii_case(owned))
+}
+
+/// The folders of a level whose name has subfolders (`maps/survival`), relative
+/// to the folder worlds are kept in: the level, then the `_nether` and `_the_end`
+/// folders Bukkit puts beside it (it names them `<level-name>_<dimension>`;
+/// vanilla keeps the dimensions inside the level folder). Empty for a single
+/// name, and for one that is absolute, uses `..` or lies in a folder mserve owns.
+pub(in crate::app) fn nested_level_folders(level: &str) -> Vec<PathBuf> {
+    let path = Path::new(level)
+        .components()
+        .filter(|part| *part != Component::CurDir)
+        .collect::<PathBuf>();
+    let Some(name) = path.file_name().filter(|_| is_nested_world_path(&path)) else {
+        return vec![];
+    };
+    ["", "_nether", "_the_end"]
+        .iter()
+        .map(|dimension| {
+            let mut folder = name.to_os_string();
+            folder.push(dimension);
+            path.with_file_name(folder)
+        })
+        .collect()
+}
+
+/// Whether two paths name the same folder, however they are spelled.
+pub(in crate::app) fn is_same_folder(first: &Path, second: &Path) -> bool {
+    without_dots(first) == without_dots(second)
+        || dunce::canonicalize(first)
+            .is_ok_and(|first| dunce::canonicalize(second).is_ok_and(|second| first == second))
+}
+
+/// `path` with `.` and `..` resolved lexically.
+pub(in crate::app) fn without_dots(path: &Path) -> PathBuf {
+    let mut resolved = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            other => resolved.push(other),
+        }
+    }
+    resolved
+}
+
 /// The container as configured. Every server takes `--universe`; Bukkit adds
 /// more spellings of it and a config setting, which the flag overrides.
-fn configured_container(directory: &Path, config: &RuntimeServerConfig) -> Option<String> {
+fn configured_container(
+    config: &RuntimeServerConfig,
+    config_file: impl Fn(&str) -> PathBuf,
+) -> Option<String> {
     let provider = normalize_provider_name(config.provider_name()).unwrap_or_default();
     let is_paper = matches!(provider.as_str(), "paper" | "purpur" | "folia");
     let is_spigot = provider == "spigot";
@@ -56,7 +176,7 @@ fn configured_container(directory: &Path, config: &RuntimeServerConfig) -> Optio
     }
 
     let setting = |file: &str, section: &str| {
-        let bytes = fs::read(directory.join(file)).ok()?;
+        let bytes = fs::read(config_file(file)).ok()?;
         let text = String::from_utf8_lossy(&bytes);
         yaml_setting(&text, section, "world-container").map(str::to_string)
     };

@@ -75,41 +75,6 @@ describe('ServerBackupsTab header', () => {
 	});
 });
 
-describe('ServerBackupsTab worlds outside the backups', () => {
-	const world = (file: string, over: Partial<Server['worlds'][number]> = {}): Server['worlds'][number] => ({
-		file,
-		activated: true,
-		backedUp: true,
-		...over,
-	});
-
-	it('names the active worlds that backups leave out (BUG-047)', () => {
-		renderTab(
-			makeServer({
-				worlds: [
-					world('survival', { backedUp: false }),
-					world('survival_nether', { backedUp: false }),
-					world('lobby'),
-					world('retired', { activated: false, backedUp: false }),
-				],
-			}),
-		);
-		const note = screen.getByRole('note');
-		expect(note).toHaveTextContent('survival, survival_nether');
-		expect(note).not.toHaveTextContent('lobby');
-		expect(note).not.toHaveTextContent('retired');
-	});
-
-	it('shows no warning when every active world is backed up, or not scanned yet', () => {
-		renderTab(
-			makeServer({
-				worlds: [world('world'), world('legacy', { backedUp: undefined }), world('retired', { activated: false, backedUp: false })],
-			}),
-		);
-		expect(screen.queryByRole('note')).not.toBeInTheDocument();
-	});
-});
-
 describe('ServerBackupsTab empty state', () => {
 	it('offers to back up now and to turn on automatic backups', () => {
 		const handlers = renderTab(makeServer({ backups: [], auto_backup: [] }));
@@ -123,5 +88,32 @@ describe('ServerBackupsTab empty state', () => {
 		renderTab(makeServer({ backups: [], auto_backup: ['on_close'] }));
 		expect(screen.queryByRole('button', { name: 'Turn on automatic backups' })).not.toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Backup settings' })).toBeInTheDocument();
+	});
+});
+
+describe('ServerBackupsTab worlds left out', () => {
+	const unbackedWorlds = { folders: ['backups/', 'saves/monday/world'], incomplete: false };
+
+	it('names what a backup of the worlds leaves out', () => {
+		renderTab(makeServer({ backup_scope: ['worlds'], unbackedWorlds }));
+
+		expect(screen.getByText('Some worlds are not backed up')).toBeInTheDocument();
+		expect(screen.getByText('backups/, saves/monday/world')).toBeInTheDocument();
+		expect(screen.queryByText(/too many folders/)).not.toBeInTheDocument();
+	});
+
+	it('shortens a long list and says when the search gave up', () => {
+		const folders = Array.from({ length: 11 }, (_, index) => `copies/${index}`);
+		renderTab(makeServer({ backup_scope: ['worlds'], unbackedWorlds: { folders, incomplete: true } }));
+
+		expect(screen.getByText(/and 3 more$/)).toBeInTheDocument();
+		expect(screen.getByText(/too many folders/)).toBeInTheDocument();
+	});
+
+	it('says nothing when worlds are not backed up at all, or none are left out', () => {
+		renderTab(makeServer({ backup_scope: ['configs'], unbackedWorlds }));
+		renderTab(makeServer({ backup_scope: ['worlds'], unbackedWorlds: { folders: [], incomplete: false } }));
+
+		expect(screen.queryByText('Some worlds are not backed up')).not.toBeInTheDocument();
 	});
 });

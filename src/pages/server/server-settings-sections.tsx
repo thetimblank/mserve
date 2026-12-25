@@ -9,6 +9,7 @@ import { SleepModeSettingsSection } from '@/components/edit-server-settings/slee
 import { TelemetryRconSettingsSection } from '@/components/edit-server-settings/telemetry-rcon-section';
 import SecuritySettingsSection from './security/security-settings-section';
 import ServerConfigFileEditor from '@/components/server-config-file-editor';
+import { findProxyNetwork } from './network-members';
 import { NetworkSettingsSection } from './network-settings-section';
 import { ServerListSettingsSection } from './server-list-settings-section';
 import { WhitelistJoinPromptSetting } from './whitelist-join-prompt-setting';
@@ -27,9 +28,11 @@ import {
 	AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { isExperienceAtLeast, type ExperienceLevel } from '@/data/user';
-import { isStoppedStatus, Server } from '@/data/servers';
+import { useNetworks } from '@/data/networks';
+import { isStoppedStatus, Server, useServers } from '@/data/servers';
 import type { JavaRuntimeInfo } from '@/lib/java-runtime-service';
 import type { ProviderKind } from '@/lib/mserve-schema';
+import { findLiveProxyNetwork } from '@/lib/network/membership';
 import {
 	type ManagedServerConfigFileDefinition,
 	type ManagedServerConfigFileKind,
@@ -303,8 +306,21 @@ export const getConfigFileSection = (definition: ManagedServerConfigFileDefiniti
 	},
 });
 
+/** What "Remove from mserve" leaves behind for a server in a network, or `null`. */
+const useNetworkRemovalNote = (server: Server) => {
+	const { networks } = useNetworks();
+	const { servers } = useServers();
+	if (findProxyNetwork(networks, server.id)?.members.length) {
+		return "The servers behind it keep their network settings, so players can't join them directly; to undo that, delete the network in the Network tab first.";
+	}
+	return findLiveProxyNetwork(server.id, networks, servers)
+		? "It keeps its network settings; to undo that, take it out in the proxy's Network tab first."
+		: null;
+};
+
 const DangerZoneSection: React.FC<SectionProps> = ({ server, isBusy, onRemoveServer, onDeleteServer }) => {
 	const disabled = isBusy || !isStoppedStatus(server.status);
+	const networkNote = useNetworkRemovalNote(server);
 
 	return (
 		<SettingsRows>
@@ -326,6 +342,7 @@ const DangerZoneSection: React.FC<SectionProps> = ({ server, isBusy, onRemoveSer
 									This will remove the server from the MSERVE app. It will lose the data associated
 									with the app. However, it will NOT delete any files and it will NOT remove
 									mserve.json. You can always import the server again.
+									{networkNote && <span className='mt-2 block'>{networkNote}</span>}
 								</AlertDialogDescription>
 							</AlertDialogHeader>
 							<AlertDialogFooter>

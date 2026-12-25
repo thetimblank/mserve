@@ -9,9 +9,16 @@ import { Clipboard, ClipboardCheck, Eye, EyeOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
-import { useLocalIp, usePublicIp, type IpAddressValue } from '@/hooks/use-ip-address';
+import { missingPublicIpText, useLocalIp, usePublicIp, type IpAddressValue } from '@/hooks/use-ip-address';
 
-export const AddressRow: React.FC<{ label: string; value: IpAddressValue }> = ({ label, value }) => {
+type AddressRowProps = {
+	label: string;
+	value: IpAddressValue;
+	/** Shown when `value` is `false`. */
+	missingText?: string;
+};
+
+export const AddressRow: React.FC<AddressRowProps> = ({ label, value, missingText = 'Unavailable' }) => {
 	const [hidden, setHidden] = React.useState(true);
 	const { copied, copy } = useCopyToClipboard();
 
@@ -22,7 +29,7 @@ export const AddressRow: React.FC<{ label: string; value: IpAddressValue }> = ({
 				{value === null ? (
 					<span className='select-none text-muted-foreground'>Loading…</span>
 				) : value === false ? (
-					<span className='select-none text-muted-foreground'>Unavailable</span>
+					<span className='select-none text-muted-foreground'>{missingText}</span>
 				) : hidden ? (
 					<span className='select-none blur-sm'>XXX.XXX.X.X</span>
 				) : (
@@ -65,7 +72,7 @@ export const ConnectionAddresses: React.FC = () => {
 	return (
 		<div className='flex w-full flex-col gap-2'>
 			<AddressRow label='Local' value={localIp} />
-			<AddressRow label='Public' value={publicIp} />
+			<AddressRow label='Public' value={publicIp} missingText={missingPublicIpText()} />
 		</div>
 	);
 };

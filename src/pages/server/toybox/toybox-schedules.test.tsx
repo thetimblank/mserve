@@ -140,7 +140,7 @@ describe('Toybox announcements', () => {
 		}
 		const title = screen.getByRole('article', { name: 'Title' });
 		fireEvent.change(within(title).getByLabelText('Title'), { target: { value: 'Welcome' } });
-		fireEvent.click(within(title).getByRole('button', { name: 'Show title' }));
+		fireEvent.click(within(title).getByRole('button', { name: 'Show' }));
 		await waitFor(() =>
 			expect(calls('send_server_command')).toEqual([
 				{ directory: DIR, command: 'title @a subtitle {"text":""}' },
