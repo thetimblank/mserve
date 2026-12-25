@@ -88,13 +88,13 @@ describe('OnboardingOverlay', () => {
 		expect(storedUser().onboarding_completed).toBe(true);
 	});
 
-	it('sends the network goal to Networks with no preset', async () => {
+	it('opens the wizard with Velocity preselected for a multi-server network', async () => {
 		renderTour();
 		await goToGoalSlide();
 
 		fireEvent.click(screen.getByRole('button', { name: /multi-server network/ }));
 
-		expect(screen.getByTestId('location')).toHaveTextContent('/network null');
+		expect(screen.getByTestId('location')).toHaveTextContent('/servers/new {"provider":"velocity"}');
 	});
 
 	it('saves the experience level picked during the tour', async () => {

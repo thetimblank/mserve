@@ -1,8 +1,8 @@
 /**
  * The Networks cluster: a title card with the network count, then one shortcut
- * card per managed network (online members and proxy port). A card opens the
- * Network page focused on that network (via router state). With no networks it
- * shows a create card instead.
+ * card per network whose proxy exists (online members and proxy port). A card
+ * opens that proxy's Network tab. With no networks it shows a create card that
+ * starts the wizard for a Velocity proxy.
  */
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -11,6 +11,7 @@ import { ArrowUpRight, Network as NetworkIcon, Plus } from 'lucide-react';
 import type { Server } from '@/data/servers';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { SERVER_NETWORKS_PAGE_ENABLED } from '@/lib/features';
 import { getNetworkServerIds, type ManagedNetwork } from '@/lib/network-schema';
 import { cn } from '@/lib/utils';
 
@@ -28,10 +29,12 @@ const NetworksCluster: React.FC<Props> = ({ networks, servers }) => {
 		[servers],
 	);
 
-	const rows = networks.map((network) => {
+	const rows = networks.flatMap((network) => {
+		const proxyId = network.proxyServerId;
+		if (!proxyId || network.deleting || !servers.some((server) => server.id === proxyId)) return [];
 		const ids = getNetworkServerIds(network);
 		const onlineCount = ids.filter((id) => onlineIds.has(id)).length;
-		return { network, total: ids.length, onlineCount };
+		return [{ network, proxyId, total: ids.length, onlineCount }];
 	});
 	const fullyOnline = rows.filter((row) => row.total > 0 && row.onlineCount === row.total).length;
 
@@ -39,10 +42,11 @@ const NetworksCluster: React.FC<Props> = ({ networks, servers }) => {
 		<>
 			<ClusterTitleCard
 				title='Networks'
-				value={networks.length}
-				hint={networks.length > 0 ? `${fullyOnline} fully online` : 'Group servers behind a proxy'}
+				value={rows.length}
+				hint={rows.length > 0 ? `${fullyOnline} fully online` : 'Group servers behind a proxy'}
 				action={
-					networks.length > 0 && (
+					SERVER_NETWORKS_PAGE_ENABLED &&
+					rows.length > 0 && (
 						<Button asChild size='sm' variant='secondary'>
 							<Link to='/network'>
 								Manage
@@ -55,7 +59,7 @@ const NetworksCluster: React.FC<Props> = ({ networks, servers }) => {
 
 			{rows.length === 0 ? (
 				<BentoItem delay={0.03}>
-					<Link to='/network' className='group block h-full'>
+					<Link to='/servers/new' state={{ provider: 'velocity' }} className='group block h-full'>
 						<Card className='h-full justify-center gap-3 p-5 text-muted-foreground transition-colors group-hover:bg-accent/30 group-hover:text-foreground'>
 							<Plus className='size-5' />
 							<p className='text-sm'>Create a network to group servers behind a proxy.</p>
@@ -63,11 +67,11 @@ const NetworksCluster: React.FC<Props> = ({ networks, servers }) => {
 					</Link>
 				</BentoItem>
 			) : (
-				rows.map(({ network, total, onlineCount }, index) => {
+				rows.map(({ network, proxyId, total, onlineCount }, index) => {
 					const allOnline = total > 0 && onlineCount === total;
 					return (
 						<BentoItem key={network.id} delay={0.03 + index * 0.03}>
-							<Link to='/network' state={{ networkId: network.id }} className='group block h-full'>
+							<Link to={`/servers/${encodeURIComponent(proxyId)}/network`} className='group block h-full'>
 								<Card className='h-full justify-between gap-3 p-5 transition-colors group-hover:border-primary/50 group-hover:bg-accent/30'>
 									<div className='flex items-center gap-2'>
 										<NetworkIcon className='size-5 shrink-0 text-primary' />
