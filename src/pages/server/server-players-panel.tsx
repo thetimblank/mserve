@@ -199,7 +199,7 @@ const ServerPlayersPanel: React.FC<Props> = ({
 						description='Players show up here when they join.'
 					/>
 				) : (
-					<ul className='max-h-96 divide-y overflow-y-auto app-scroll-area'>
+					<ul className='max-h-96 divide-y-2 overflow-y-auto app-scroll-area'>
 						{players.map((player) => (
 							<PlayerRow
 								key={player.name}

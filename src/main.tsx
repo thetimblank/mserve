@@ -62,7 +62,7 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 
 		return (
 			<div className='flex h-svh w-full items-center justify-center bg-background px-6 text-foreground'>
-				<div className='w-full max-w-xl rounded-3xl border bg-card p-8 shadow-2xl'>
+				<div className='w-full max-w-xl rounded-3xl border-2 bg-card p-8 shadow-2xl'>
 					<p className='text-sm font-bold text-muted-foreground uppercase'>
 						mserve could not finish loading
 					</p>
@@ -73,7 +73,7 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 						<br />
 						If this keeps happening, tell us on Discord: {DISCORD_INVITE_URL}
 					</p>
-					<pre className='mt-4 max-h-56 overflow-auto rounded-md border bg-muted/50 p-4 text-xs text-destructive'>
+					<pre className='mt-4 max-h-56 overflow-auto rounded-md border-2 bg-muted/50 p-4 text-xs text-destructive'>
 						{this.state.error.message}
 					</pre>
 					<div className='mt-6 flex flex-wrap gap-3'>
@@ -85,7 +85,7 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 						</button>
 						<button
 							type='button'
-							className='rounded-xl border px-4 py-2 text-sm font-medium'
+							className='rounded-xl border-2 px-4 py-2 text-sm font-medium'
 							onClick={() => {
 								clearAppStorage();
 								window.location.reload();

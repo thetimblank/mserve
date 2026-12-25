@@ -173,7 +173,7 @@ export function NativeContextMenu() {
 			className='fixed z-9999 min-w-[10rem] overflow-hidden rounded-md border-2 bg-popover p-1 text-popover-foreground shadow-md'>
 			{menu.items.map((item, index) =>
 				item.kind === 'separator' ? (
-					<div key={`sep-${index}`} className='-mx-1 my-1 h-px bg-border' />
+					<div key={`sep-${index}`} className='-mx-1 my-1 h-0.5 bg-border' />
 				) : (
 					<button
 						key={item.label}
