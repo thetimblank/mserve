@@ -73,6 +73,10 @@ the **run-debug** skill.
   the GitHub release body (so as `latest.json` notes) and fails without it, and the
   app bundles the file for Settings > Updates and the "What's new" dialog
   (`lib/release-notes.ts`, `components/whats-new-dialog.tsx`).
+- **A change to what the app sends or stores must update [PRIVACY.md](PRIVACY.md)** (and its
+  date), which Settings bundles with [TERMS.md](TERMS.md) (`lib/legal-documents.ts`).
+  `lib/legal-documents.test.ts` fails on a host the policy doesn't cover, but CI and the
+  pre-push hook skip it when only `src-tauri/` or `.md` files changed: run it yourself then.
 - **IPC contract:** every `#[tauri::command]` returns `Result<T, String>` (errors
   become plain strings on the JS side). Structs crossing the boundary use
   `#[serde(rename_all = "camelCase")]`, so Rust `snake_case` fields arrive as

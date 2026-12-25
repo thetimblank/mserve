@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { UserProvider } from '@/data/user';
 import SettingsDataSection from './settings-data-section';
@@ -15,9 +16,11 @@ const STORAGE_KEY = 'mserve.user.v1';
 const renderSection = (stored: object = {}) => {
 	localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
 	return render(
-		<UserProvider>
-			<SettingsDataSection onClearAllData={() => {}} canClearAllData />
-		</UserProvider>,
+		<MemoryRouter>
+			<UserProvider>
+				<SettingsDataSection onClearAllData={() => {}} canClearAllData />
+			</UserProvider>
+		</MemoryRouter>,
 	);
 };
 
@@ -74,5 +77,10 @@ describe('SettingsDataSection automatic error reports', () => {
 
 		expect(checkbox).not.toBeChecked();
 		expect(localStorage.getItem('mserve.errorReports.v1')).toBe('false');
+	});
+
+	it('links to the privacy policy', async () => {
+		renderSection();
+		expect(await screen.findByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', '/settings#privacy');
 	});
 });

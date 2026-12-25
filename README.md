@@ -4,6 +4,10 @@ a desktop app that helps manage and set up minecraft servers easily with full cu
 
 mserve is a Tauri + React desktop app for end-to-end Minecraft server management: it lets users create or import servers, run a guided setup flow (directory, jar, RAM, backups, auto-restart), control server runtime with start/stop/restart plus terminal access, manage server contents (plugins, worlds, datapacks, backups, provider-aware settings), run a Java compatibility guide that detects installed runtimes and checks them against server requirements, and use a hosting setup wizard for firewall/port-forwarding and connection basics; it also includes data repair/sync for mserve.json and in-app update handling.
 
+mserve is not an official Minecraft product. It is not approved by or associated with Mojang or Microsoft.
+
+[Privacy Policy](PRIVACY.md) · [Terms of Service](TERMS.md) (also in the app, under Settings)
+
 ## Recommended IDE Setup
 
 - [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
@@ -48,10 +52,13 @@ a warning) and has reporting off. For local builds, put it in `.env.local` (see
   version and the platform, whatever that setting says. A build without a DSN offers
   "Copy report" and Discord instead.
 - **Privacy:** home folder names are replaced with `~`, and console output and element
-  labels are never attached. See `src/lib/sentry.ts` before adding anything to an event.
+  labels are never attached. See `src/lib/sentry.ts` before adding anything to an event,
+  and keep [PRIVACY.md](PRIVACY.md) in step with it.
 - **Stack traces** name the minified bundle: no source maps are uploaded.
 - **In the Sentry project:** the DSN only allows sending, but anyone can extract it, so
-  keep a rate limit and spike protection on, and set up an alert for new feedback. Leave
+  keep a rate limit and spike protection on, and set up an alert for new feedback. Keep
+  the rule that removes the IP address and location from stored events: the privacy
+  policy says they aren't kept. Leave
   the localhost inbound filter off: on Linux the app's pages come from `tauri://localhost`.
 
 ## RCON: everything mserve uses it for

@@ -4,7 +4,9 @@ import { useNetworks } from '../data/networks';
 import { useUser } from '../data/user';
 import { useTheme } from '@/components/theme-provider';
 import { HelpButton } from '@/components/help/help-button';
+import { LegalDocument } from '@/components/legal-document';
 import { type SettingsGroup, type SettingsSection, SettingsLayout } from '@/components/settings/settings-layout';
+import { PRIVACY_POLICY, TERMS_OF_SERVICE } from '@/lib/legal-documents';
 import { clearAppStorage } from '@/lib/local-storage';
 import { toast } from 'sonner';
 import SettingsAppearanceSection from './settings/settings-appearance-section';
@@ -20,6 +22,7 @@ const SETTINGS_GROUPS: SettingsGroup[] = [
 	{ id: 'app', title: 'App' },
 	{ id: 'servers', title: 'Servers' },
 	{ id: 'data', title: 'Data' },
+	{ id: 'legal', title: 'Legal' },
 ];
 
 const Settings: React.FC = () => {
@@ -162,6 +165,22 @@ const Settings: React.FC = () => {
 			render: () => (
 				<SettingsDataSection onClearAllData={handleClearAllData} canClearAllData={!hasRunningServers} />
 			),
+		},
+		{
+			id: 'privacy',
+			group: 'legal',
+			title: 'Privacy Policy',
+			description: 'What mserve stores on your computer, what it sends and how to stop it.',
+			keywords: ['legal', 'gdpr', 'personal data', 'sentry', 'error reports', 'ip address', 'services'],
+			render: () => <LegalDocument markdown={PRIVACY_POLICY} />,
+		},
+		{
+			id: 'terms',
+			group: 'legal',
+			title: 'Terms of Service',
+			description: 'The rules for using mserve, and what you and the developer are responsible for.',
+			keywords: ['legal', 'tos', 'license', 'eula', 'mojang', 'minecraft', 'warranty', 'liability'],
+			render: () => <LegalDocument markdown={TERMS_OF_SERVICE} />,
 		},
 	];
 
