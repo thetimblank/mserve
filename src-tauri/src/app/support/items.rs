@@ -1,9 +1,11 @@
 use super::super::{ItemActionPayload, ToggleItemPayload};
 use super::scan::{ListedNestedWorld, listed_nested_worlds};
 use super::world_folders::{
-    launch_level_name, level_directory, subfolder_worlds, worlds_directory,
+    ensure_container_reachable, launch_level_name, level_directory, server_world_container,
+    subfolder_worlds, worlds_directory,
 };
 use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 /// True for a bare file/folder name: exactly one normal path component, so it
@@ -55,6 +57,21 @@ pub(in crate::app) fn item_roots(
             inactive_root.join("datapacks"),
         )),
         _ => Err("Unsupported item type.".to_string()),
+    }
+}
+
+/// Fails when worlds and datapacks belong in a folder that isn't there, such as
+/// one on an unplugged drive, before something creates it in the wrong place.
+pub(in crate::app) fn ensure_item_root_reachable(
+    directory: &Path,
+    item_type: &str,
+) -> Result<(), String> {
+    if !matches!(item_type, "world" | "datapack") {
+        return Ok(());
+    }
+    match server_world_container(directory, |file| directory.join(file)) {
+        Some(container) => ensure_container_reachable(directory, &container),
+        None => Ok(()),
     }
 }
 
@@ -154,12 +171,22 @@ pub(in crate::app) fn toggle_item_activation(payload: ToggleItemPayload) -> Resu
         ));
     }
 
+    ensure_item_root_reachable(&directory, &payload.item_type)?;
     if let Some(parent) = to_path.parent() {
         fs::create_dir_all(parent).map_err(|err| err.to_string())?;
     }
 
-    fs::rename(&from_path, &to_path).map_err(|err| err.to_string())?;
-    Ok(())
+    fs::rename(&from_path, &to_path).map_err(|err| {
+        if err.kind() == io::ErrorKind::CrossesDevices {
+            format!(
+                "mserve can't move \"{file}\" because it would go to another drive. Move it by hand from {} to {}.",
+                from_path.display(),
+                to_path.display()
+            )
+        } else {
+            err.to_string()
+        }
+    })
 }
 
 #[cfg(test)]
@@ -432,10 +459,6 @@ mod tests {
                 "settings:\n  allow-end: true\nother:\n  world-container: worlds\n",
                 "",
             ),
-            // Outside the server folder: the root, like an unsafe level-name.
-            ("settings:\n  world-container: ../shared\n", ""),
-            ("settings:\n  world-container: worlds/../../shared\n", ""),
-            ("settings:\n  world-container: /srv/worlds\n", ""),
         ] {
             fs::write(dir.path().join("bukkit.yml"), yaml).unwrap();
             assert_eq!(
@@ -449,6 +472,97 @@ mod tests {
                 "{yaml}"
             );
         }
+    }
+
+    /// A Paper server beside the folder `shared` it keeps its worlds in.
+    fn server_with_outside_container() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let parent = tempfile::tempdir().unwrap();
+        let server = parent.path().join("server");
+        let shared = parent.path().join("shared");
+        fs::create_dir_all(&server).unwrap();
+        write_server(&server, "paper", "1.21.4", &["--universe", "../shared"]);
+        (parent, server, shared)
+    }
+
+    #[test]
+    fn worlds_and_datapacks_follow_a_container_outside_the_server_folder() {
+        // BUG-115
+        let (parent, server, shared) = server_with_outside_container();
+        let roots = |server: &Path| {
+            (
+                item_roots(server, "world").unwrap().0,
+                item_roots(server, "datapack").unwrap().0,
+            )
+        };
+        write_level_name(&server, "survival");
+        let expected = (shared.clone(), shared.join("survival").join("datapacks"));
+        assert_eq!(roots(&server), expected);
+
+        // Bukkit's own setting, relative and absolute.
+        write_server(&server, "paper", "1.21.4", &[]);
+        for value in ["../shared".to_string(), shared.display().to_string()] {
+            fs::write(
+                server.join("bukkit.yml"),
+                format!("settings:\n  world-container: {value}\n"),
+            )
+            .unwrap();
+            assert_eq!(roots(&server), expected, "{value}");
+        }
+
+        // A level name can't lead out of the container.
+        for value in ["../elsewhere", "."] {
+            write_level_name(&server, value);
+            assert_eq!(roots(&server).1, shared.join("world").join("datapacks"));
+        }
+
+        // An absolute path to a folder inside the server folder.
+        let inside = server.join("worlds");
+        let flag = inside.display().to_string();
+        write_server(&server, "paper", "1.21.4", &["--universe", &flag]);
+        assert_eq!(roots(&server).0, inside);
+        drop(parent);
+    }
+
+    #[test]
+    fn a_world_outside_the_server_folder_is_listed_and_can_be_moved_aside() {
+        // BUG-115
+        let (_parent, server, shared) = server_with_outside_container();
+        for folder in ["survival", "maps/arena"] {
+            fs::create_dir_all(shared.join(folder)).unwrap();
+            fs::write(shared.join(folder).join("level.dat"), "nbt").unwrap();
+        }
+        let listed = || {
+            super::super::list_worlds(&server)
+                .into_iter()
+                .map(|world| (world.file, world.activated, world.not_backed_up))
+                .collect::<Vec<_>>()
+        };
+        let arena = ("maps/arena".to_string(), true, true);
+        let survival = |activated| ("survival".to_string(), activated, false);
+        assert_eq!(listed(), [arena.clone(), survival(true)]);
+
+        let toggle = |activate: bool| {
+            toggle_item_activation(ToggleItemPayload {
+                directory: server.to_string_lossy().to_string(),
+                item_type: "world".to_string(),
+                file: "survival".to_string(),
+                activate,
+            })
+        };
+        toggle(false).unwrap();
+        assert_eq!(listed(), [arena, survival(false)]);
+
+        // The drive is gone: nothing is made in its place.
+        fs::remove_dir_all(&shared).unwrap();
+        let error = toggle(true).unwrap_err();
+        assert!(
+            error.contains("can't open this server's world folder"),
+            "{error}"
+        );
+        assert!(!shared.exists());
+        fs::create_dir_all(&shared).unwrap();
+        toggle(true).unwrap();
+        assert!(shared.join("survival").join("level.dat").is_file());
     }
 
     #[test]
@@ -528,8 +642,6 @@ mod tests {
             ("paper", &["-Wflag"], "flag"),
             ("paper", &["-W=flag"], "flag"),
             ("spigot", &["--world-container", "flag"], "flag"),
-            // A flag pointing outside means the root, not bukkit.yml's folder.
-            ("paper", &["--universe", "../shared"], ""),
             // `-w` and `--world` name the world, not its container.
             ("paper", &["-w", "flag", "--world", "flag"], "worlds"),
             ("vanilla", &["--universe", "flag"], "flag"),

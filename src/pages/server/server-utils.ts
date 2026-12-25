@@ -3,7 +3,7 @@ import type { AutoBackupMode, Server } from '@/data/servers';
 import type { Provider, ProviderName } from '@/lib/mserve-schema';
 import { clampRamGb, formatHeapSize } from '@/lib/ram-utils';
 import { createProvider, isProxyProvider } from '@/lib/server-provider';
-import { splitCustomFlags } from '@/lib/server-flags-service';
+import { dedupeCustomFlags, splitCustomFlags } from '@/lib/server-flags-service';
 import { getDurationParts } from '@/lib/utils';
 import {
 	DEFAULT_SLEEP_IDLE_MINUTES,
@@ -74,17 +74,7 @@ export const buildUpdateServerSettingsPayload = (
 	new_directory: settingsForm.new_directory.trim() || undefined,
 });
 
-export const parseCustomFlagsInput = (input: string): string[] => {
-	const deduped = new Set<string>();
-
-	for (const rawLine of input.split(/\r?\n/)) {
-		const trimmed = rawLine.trim();
-		if (!trimmed) continue;
-		deduped.add(trimmed);
-	}
-
-	return Array.from(deduped);
-};
+export const parseCustomFlagsInput = (input: string): string[] => dedupeCustomFlags(input.split(/\r?\n/));
 
 export const formatCustomFlagsInput = (custom_flags: string[] | undefined): string =>
 	(custom_flags ?? []).filter(Boolean).join('\n');
