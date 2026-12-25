@@ -33,7 +33,7 @@ On Windows, the app's own data is in the `com.mserve.webapp` folders inside `%AP
 ### How to delete it
 
 - **One server:** delete it in mserve, which moves its folder to the recycle bin or trash. Its statistics age out within about 30 days.
-- **Settings and server list:** use Settings > Data & storage > Clear all data. This does not delete server folders, statistics, downloaded Java versions or the playit.gg key. Automatic error reports you turned off stay off.
+- **Settings and server list:** use Settings > Data & storage > Clear all data. This does not delete server folders, statistics, downloaded Java versions or the playit.gg key. Automatic error reports and the public IP lookup stay off if you turned them off.
 - **playit.gg key:** disconnect the account in Settings > Tunnel. Your account and tunnels at playit.gg stay until you delete them there.
 - **Everything else:** uninstalling does not delete your server folders or the firewall rules you had mserve add. The Windows setup program can delete the app's own data if you tick that box while uninstalling. Otherwise, delete the folders named above by hand.
 
@@ -57,9 +57,9 @@ Every service below receives your IP address and the time of the request, becaus
 
 ### ipify: your public IP address
 
-- **When:** automatically, when you open a server's Overview, the hosting guide or the help page about addresses. Usually once each time you use the app. mserve needs it to show the address your friends join with.
+- **When:** automatically unless you turn it off, when you open a server's Overview, the hosting guide or the help page about addresses. Usually once each time you use the app. mserve needs it to show the address your friends join with.
 - **What it receives:** your IP address, which it sends back. mserve shows it to you and does not send it to us.
-- **How to stop it:** there is no switch for this at the moment.
+- **How to stop it:** turn off "Look up my public IP address" in Settings > Data & storage. mserve then can't show your public address, so you have to look it up yourself.
 - [ipify website](https://www.ipify.org/)
 
 ### Microsoft WebView2 (Windows only)

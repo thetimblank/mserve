@@ -54,7 +54,7 @@ import { formatDetailedUptime } from './server-utils';
 import { useServerTunnel } from './hooks/use-server-tunnel';
 import { TunnelSetupPrompt } from './tunnel-setup-prompt';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
-import { usePublicIp } from '@/hooks/use-ip-address';
+import { missingPublicIpText, usePublicIp } from '@/hooks/use-ip-address';
 import { usePersistedBoolean } from '@/hooks/use-persisted-boolean';
 import MetricCard from './stats/metric-card';
 import { useServerTelemetryHistory } from './stats/use-server-telemetry-history';
@@ -245,14 +245,14 @@ const ServerOverviewPanel: React.FC<Props> = ({
 													Loading…
 												</span>
 											) : publicIp === false ? (
-												<span className='select-none text-muted-foreground'>Unavailable</span>
+												<span className='select-none text-muted-foreground'>{missingPublicIpText()}</span>
 											) : ipHidden ? (
 												<span className='blur-sm select-none'>XXX.XXX.X.X</span>
 											) : (
 												publicIp
 											)}
 										</span>
-										{showConnectPort && (
+										{showConnectPort && publicIp !== false && (
 											<span className='font-mono text-sky-500'>:{connectPort}</span>
 										)}
 									</p>
@@ -279,6 +279,7 @@ const ServerOverviewPanel: React.FC<Props> = ({
 													variant='ghost'
 													size='sm'
 													className='h-6 w-6 p-0 text-muted-foreground hover:text-foreground'
+													disabled={!connectAddress}
 													onClick={() => copyToClipboard(connectAddress)}>
 													{copied ? (
 														<ClipboardCheck className='size-3.5' />

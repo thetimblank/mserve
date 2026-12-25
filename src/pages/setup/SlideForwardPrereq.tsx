@@ -3,7 +3,7 @@ import { Building2, KeyRound, Router, Share2 } from 'lucide-react';
 import { SlideFrame, useSlideshow } from '@/components/slideshow';
 import { Button } from '@/components/ui/button';
 import { AddressRow } from '@/components/help/help-connection-addresses';
-import { usePublicIp } from '@/hooks/use-ip-address';
+import { missingPublicIpText, usePublicIp } from '@/hooks/use-ip-address';
 import { SetupBullets, SetupCallout } from './setup-callout';
 import { useSetup } from './SetupContext';
 
@@ -45,7 +45,7 @@ export default function SlideForwardPrereq() {
 						]}
 					/>
 					<div className='pt-1'>
-						<AddressRow label='Public' value={publicIp} />
+						<AddressRow label='Public' value={publicIp} missingText={missingPublicIpText()} />
 					</div>
 				</SetupCallout>
 			</div>

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { UserProvider } from '@/data/user';
+import { isPublicIpLookupEnabled } from '@/hooks/use-ip-address';
 import SettingsDataSection from './settings-data-section';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(async () => null) }));
@@ -64,6 +65,19 @@ describe('SettingsDataSection export folder', () => {
 
 		await waitFor(() => expect(storedExportFolder()).toBeNull());
 		expect(screen.getByLabelText('Export folder')).toHaveValue('');
+	});
+});
+
+describe('SettingsDataSection public IP lookup', () => {
+	it('is on by default and saves a change at once', async () => {
+		renderSection();
+		const checkbox = await screen.findByRole('checkbox', { name: 'Look up my public IP address' });
+		expect(checkbox).toBeChecked();
+
+		fireEvent.click(checkbox);
+
+		expect(checkbox).not.toBeChecked();
+		expect(isPublicIpLookupEnabled()).toBe(false);
 	});
 });
 
