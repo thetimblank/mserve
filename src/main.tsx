@@ -34,6 +34,7 @@ import CreateServerPage from './pages/CreateServer';
 import { CreateServerProvider } from './pages/create-server/CreateServerContext';
 import Feedback from './pages/Feedback';
 import { initSentry, reportError } from './lib/sentry';
+import { DISCORD_INVITE_URL } from './lib/mserve-consts';
 import { clearAppStorage, THEME_STORAGE_KEY } from './lib/local-storage';
 
 
@@ -68,7 +69,7 @@ class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { 
 						A rendering error occurred before the interface could open. This is usually caused by a
 						browser-side module issue or incompatible local data.
 						<br />
-						If this issue persists, please create an issue at https://github.com/thetimblank/mserve
+						If this keeps happening, tell us on Discord: {DISCORD_INVITE_URL}
 					</p>
 					<pre className='mt-4 max-h-56 overflow-auto rounded-md border bg-muted/50 p-4 text-xs text-destructive'>
 						{this.state.error.message}
