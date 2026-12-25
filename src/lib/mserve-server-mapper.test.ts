@@ -41,6 +41,12 @@ describe('buildCreatedServer', () => {
 		expect(server.provider.name).toBe('vanilla');
 	});
 
+	it('takes the port the backend saved, so a later save keeps it (BUG-082)', () => {
+		const form = { ...createDefaultServerSetupForm(), provider: createProvider('bungeecord') };
+		const server = buildCreatedServer(form, { ...result, telemetryPort: 25577 });
+		expect(server.telemetry_port).toBe(25577);
+	});
+
 	it('omits --nogui for proxy providers', () => {
 		const form = { ...createDefaultServerSetupForm(), provider: createProvider('velocity') };
 		const server = buildCreatedServer(form, result);
