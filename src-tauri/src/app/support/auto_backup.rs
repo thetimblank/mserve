@@ -90,9 +90,10 @@ impl AutoBackupSettings {
     }
 }
 
-/// Server keys with their backup slot taken, by a running automatic backup or
-/// by a backup being deleted. A slow backup and the next trigger never copy the
-/// same server at once, starts wait for the slot, and restores are refused.
+/// Server keys with their backup slot taken, by a running backup (automatic or
+/// manual), a delete, or retention being applied. A slow backup and the next
+/// trigger never copy the same server at once, starts wait for the slot, and
+/// restores are refused.
 static IN_FLIGHT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// How often waiters re-check [`IN_FLIGHT`].
@@ -126,8 +127,8 @@ impl InFlight {
     }
 }
 
-/// True while an automatic backup of the server with this key is copying files,
-/// or one of its backups is being deleted.
+/// True while the server with this key is being backed up, or its backups are
+/// being deleted or trimmed.
 pub(in crate::app) fn is_backup_slot_taken(key: &str) -> bool {
     IN_FLIGHT
         .lock()
@@ -171,8 +172,8 @@ impl Drop for InFlight {
     }
 }
 
-/// The claim on a server's backup slot, taken before an automatic backup runs or
-/// a backup is deleted. While it's held, starts wait and restores are refused.
+/// The claim on a server's backup slot, taken before a backup runs or existing
+/// backups are removed. While it's held, starts wait and restores are refused.
 pub(in crate::app) struct AutoBackupClaim(InFlight);
 
 /// Claims the backup slot without waiting. The supervisor takes this for the

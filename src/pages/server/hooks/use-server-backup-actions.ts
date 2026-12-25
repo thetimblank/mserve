@@ -34,6 +34,10 @@ const buildRestoreStorageLimitDescription = (message: string) => {
 	return `Before restoring, mserve backs up the current server, and that backup does not fit the storage limit. ${fix}`;
 };
 
+/** What a partial restore left out, and where to get it. */
+const buildSkippedWorldsDescription = ({ names, folder }: { names: string[]; folder: string }) =>
+	`Not restored: ${names.join(', ')}. The world folder is outside the server folder, where other servers may keep worlds, so only this server's own were replaced. To restore the others, copy them by hand from ${folder}`;
+
 /** Everything the backup settings sheet can change in one save. */
 export type BackupSettingsUpdate = {
 	auto_backup: AutoBackupMode[];
@@ -260,6 +264,14 @@ export const useServerBackupActions = ({
 				const restoredMessage = result.snapshotCreated
 					? `Backup created and ${backupName} has been restored`
 					: `${backupName} has been restored`;
+				if (result.skippedWorlds) {
+					toast.warning(`${backupName} was only partly restored`, {
+						id: loadingToastId,
+						description: buildSkippedWorldsDescription(result.skippedWorlds),
+						duration: Infinity,
+					});
+					return;
+				}
 				toast.success(restoredMessage, { id: loadingToastId });
 			} catch (err) {
 				const message = getErrorMessage(err, 'Failed to restore backup.');

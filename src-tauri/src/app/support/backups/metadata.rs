@@ -19,6 +19,10 @@ pub(super) struct BackupSnapshotMetadata {
     pub(super) locked: bool,
     #[serde(default)]
     pub(super) contents: Vec<String>,
+    /// Whether the server kept its worlds in a world container when the backup
+    /// was taken. Unset for backups made before mserve copied containers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) used_world_container: Option<bool>,
 }
 
 fn backup_metadata_path(backup_directory: &Path) -> PathBuf {

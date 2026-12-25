@@ -267,7 +267,6 @@ pub(in crate::app) fn world_folders_in(directory: &Path) -> Vec<PathBuf> {
 
 pub(in crate::app) fn list_worlds(directory: &Path) -> Vec<ScannedWorld> {
     let mut worlds = vec![];
-    let backup_sources = world_folders_in(directory);
     let read =
         |dir: PathBuf, activated: bool, use_detection: bool, into: &mut Vec<ScannedWorld>| {
             read_dir_items(&dir, activated, into, |path, name, activated| {
@@ -281,7 +280,6 @@ pub(in crate::app) fn list_worlds(directory: &Path) -> Vec<ScannedWorld> {
                     name: Some(name.to_string()),
                     file: name.to_string(),
                     path: path.to_string_lossy().into_owned(),
-                    backed_up: backup_sources.iter().any(|source| path.starts_with(source)),
                     size: Some(path_size_bytes(path)),
                     activated,
                     added_at: fs::metadata(path).ok().as_ref().and_then(added_at_millis),
@@ -472,28 +470,10 @@ mod tests {
         let worlds = list_worlds(dir.path());
         let found: Vec<_> = worlds
             .iter()
-            .map(|world| (world.file.as_str(), world.activated, world.backed_up))
+            .map(|world| (world.file.as_str(), world.activated))
             .collect();
 
-        assert_eq!(found, [("old", false, false), ("survival", true, false)]);
+        assert_eq!(found, [("old", false), ("survival", true)]);
         assert_eq!(PathBuf::from(&worlds[1].path), live);
-    }
-
-    #[test]
-    fn worlds_a_backup_copies_are_marked() {
-        // BUG-047: in the root, or in a container the backup takes as a world.
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(dir.path().join("world").join("world")).unwrap();
-        write_server(dir.path(), "paper", "1.21.4", &[]);
-        assert!(list_worlds(dir.path())[0].backed_up);
-
-        write_server(dir.path(), "paper", "1.21.4", &["--universe", "world"]);
-        let worlds = list_worlds(dir.path());
-        assert_eq!(worlds.len(), 1);
-        assert_eq!(
-            PathBuf::from(&worlds[0].path),
-            dir.path().join("world").join("world")
-        );
-        assert!(worlds[0].backed_up);
     }
 }
