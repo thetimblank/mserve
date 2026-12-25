@@ -45,6 +45,7 @@
 		"yaml": "^2.8.3"
 	},
 	"devDependencies": {
+		"@sentry/vite-plugin": "^11.29.0",
 		"@tauri-apps/cli": "^2.10.0",
 		"@testing-library/jest-dom": "^6.6.3",
 		"@testing-library/react": "^16.1.0",
