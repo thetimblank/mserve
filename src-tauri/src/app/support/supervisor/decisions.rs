@@ -21,7 +21,7 @@ pub(super) fn terminal_state(
 }
 
 /// Pure decision: does an exit earn the on-close backup? A boot failure has
-/// nothing new to save, and a force-kill (by the user or the stop-grace
+/// nothing new to save, and a force-kill (by the user or the stop-limit
 /// escalation) cut the save off, whether the exit ends the runtime or parks it
 /// in sleep.
 pub(super) fn backs_up_on_close(ever_online: bool, force_killed: bool) -> bool {

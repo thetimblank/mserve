@@ -82,7 +82,7 @@ export const useNetworkOrchestration = (network: ManagedNetwork | null, servers:
 				throw new Error(`${server.name} failed to stop.`);
 			}
 			if (!(await waitForServerStopped(server))) {
-				throw new Error(`${server.name} didn't stop within 30 seconds.`);
+				throw new Error(`${server.name} is still running. Check its console.`);
 			}
 		},
 		[context],

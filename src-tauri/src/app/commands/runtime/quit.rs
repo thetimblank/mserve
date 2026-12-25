@@ -11,8 +11,8 @@ use super::force_kill::kill_owned_servers;
 use super::reservation::is_start_reservation;
 use super::stop::stop_server_blocking;
 use crate::app::support::{
-    is_force_quit_requested, mark_quitting, pending_run_ends, server_key, servers_being_restored,
-    servers_with_backup_tasks,
+    STOP_LIMIT, is_force_quit_requested, mark_quitting, pending_run_ends, server_key,
+    servers_being_restored, servers_with_backup_tasks,
 };
 use crate::app::{LifecycleState, RuntimeState};
 use serde::Serialize;
@@ -20,10 +20,6 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use tauri::Manager;
 
-/// How long the servers get to save and stop. Big modpacks can need a minute or
-/// two, so this is only a backstop for one that hangs: nobody has to sit it out,
-/// because the quit can be forced at any time.
-const STOP_LIMIT: Duration = Duration::from_secs(5 * 60);
 /// How long the supervisors get to see the servers a quit killed as gone.
 const KILL_SETTLE: Duration = Duration::from_secs(10);
 /// A server still up this long after being asked is asked again: the command can
@@ -94,7 +90,6 @@ fn survey(
                 stopping.push(runtime.directory.clone());
             }
         } else if runtime.child.is_some() || is_start_reservation(runtime) {
-            runtime.quit_stop = true;
             if asked
                 .get(&runtime.generation)
                 .is_none_or(|at| at.elapsed() >= ask_again)

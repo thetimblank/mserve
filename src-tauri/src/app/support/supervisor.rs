@@ -38,7 +38,8 @@ use tauri::Emitter;
 
 use decisions::{next_state, should_sleep};
 pub(in crate::app) use events::*;
-use run_end::{Phase1, enter_sleep, finish_exit, read_runtime};
+pub(in crate::app) use run_end::STOP_LIMIT;
+use run_end::{Phase1, SLOW_STOP_LINE, StopLimits, enter_sleep, finish_exit, read_runtime};
 
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
@@ -87,7 +88,7 @@ pub(in crate::app) fn spawn_supervisor(
                     return;
                 };
 
-                let phase = read_runtime(&mut guard, &key, generation);
+                let phase = read_runtime(&mut guard, &key, generation, &StopLimits::DEFAULT);
                 // On record until this thread is done with the run, so a quit
                 // waits for what follows (the on-close backup among it).
                 let directory = match &phase {
@@ -111,6 +112,9 @@ pub(in crate::app) fn spawn_supervisor(
                 }
                 Phase1::Continue(snapshot) => snapshot,
             };
+            if snapshot.slow_stop {
+                emit_system_line(&app, &snapshot.directory, SLOW_STOP_LINE);
+            }
 
             // Phase 2: slow work without the lock — probe + sample. Behind the
             // wake relay that is the server's internal port, not the relay's.

@@ -5,9 +5,12 @@ use super::reservation::{ADOPTED_SERVER_ERROR, is_adopted, is_start_reservation}
 use super::start::start_server_internal;
 use crate::app::commands::run_blocking;
 use crate::app::support::{
-    emit_system_line, offline_state_event, playit, server_key, state_event, stop_request,
+    STOP_LIMIT, emit_system_line, offline_state_event, playit, server_key, state_event,
+    stop_request,
 };
 use crate::app::{LifecycleState, RuntimeState, ServerRuntime, ServerRuntimeStateEvent};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, State};
 
@@ -36,7 +39,7 @@ pub(in crate::app) fn emit_offline(app: &tauri::AppHandle, event: ServerRuntimeS
 /// (offline/crashed) runtimes are left as-is so their state isn't resurrected.
 /// A stop overrides a pending sleep request, so the exit lands Offline instead
 /// of parking in Sleeping (use `mark_sleeping` to stop into sleep). Repeated
-/// requests keep the first one's grace period.
+/// requests don't restart the stop limit.
 pub(super) fn mark_stopping(runtime: &mut ServerRuntime) {
     runtime.sleep_requested = false;
     runtime.stop_requested = true;
@@ -272,6 +275,32 @@ pub(in crate::app) fn restart_server_from_backend(
     )
 }
 
+/// How long a restart waits for the old process. The supervisor force kills it
+/// at [`STOP_LIMIT`], so this only runs out if that didn't work.
+const RESTART_WAIT: Duration = STOP_LIMIT.saturating_add(Duration::from_secs(30));
+
+/// Waits until the run being restarted has no process left, or `give_up_after`
+/// has passed (the start then refuses, so two JVMs never share a world). False
+/// when Force Kill called the restart off.
+fn wait_for_stopped_run(
+    processes: &Processes,
+    key: &str,
+    cancelled: &AtomicBool,
+    give_up_after: Duration,
+) -> bool {
+    let started = Instant::now();
+    loop {
+        let done = match processes.lock() {
+            Ok(guard) => guard.get(key).is_none_or(|rt| rt.child.is_none()),
+            Err(_) => true,
+        };
+        if done || started.elapsed() >= give_up_after {
+            return !cancelled.load(Ordering::Relaxed);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 fn restart_server_blocking(
     directory: String,
     java_executable: Option<String>,
@@ -280,6 +309,7 @@ fn restart_server_blocking(
 ) -> Result<String, String> {
     let key = server_key(&directory);
 
+    let cancelled = Arc::new(AtomicBool::new(false));
     let stopping = {
         let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
         match guard.get_mut(&key) {
@@ -287,6 +317,11 @@ fn restart_server_blocking(
                 return Err(ADOPTED_SERVER_ERROR.to_string());
             }
             Some(runtime) if runtime.child.is_some() => {
+                // One restart waits at a time.
+                if runtime.restart_cancel.is_some() {
+                    return Ok("Restarting server.".to_string());
+                }
+                runtime.restart_cancel = Some(cancelled.clone());
                 mark_stopping(runtime);
                 Some((state_event(runtime), stop_request(runtime)))
             }
@@ -300,18 +335,11 @@ fn restart_server_blocking(
         }
     }
 
-    // Wait for the old process to exit (supervisor escalates to a kill at grace),
-    // then start fresh, off the command thread.
+    // Wait for the old process to exit, then start fresh, off the command thread.
     std::thread::spawn(move || {
-        for _ in 0..200 {
-            let done = match processes.lock() {
-                Ok(guard) => guard.get(&key).is_none_or(|rt| rt.child.is_none()),
-                Err(_) => true,
-            };
-            if done {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(200));
+        if !wait_for_stopped_run(&processes, &key, &cancelled, RESTART_WAIT) {
+            emit_system_line(&app, &directory, "Force Kill called off the restart.");
+            return;
         }
         if let Err(err) =
             start_server_internal(directory.clone(), java_executable, processes, app.clone())
@@ -321,4 +349,50 @@ fn restart_server_blocking(
     });
 
     Ok("Restarting server.".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_support::runtime_with_exited_child;
+    use super::*;
+    use std::sync::Mutex;
+
+    /// A run whose process the supervisor hasn't let go of yet.
+    fn running() -> Processes {
+        Arc::new(Mutex::new(
+            [("a".to_string(), runtime_with_exited_child())]
+                .into_iter()
+                .collect(),
+        ))
+    }
+
+    #[test]
+    fn a_restart_waits_until_the_old_process_is_gone() {
+        let processes = running();
+        let supervisor = std::thread::spawn({
+            let processes = processes.clone();
+            move || {
+                std::thread::sleep(Duration::from_millis(600));
+                processes.lock().unwrap().remove("a");
+            }
+        });
+        let started = Instant::now();
+
+        let start = wait_for_stopped_run(&processes, "a", &AtomicBool::new(false), RESTART_WAIT);
+
+        assert!(start);
+        assert!(started.elapsed() >= Duration::from_millis(600));
+        assert!(RESTART_WAIT > STOP_LIMIT);
+        supervisor.join().unwrap();
+    }
+
+    #[test]
+    fn a_restart_called_off_by_force_kill_does_not_start() {
+        let processes = running();
+        processes.lock().unwrap().remove("a");
+
+        let start = wait_for_stopped_run(&processes, "a", &AtomicBool::new(true), RESTART_WAIT);
+
+        assert!(!start);
+    }
 }

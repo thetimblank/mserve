@@ -238,8 +238,11 @@ struct RuntimeState { processes: Arc<Mutex<HashMap<String, ServerRuntime>>> }
 - **supervisor** (`support/supervisor.rs`): one thread per started/adopted server.
   Owns lifecycle — watches the child for exit, probes the TCP port to flip
   `starting → online`, drives telemetry sampling cadence (~1s starting, ~5s online),
-  and emits `server-runtime-state` + `server-telemetry`. Graceful stop waits ~10s
-  before force-kill (a quit keeps its own, longer limit). It also triggers the automatic backups: on start (starting →
+  and emits `server-runtime-state` + `server-telemetry`. A stop (button,
+  restart, sleep, console, schedule, quit) gets `STOP_LIMIT` (5 minutes) before
+  force-kill, with a `system` line after 30s; Force Kill works meanwhile and
+  calls off a waiting restart. Anything that waits for a stop must outlast that
+  limit. It also triggers the automatic backups: on start (starting →
   online), on close (after a graceful stop, crash or sleep, never a force-kill)
   and on an interval while online, reading the modes from mserve.json each time.
   Once a run is online it starts the run's Toybox scheduler (`toybox_scheduler.rs`).
