@@ -63,6 +63,16 @@ describe('Settings legal pages', () => {
 		expect(link).toHaveAttribute('target', '_blank');
 	});
 
+	it('lists the third-party licenses and shows a text once opened', async () => {
+		renderSettings('#licenses');
+		const name = await screen.findByText(/playit-agent-core/);
+		expect(screen.queryByText(/Developed Methods LLC/)).not.toBeInTheDocument();
+		const details = name.closest('details')!;
+		details.open = true;
+		fireEvent(details, new Event('toggle'));
+		expect(screen.getByText(/Developed Methods LLC/)).toBeInTheDocument();
+	});
+
 	it('leads from the error report setting to the privacy policy', () => {
 		renderSettings('#data');
 		fireEvent.click(screen.getByRole('link', { name: 'Privacy Policy' }));

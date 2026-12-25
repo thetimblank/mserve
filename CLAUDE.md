@@ -77,6 +77,10 @@ the **run-debug** skill.
   date), which Settings bundles with [TERMS.md](TERMS.md) (`lib/legal-documents.ts`).
   `lib/legal-documents.test.ts` fails on a host the policy doesn't cover, but CI and the
   pre-push hook skip it when only `src-tauri/` or `.md` files changed: run it yourself then.
+- **A dependency change must regenerate `src/lib/third-party-licenses.json`** with
+  `node scripts/third-party-licenses.mjs`. Work copied in without a package (a font, a
+  component) goes in that script's `EXTRAS`. The repo itself is under
+  [PolyForm Noncommercial](LICENSE.md), so nothing under the GPL can be bundled.
 - **IPC contract:** every `#[tauri::command]` returns `Result<T, String>` (errors
   become plain strings on the JS side). Structs crossing the boundary use
   `#[serde(rename_all = "camelCase")]`, so Rust `snake_case` fields arrive as

@@ -14,7 +14,7 @@ updating, so write what a server owner notices, in plain words.
 - Velocity and BungeeCord proxies have a Network tab: add, remove and order the servers behind them, and MSERVE sets up their configs.
 - Ban a player's IP address, and get asked to whitelist someone who tried to join.
 - MSERVE checks for updates on its own and shows you what changed.
-- Terms of Service and a Privacy Policy in Settings, which list what MSERVE stores, what it sends and what you can turn off.
+- Terms of Service, a Privacy Policy and third-party licenses in Settings. The policy lists what MSERVE stores, what it sends and what you can turn off.
 
 ### Improved
 

@@ -8,6 +8,12 @@ mserve is not an official Minecraft product. It is not approved by or associated
 
 [Privacy Policy](PRIVACY.md) · [Terms of Service](TERMS.md) (also in the app, under Settings)
 
+## License
+
+The code is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md): use, change and share it for any noncommercial purpose, and keep the license and its copyright notice with it. Selling mserve or a changed version of it is not allowed. You can use the official releases for any server you run, see the [Terms of Service](TERMS.md).
+
+Work by others in this repository keeps its own license, for example the fonts in `src/lib/fonts` and the background effect in `src/components/dark-veil-effect.tsx`. The app lists these and every bundled library under Settings > Third-party licenses. That list is `src/lib/third-party-licenses.json`: run `node scripts/third-party-licenses.mjs` after changing a dependency.
+
 ## Recommended IDE Setup
 
 - [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)

@@ -25,7 +25,11 @@ The [Privacy Policy](PRIVACY.md) explains what data mserve handles.
 
 You may download, install and use the official releases of mserve, free of charge, to run and manage servers.
 
-The source code is public on GitHub, but it currently comes without an open-source license. These terms do not give you a right to copy, change or redistribute the app or its code. You keep any rights that the law or GitHub's own terms give you. Parts of mserve made by others stay under their own licenses.
+You may do that for any server, also one that earns money, as long as the Minecraft rules allow it.
+
+The source code is public on GitHub under the [PolyForm Noncommercial License](https://github.com/thetimblank/mserve/blob/main/LICENSE.md). You may use, change and share the code for any noncommercial purpose, if you pass on that license and its copyright notice. You may not use the code to make money, for example by selling mserve or a changed version of it. For what you do with the code, that license applies. For using our official releases, these terms do.
+
+Parts of mserve made by others, such as libraries and fonts, stay under their own licenses. They are listed in Settings > Third-party licenses.
 
 What you make with mserve, such as your worlds and settings, is not ours. We claim no rights to it.
 
