@@ -7,7 +7,7 @@ import { AddressRow } from '@/components/help/help-connection-addresses';
 import { Button } from '@/components/ui/button';
 import { useServers } from '@/data/servers';
 import { useUser } from '@/data/user';
-import { usePublicIp } from '@/hooks/use-ip-address';
+import { missingPublicIpText, usePublicIp } from '@/hooks/use-ip-address';
 import { cn } from '@/lib/utils';
 import { SetupBullets, SetupCallout } from './setup-callout';
 import { DEFAULT_MINECRAFT_PORT } from './setup-steps';
@@ -141,7 +141,7 @@ export default function SlideFriendTest() {
 						<Circle className='mt-0.5 size-5 shrink-0 text-muted-foreground' />
 						<div className='w-full space-y-2'>
 							<p className='font-medium'>They add this address in Multiplayer</p>
-							<AddressRow label='Public' value={address} />
+							<AddressRow label='Public' value={address} missingText={missingPublicIpText()} />
 							<p className='text-sm text-muted-foreground'>
 								Wait about 30 seconds, then press Refresh. If the server shows up with its MOTD and ping
 								bars, it works.

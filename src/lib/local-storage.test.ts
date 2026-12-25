@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { AUTO_REPORTS_STORAGE_KEY, clearAppStorage, THEME_STORAGE_KEY } from './local-storage';
+import { AUTO_REPORTS_STORAGE_KEY, clearAppStorage, PUBLIC_IP_LOOKUP_STORAGE_KEY, THEME_STORAGE_KEY } from './local-storage';
 
 describe('clearAppStorage', () => {
 	afterEach(() => localStorage.clear());
@@ -13,11 +13,11 @@ describe('clearAppStorage', () => {
 		expect(Object.keys(localStorage)).toEqual(['other']);
 	});
 
-	it('leaves error reports off for someone who turned them off', () => {
+	it.each([AUTO_REPORTS_STORAGE_KEY, PUBLIC_IP_LOOKUP_STORAGE_KEY])('leaves %s off once turned off', (key) => {
 		localStorage.setItem('mserve.user.v1', '{}');
-		localStorage.setItem(AUTO_REPORTS_STORAGE_KEY, 'false');
+		localStorage.setItem(key, 'false');
 		clearAppStorage();
-		expect(Object.keys(localStorage)).toEqual([AUTO_REPORTS_STORAGE_KEY]);
-		expect(localStorage.getItem(AUTO_REPORTS_STORAGE_KEY)).toBe('false');
+		expect(Object.keys(localStorage)).toEqual([key]);
+		expect(localStorage.getItem(key)).toBe('false');
 	});
 });

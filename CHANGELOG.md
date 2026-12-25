@@ -15,6 +15,7 @@ updating, so write what a server owner notices, in plain words.
 - Ban a player's IP address, and get asked to whitelist someone who tried to join.
 - MSERVE checks for updates on its own and shows you what changed.
 - Terms of Service, a Privacy Policy and third-party licenses in Settings. The policy lists what MSERVE stores, what it sends and what you can turn off.
+- A switch in Settings to stop MSERVE from looking up your public IP address.
 
 ### Improved
 

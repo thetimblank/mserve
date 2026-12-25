@@ -12,6 +12,7 @@ import { examplePaths } from '@/lib/platform';
 import { getDefaultExportDir } from '@/lib/export-folder';
 import { getErrorMessage } from '@/lib/utils';
 import { isAutoReportingEnabled, isReportingAvailable, setAutoReportingEnabled } from '@/lib/sentry';
+import { isPublicIpLookupEnabled, setPublicIpLookupEnabled } from '@/hooks/use-ip-address';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
 	AlertDialog,
@@ -35,12 +36,17 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 	const { user, updateUserField } = useUser();
 	const [serversRootPath, setServersRootPath] = React.useState(user.servers_root_path);
 	const [defaultServersRootPath, setDefaultServersRootPath] = React.useState('');
-	// Read from storage on every render. "Clear all data" keeps reports off if they were.
+	// Read from storage on every render. "Clear all data" keeps these switches off if they were.
 	const [, rerender] = React.useReducer((count: number) => count + 1, 0);
 	const sendsErrorReports = isReportingAvailable && isAutoReportingEnabled();
 
 	const handleErrorReportsChange = (checked: boolean | 'indeterminate') => {
 		setAutoReportingEnabled(checked === true);
+		rerender();
+	};
+
+	const handlePublicIpLookupChange = (checked: boolean | 'indeterminate') => {
+		setPublicIpLookupEnabled(checked === true);
 		rerender();
 	};
 
@@ -230,10 +236,30 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 			/>
 
 			<SettingsRow
+				title='Look up my public IP address'
+				htmlFor='settings-public-ip-lookup'
+				description={
+					<>
+						mserve asks the website ipify.org for the address your friends join with, and shows it on a
+						server&apos;s Overview, in the help and in the hosting guide. If you turn this off, mserve
+						won&apos;t show your public IP address. You&apos;ll have to look it up yourself to share it with
+						friends or finish the hosting guide. Servers, tunnels and port forwarding keep working.
+					</>
+				}
+				control={
+					<Checkbox
+						id='settings-public-ip-lookup'
+						checked={isPublicIpLookupEnabled()}
+						onCheckedChange={handlePublicIpLookupChange}
+					/>
+				}
+			/>
+
+			<SettingsRow
 				title='Clear all data'
 				description={
 					canClearAllData
-						? 'Remove every server and network from mserve and restore all settings to their defaults. Error reports you turned off stay off. Server files on disk are not deleted.'
+						? 'Remove every server and network from mserve and restore all settings to their defaults. Error reports and the public IP lookup stay off if you turned them off. Server files on disk are not deleted.'
 						: 'Stop every server before clearing all data.'
 				}
 				control={
