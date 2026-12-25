@@ -5,6 +5,7 @@ mod content_types;
 pub mod e2e_support;
 mod provider_types;
 mod runtime_types;
+mod session_end;
 mod support;
 mod update_rescue;
 mod window;
@@ -50,6 +51,9 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(err) = setup_tray(app.handle()) {
         eprintln!("[Tray] Failed to create tray icon: {err}");
     }
+
+    // After the tray: it watches the windows that exist by now.
+    session_end::install(app.handle());
 
     // Updates itself if this release's frontend never boots (release builds only).
     update_rescue::spawn(app.handle().clone());

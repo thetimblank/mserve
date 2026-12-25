@@ -68,6 +68,28 @@ trait QuitHost {
     fn report(&self, progress: &QuitProgress);
 }
 
+/// Whether ending mserve now would lose something: a server it owns that hasn't
+/// exited, or a backup, restore or run end still going. A Windows shutdown waits
+/// for a quit when so (`app/session_end.rs`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(in crate::app) fn has_work_to_save(processes: &Processes) -> bool {
+    let mut busy = servers_with_backup_tasks();
+    busy.extend(servers_being_restored());
+    !busy.is_empty() || has_servers_to_stop(processes)
+}
+
+fn has_servers_to_stop(processes: &Processes) -> bool {
+    let Ok(guard) = processes.lock() else {
+        return false;
+    };
+    !pending_run_ends(processes).is_empty()
+        || guard.values().any(|runtime| {
+            runtime.child.is_some()
+                || is_start_reservation(runtime)
+                || runtime.state == LifecycleState::Sleeping
+        })
+}
+
 /// The servers to ask to stop now, all the ones still up, and the run ends still
 /// being finished. `asked` holds when each run was last asked.
 fn survey(

@@ -109,6 +109,11 @@ the **run-debug** skill.
   A Windows update install downloads first, then runs the same stop
   (`stop_servers_for_update`) before installing, since the installer ends mserve;
   `resume_after_failed_update` lifts it when the install fails.
+  A session ending runs the same quit without a dialog (`app/session_end.rs`):
+  Windows is told yes at `WM_QUERYENDSESSION` (so a shutdown another app cancels
+  stops nothing) and is held at `WM_ENDSESSION` behind a block reason until mserve
+  exits; canceling there leaves the quit running. On Linux, SIGTERM, SIGINT and
+  SIGHUP start it (a second SIGINT kills at once).
   Adopted servers are left running. A backup cut off by a force quit or a crash
   keeps its `.mserve-backup-incomplete` marker: never listed, removed by the next.
 - **Automatic backups run in the backend:** the supervisor triggers the
