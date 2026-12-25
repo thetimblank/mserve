@@ -35,7 +35,7 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 	const { user, updateUserField } = useUser();
 	const [serversRootPath, setServersRootPath] = React.useState(user.servers_root_path);
 	const [defaultServersRootPath, setDefaultServersRootPath] = React.useState('');
-	// Read from storage on every render, so "Clear all data" shows its reset too.
+	// Read from storage on every render. "Clear all data" keeps reports off if they were.
 	const [, rerender] = React.useReducer((count: number) => count + 1, 0);
 	const sendsErrorReports = isReportingAvailable && isAutoReportingEnabled();
 
@@ -233,7 +233,7 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 				title='Clear all data'
 				description={
 					canClearAllData
-						? 'Remove every server and network from mserve and restore all settings to their defaults. Server files on disk are not deleted.'
+						? 'Remove every server and network from mserve and restore all settings to their defaults. Error reports you turned off stay off. Server files on disk are not deleted.'
 						: 'Stop every server before clearing all data.'
 				}
 				control={

@@ -1,6 +1,6 @@
 import * as Sentry from '@sentry/react';
 import { version } from '../../package.json';
-import { readStoredJson, writeStoredString } from './local-storage';
+import { AUTO_REPORTS_STORAGE_KEY, readStoredJson, writeStoredString } from './local-storage';
 import { isWindows } from './platform';
 
 // Sentry is opt-in via a build-time env var. A DSN is safe to embed in the
@@ -17,8 +17,6 @@ export const APP_VERSION = version;
 export const PLATFORM = isWindows ? 'Windows' : navigator.userAgent.includes('Mac') ? 'macOS' : 'Linux';
 
 /** Read on every error, so the switch takes effect at once and before any React store loads. */
-export const AUTO_REPORTS_STORAGE_KEY = 'mserve.errorReports.v1';
-
 export const isAutoReportingEnabled = (): boolean => readStoredJson(AUTO_REPORTS_STORAGE_KEY) !== false;
 
 export const setAutoReportingEnabled = (enabled: boolean): void =>
