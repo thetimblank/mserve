@@ -21,6 +21,8 @@ type AppCloseRequestedPayload = {
 
 /** What the backend's quit is still waiting for, as server directories. */
 type AppQuitProgress = {
+	/** The servers are stopping so that an update can be installed. */
+	forUpdate?: boolean;
 	stopping: string[];
 	finishing: string[];
 };
@@ -79,6 +81,12 @@ export const CloseWarningDialog: React.FC = () => {
 		});
 		// Also sent to a window reopened from the tray while mserve is closing.
 		subscribe<AppQuitProgress>('app-quit-progress', setProgress);
+		// The update didn't install: mserve carries on.
+		subscribe<null>('app-quit-cancelled', () => {
+			setProgress(null);
+			setCanForce(false);
+			setIsForcing(false);
+		});
 
 		return () => {
 			active = false;
@@ -103,6 +111,7 @@ export const CloseWarningDialog: React.FC = () => {
 		invoke('force_quit').catch(() => setIsForcing(false));
 	};
 
+	const forUpdate = progress?.forUpdate ?? false;
 	const plural = (warnAbout?.length ?? 0) !== 1;
 	const rows = progress
 		? [
@@ -110,6 +119,17 @@ export const CloseWarningDialog: React.FC = () => {
 				...progress.finishing.map((directory) => ({ directory, status: 'Finishing a backup or restore' })),
 			]
 		: (warnAbout ?? []).map((directory) => ({ directory, status: null }));
+	const installing = forUpdate && rows.length === 0;
+
+	let quittingTitle = 'Closing MSERVE';
+	let quittingText =
+		'MSERVE closes by itself once your servers have saved and stopped. A server that is still running after 5 minutes is force quit.';
+	if (forUpdate) {
+		quittingTitle = 'Installing the update';
+		quittingText = installing
+			? 'Your servers have stopped. MSERVE closes while the update installs.'
+			: 'The update installs once your servers have saved and stopped. A server that is still running after 5 minutes is force quit.';
+	}
 
 	return (
 		<AlertDialog
@@ -125,7 +145,7 @@ export const CloseWarningDialog: React.FC = () => {
 				<AlertDialogHeader>
 					<AlertDialogTitle className='flex items-center gap-2'>
 						{isQuitting ? (
-							'Closing MSERVE'
+							quittingTitle
 						) : (
 							<>
 								<TriangleAlert className='w-5 h-5 text-amber-500 shrink-0' />
@@ -135,7 +155,7 @@ export const CloseWarningDialog: React.FC = () => {
 					</AlertDialogTitle>
 					<AlertDialogDescription>
 						{isQuitting
-							? 'MSERVE closes by itself once your servers have saved and stopped. A server that is still running after 5 minutes is force quit.'
+							? quittingText
 							: `MSERVE will stop your running server${plural ? 's' : ''} so the world and player data are saved, then close. Players will be disconnected.`}
 					</AlertDialogDescription>
 				</AlertDialogHeader>
@@ -156,11 +176,11 @@ export const CloseWarningDialog: React.FC = () => {
 					</ul>
 				)}
 
-				{isQuitting ? (
+				{installing ? null : isQuitting ? (
 					<AlertDialogFooter className='sm:items-center sm:justify-between'>
 						<p className='text-sm text-muted-foreground'>Forcing it loses unsaved progress.</p>
 						<Button variant='destructive' onClick={handleForceQuit} disabled={!canForce || isForcing}>
-							Force quit now
+							{forUpdate ? 'Force stop now' : 'Force quit now'}
 						</Button>
 					</AlertDialogFooter>
 				) : (

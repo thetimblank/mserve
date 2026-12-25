@@ -13,9 +13,21 @@ type ProcessesRef = Weak<Mutex<HashMap<String, ServerRuntime>>>;
 pub(in crate::app) const QUITTING_ERROR: &str =
     "MSERVE is closing, so it can't do that now. Try again after reopening it.";
 
+/// Why the servers are being stopped.
+#[derive(Clone, Copy, PartialEq)]
+enum Purpose {
+    /// mserve exits once they have stopped.
+    Exit,
+    /// An update is installed once they have stopped.
+    StoppingForUpdate,
+    /// They have stopped and the installer is about to run.
+    InstallingUpdate,
+}
+
 struct Quit {
     processes: ProcessesRef,
     force: bool,
+    purpose: Purpose,
 }
 
 static QUITS: Mutex<Vec<Quit>> = Mutex::new(Vec::new());
@@ -31,6 +43,16 @@ fn is_map(held: &ProcessesRef, processes: &Processes) -> bool {
 /// Marks the app as quitting: from here on nothing starts a server. False when
 /// it already was.
 pub(in crate::app) fn mark_quitting(processes: &Processes) -> bool {
+    mark(processes, Purpose::Exit)
+}
+
+/// The same for an update install, which carries on in the running app. False
+/// when a quit is already under way.
+pub(in crate::app) fn mark_stopping_for_update(processes: &Processes) -> bool {
+    mark(processes, Purpose::StoppingForUpdate)
+}
+
+fn mark(processes: &Processes, purpose: Purpose) -> bool {
     let mut quits = quits();
     if quits.iter().any(|quit| is_map(&quit.processes, processes)) {
         return false;
@@ -38,8 +60,52 @@ pub(in crate::app) fn mark_quitting(processes: &Processes) -> bool {
     quits.push(Quit {
         processes: Arc::downgrade(processes),
         force: false,
+        purpose,
     });
     true
+}
+
+fn change<T>(processes: &Processes, apply: impl FnOnce(&mut Quit) -> T) -> Option<T> {
+    quits()
+        .iter_mut()
+        .find(|quit| is_map(&quit.processes, processes))
+        .map(apply)
+}
+
+/// mserve was asked to close while stopping for an update: exit once the
+/// servers have stopped, and install nothing.
+pub(in crate::app) fn exit_instead_of_updating(processes: &Processes) {
+    change(processes, |quit| {
+        if quit.purpose == Purpose::StoppingForUpdate {
+            quit.purpose = Purpose::Exit;
+        }
+    });
+}
+
+pub(in crate::app) fn is_stopping_for_update(processes: &Processes) -> bool {
+    change(processes, |quit| quit.purpose == Purpose::StoppingForUpdate) == Some(true)
+}
+
+/// The servers have stopped for an update. False when mserve is to exit instead.
+pub(in crate::app) fn start_installing_update(processes: &Processes) -> bool {
+    change(processes, |quit| {
+        let install = quit.purpose == Purpose::StoppingForUpdate;
+        if install {
+            quit.purpose = Purpose::InstallingUpdate;
+        }
+        install
+    }) == Some(true)
+}
+
+/// The installer didn't run: servers can be started again. False when no update
+/// was being installed (a real quit is left alone).
+pub(in crate::app) fn end_update_quit(processes: &Processes) -> bool {
+    let mut quits = quits();
+    let before = quits.len();
+    quits.retain(|quit| {
+        quit.purpose != Purpose::InstallingUpdate || !is_map(&quit.processes, processes)
+    });
+    quits.len() != before
 }
 
 pub(in crate::app) fn is_quitting(processes: &Processes) -> bool {
@@ -59,12 +125,7 @@ pub(in crate::app) fn refuse_while_quitting(processes: &Processes) -> Result<(),
 
 /// Tells a quit in progress to stop waiting and kill what is left.
 pub(in crate::app) fn request_force_quit(processes: &Processes) {
-    if let Some(quit) = quits()
-        .iter_mut()
-        .find(|quit| is_map(&quit.processes, processes))
-    {
-        quit.force = true;
-    }
+    change(processes, |quit| quit.force = true);
 }
 
 pub(in crate::app) fn is_force_quit_requested(processes: &Processes) -> bool {

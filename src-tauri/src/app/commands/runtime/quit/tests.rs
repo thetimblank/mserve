@@ -4,8 +4,9 @@ use super::super::test_support::config;
 use super::*;
 use crate::app::ServerRuntime;
 use crate::app::support::{
-    RunEnd, isolate_in_own_process_group, refuse_while_quitting, request_force_quit, track_run_end,
-    try_claim_auto_backup,
+    RunEnd, end_update_quit, exit_instead_of_updating, isolate_in_own_process_group,
+    mark_stopping_for_update, refuse_while_quitting, request_force_quit, start_installing_update,
+    track_run_end, try_claim_auto_backup,
 };
 use std::collections::HashMap;
 use std::path::Path;
@@ -387,4 +388,41 @@ fn nothing_starts_once_a_quit_has_begun() {
 
     assert!(refuse_while_quitting(&quitting).is_err());
     assert!(refuse_while_quitting(&other).is_ok());
+}
+
+#[test]
+fn an_update_stops_the_servers_first_and_starts_work_again_if_it_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let processes = processes(vec![owned(dir.path(), obedient_child(dir.path()))]);
+    let supervisor = Supervisor::start(&processes, Duration::ZERO);
+    let host = FakeHost::new(&processes);
+    assert!(mark_stopping_for_update(&processes));
+
+    assert_eq!(run_quit(&processes, &host, &FAST), QuitEnd::Done);
+
+    assert!(supervisor.finish()[0].success);
+    assert!(
+        host.reports
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|report| report.for_update)
+    );
+    assert!(start_installing_update(&processes));
+    assert!(refuse_while_quitting(&processes).is_err());
+    assert!(end_update_quit(&processes));
+    assert!(refuse_while_quitting(&processes).is_ok());
+    assert!(mark_quitting(&processes), "a later quit works");
+}
+
+#[test]
+fn closing_while_stopping_for_an_update_exits_instead_of_installing() {
+    let processes = processes(vec![]);
+    assert!(mark_stopping_for_update(&processes));
+    assert!(!mark_quitting(&processes));
+    exit_instead_of_updating(&processes);
+
+    assert!(!start_installing_update(&processes));
+    assert!(!end_update_quit(&processes), "a real quit is not undone");
+    assert!(refuse_while_quitting(&processes).is_err());
 }

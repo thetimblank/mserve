@@ -210,7 +210,9 @@ pub fn run() {
             check_upnp,
             complete_startup,
             confirm_close,
-            force_quit
+            force_quit,
+            stop_servers_for_update,
+            resume_after_failed_update
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

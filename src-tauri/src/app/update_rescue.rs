@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use tauri_plugin_updater::UpdaterExt;
 
+use super::commands::{resume_after_failed_update, stop_for_update};
 use super::window::STARTUP_COMPLETED;
 
 /// The splash fallback in `setup_app` fires at 8 s, so a frontend that hasn't called
@@ -53,9 +54,18 @@ async fn install_newer_release(app: &tauri::AppHandle) -> Result<bool, String> {
         "[Updater] The interface never started, so installing {} as a rescue update",
         update.version
     );
-    update
-        .download_and_install(|_, _| {}, || {})
+    let bytes = update
+        .download(|_, _| {}, || {})
         .await
         .map_err(|err| err.to_string())?;
+    // The installer ends mserve: stop whatever is running first.
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || stop_for_update(&handle))
+        .await
+        .map_err(|err| err.to_string())??;
+    if let Err(err) = update.install(bytes) {
+        resume_after_failed_update(app.clone());
+        return Err(err.to_string());
+    }
     Ok(true)
 }

@@ -86,7 +86,7 @@ the **run-debug** skill.
   `stopping`, `crashed`, `running-external`, `sleeping` (process parked, port held
   by the wake listener). This — not console scraping — is the authoritative server
   status, set by the supervisor via TCP port probing and by the runtime commands.
-- **Backend → frontend events** (13 of them):
+- **Backend → frontend events** (14 of them):
   - `server-runtime-state` — lifecycle change (`support/supervisor.rs` + `supervisor/run_end.rs`, `commands/runtime/`, `support/sleep_listener.rs`)
   - `server-telemetry` — a metrics sample (`support/supervisor.rs`)
   - `server-output` — a stdout/stderr console line, or a `system` line explaining a backend action (`support/runtime_io.rs`)
@@ -97,7 +97,8 @@ the **run-debug** skill.
   - `playit-tunnel-state` — per-server tunnel status/address, plus playit's progress text while starting (`support/playit.rs`)
   - `server-upnp-state` — per-server UPnP router forward status/address (`support/upnp.rs`, driven by `commands/upnp.rs`)
   - `app-close-requested` — window close/tray quit, carrying the servers a quit would stop (`app/window.rs`)
-  - `app-quit-progress` — what a quit in progress is still waiting for (`commands/runtime/quit.rs`)
+  - `app-quit-progress` — what a quit (or an update's stop) is still waiting for (`commands/runtime/quit.rs`)
+  - `app-quit-cancelled` — an update didn't install, so mserve carries on (`app/window.rs`)
   - `server-backups-changed` — an automatic backup (on start, on close, interval, or a Toybox schedule's `scheduled`) finished or failed (`support/auto_backup.rs`)
   - `toybox-timer-state` — the Toybox countdowns running on a server, with their time left, on every start, end or cancel (`support/toybox_scheduler.rs`, `commands/toybox.rs`)
 - **Quitting stops servers, it doesn't kill them:** every normal quit goes through
@@ -105,6 +106,9 @@ the **run-debug** skill.
   button's stop at once, nothing can start (`support/quit_state.rs`), and mserve
   exits once they have saved and their backups and restores are done. Leftovers
   are force killed after 5 minutes, or at once by "Force quit" (dialog or tray).
+  A Windows update install downloads first, then runs the same stop
+  (`stop_servers_for_update`) before installing, since the installer ends mserve;
+  `resume_after_failed_update` lifts it when the install fails.
   Adopted servers are left running. A backup cut off by a force quit or a crash
   keeps its `.mserve-backup-incomplete` marker: never listed, removed by the next.
 - **Automatic backups run in the backend:** the supervisor triggers the
