@@ -1,6 +1,7 @@
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { FolderOpen, RotateCcw, Trash } from 'lucide-react';
 import * as React from 'react';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { SettingsRow, SettingsRows } from '@/components/settings/settings-row';
@@ -209,9 +210,14 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 				title='Send error reports automatically'
 				htmlFor='settings-send-error-reports'
 				description={
-					isReportingAvailable
-						? 'When the app hits an unexpected error, mserve sends it privately to the developer through Sentry: the error message and stack trace, the app version, your operating system and WebView version, and the pages and app commands used just before. Console output is not collected, home folder names are replaced with ~, but a message can still name a server folder. Reports you send from the Feedback page are not affected by this setting.'
-						: 'This build of mserve has no error reporting, so nothing is sent.'
+					<>
+						{isReportingAvailable
+							? 'When the app hits an unexpected error, mserve sends it privately to the developer through Sentry: the error message and stack trace, the app version, your operating system and WebView version, and the pages and app commands used just before. mserve removes the home folder names, IPv4 addresses and passwords it recognizes, but a message can still name a server or player. Reports you send from the Feedback page are not affected by this setting.'
+							: 'This build of mserve has no error reporting, so nothing is sent.'}{' '}
+						<Link to='/settings#privacy' className='font-medium text-foreground underline underline-offset-4'>
+							Privacy Policy
+						</Link>
+					</>
 				}
 				control={
 					<Checkbox
