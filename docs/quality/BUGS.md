@@ -968,7 +968,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - What happens: only IPv4 addresses are replaced before a report is sent.
 - Trigger: an error message that quotes an IPv6 address.
 - Suggested test: `redact` replaces `2001:db8::5` and leaves `::1`, times and Java class names alone.
-- Status: open
+- Status: fixed in feat/terms-privacy (#213; tests: the `redact` cases in src/lib/sentry.test.ts).
 
 ## BUG-121 [low] [confirmed] Error text is hard to read on dark surfaces
 - Where: src/index.css (`--destructive`), used as `text-destructive`
