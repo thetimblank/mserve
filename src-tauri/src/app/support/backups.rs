@@ -13,6 +13,7 @@ use std::fs;
 use std::io::{self};
 use std::path::{Path, PathBuf};
 
+use super::world_folders::ensure_container_reachable;
 pub(in crate::app) use file_ops::*;
 pub(in crate::app) use metadata::*;
 pub(in crate::app) use restore::*;
@@ -22,8 +23,8 @@ use sources::{
     pre_restore_source_paths, sources_size_bytes,
 };
 use worlds::{
-    NestedSource, backup_holds_worlds, current_world_container, ensure_container_reachable,
-    ensure_level_is_covered, nested_sources, path_in_backup, world_restore_plan,
+    NestedSource, backup_holds_worlds, current_world_container, ensure_level_is_covered,
+    nested_sources, path_in_backup, world_restore_plan,
 };
 
 /// Backups are pointless for proxy servers (no worlds, no meaningful state),

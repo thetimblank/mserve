@@ -60,7 +60,10 @@ a warning) and has reporting off. For local builds, put it in `.env.local` (see
 - **Privacy:** home folder names are replaced with `~`, and console output and element
   labels are never attached. See `src/lib/sentry.ts` before adding anything to an event,
   and keep [PRIVACY.md](PRIVACY.md) in step with it.
-- **Stack traces** name the minified bundle: no source maps are uploaded.
+- **Stack traces** are readable for released builds: the release workflow uploads the
+  source maps to Sentry and leaves them out of the app. It needs a Sentry organization
+  auth token in the `SENTRY_AUTH_TOKEN` repository secret; without it, or if the upload
+  fails, the release still builds and the run shows a warning. Local builds upload nothing.
 - **In the Sentry project:** the DSN only allows sending, but anyone can extract it, so
   keep a rate limit and spike protection on, and set up an alert for new feedback. Keep
   the rule that removes the IP address and location from stored events: the privacy

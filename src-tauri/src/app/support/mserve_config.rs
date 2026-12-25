@@ -220,25 +220,36 @@ pub(in crate::app) fn normalize_auto_backup(
     ))
 }
 
+/// Trims the flags and drops repeated ones. A flag and the value after it count
+/// as one, so two flags can have the same value. Mirrors `dedupeCustomFlags` in
+/// `src/lib/server-flags-service.ts`.
 pub(in crate::app) fn normalize_custom_flags(
     flags: impl IntoIterator<Item = String>,
 ) -> Vec<String> {
-    let mut output = Vec::new();
-
-    for flag in flags {
-        let trimmed = flag.trim();
-        if trimmed.is_empty() {
-            continue;
+    let mut entries = flags
+        .into_iter()
+        .map(|flag| flag.trim().to_string())
+        .filter(|flag| !flag.is_empty())
+        .peekable();
+    let mut groups: Vec<Vec<String>> = Vec::new();
+    while let Some(entry) = entries.next() {
+        let mut group = vec![entry];
+        if takes_separate_value(&group[0]) {
+            group.extend(entries.next_if(|next| !next.starts_with('-')));
         }
-
-        if output.iter().any(|existing: &String| existing == trimmed) {
-            continue;
+        if !groups.contains(&group) {
+            groups.push(group);
         }
-
-        output.push(trimmed.to_string());
     }
+    groups.concat()
+}
 
-    output
+/// Whether the entry after this flag can be its value (`--world`, `lobby`).
+fn takes_separate_value(flag: &str) -> bool {
+    flag.starts_with('-')
+        && !flag.starts_with("-X")
+        && !flag.starts_with("-D")
+        && !flag.contains(|c: char| c == '=' || c.is_whitespace())
 }
 
 pub(in crate::app) fn sanitize_custom_flags(raw: Option<&serde_json::Value>) -> Vec<String> {
@@ -318,6 +329,39 @@ mod tests {
             normalized,
             vec!["--nogui".to_string(), "--world-dir worlds/main".to_string()]
         );
+    }
+
+    #[test]
+    fn normalize_custom_flags_keeps_a_value_two_flags_share() {
+        // BUG-096
+        let normalized = |flags: &[&str]| {
+            normalize_custom_flags(flags.iter().map(ToString::to_string)).join(" ")
+        };
+        for (flags, expected) in [
+            (
+                &["--universe", "worlds", "--world", "worlds"][..],
+                "--universe worlds --world worlds",
+            ),
+            // The same flag with another value is the server's to judge.
+            (
+                &["--add-opens", "a=b", "--add-opens", "c=d"],
+                "--add-opens a=b --add-opens c=d",
+            ),
+            (
+                &["--world", "lobby", "--nogui", "--world", "lobby"],
+                "--world lobby --nogui",
+            ),
+            (
+                &["-XX:+UseG1GC", "nogui", "-XX:+UseG1GC", "nogui"],
+                "-XX:+UseG1GC nogui",
+            ),
+            (
+                &["--nogui", "--port", "25570", "--nogui"],
+                "--nogui --port 25570",
+            ),
+        ] {
+            assert_eq!(normalized(flags), expected);
+        }
     }
 
     #[test]

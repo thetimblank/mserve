@@ -5,8 +5,9 @@ use super::world_zip::world_zip_plan;
 use super::{has_zip_extension, remove_path};
 use crate::app::commands::run_blocking;
 use crate::app::support::{
-    copy_dir_filtered, extract_zip_to_directory, forget_content_meta, is_simple_relative_name,
-    item_roots, launch_level_name, level_name, nested_level_folders, subfolder_worlds,
+    copy_dir_filtered, ensure_item_root_reachable, extract_zip_to_directory, forget_content_meta,
+    is_simple_relative_name, item_roots, launch_level_name, level_name, nested_level_folders,
+    subfolder_worlds,
 };
 use crate::app::{UploadItemPayload, UploadPreview};
 use std::collections::BTreeSet;
@@ -49,6 +50,7 @@ fn resolve_upload(payload: &UploadItemPayload) -> Result<UploadTarget, String> {
 
     let item_type = payload.item_type.as_str();
     let (target_root, _) = item_roots(&server_directory, item_type)?;
+    ensure_item_root_reachable(&server_directory, item_type)?;
 
     let source_name = source_path
         .file_name()
@@ -295,6 +297,42 @@ mod tests {
 
         upload_server_item_blocking(&upload("creative")).unwrap();
         assert!(server.path().join("creative").join("level.dat").is_file());
+    }
+
+    #[test]
+    fn a_world_is_uploaded_into_a_container_outside_the_server_folder() {
+        // BUG-115
+        let parent = tempfile::tempdir().unwrap();
+        let server = parent.path().join("server");
+        let shared = parent.path().join("shared");
+        fs::create_dir_all(&server).unwrap();
+        fs::write(
+            server.join("mserve.json"),
+            serde_json::json!({ "custom_flags": ["--universe", "../shared"] }).to_string(),
+        )
+        .unwrap();
+        let source = parent.path().join("lobby");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("level.dat"), "new").unwrap();
+        let payload = UploadItemPayload {
+            directory: server.to_string_lossy().to_string(),
+            item_type: "world".to_string(),
+            source_path: source.to_string_lossy().to_string(),
+        };
+
+        // Its drive isn't connected.
+        for error in [
+            preview_server_item_upload_blocking(&payload).unwrap_err(),
+            upload_server_item_blocking(&payload).unwrap_err(),
+        ] {
+            assert!(error.contains("world folder"), "{error}");
+        }
+        assert!(!shared.exists());
+
+        fs::create_dir_all(&shared).unwrap();
+        upload_server_item_blocking(&payload).unwrap();
+        assert!(shared.join("lobby").join("level.dat").is_file());
+        assert!(!server.join("lobby").exists());
     }
 
     #[test]
