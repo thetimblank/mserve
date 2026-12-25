@@ -1,7 +1,7 @@
 import * as Sentry from '@sentry/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { version } from '../../package.json';
-import { scrubHomeDirs } from './sentry';
+import { redact, scrubHomeDirs } from './sentry';
 
 describe('scrubHomeDirs', () => {
 	it('replaces the account name in Windows, Linux and macOS home paths', () => {
@@ -26,6 +26,31 @@ describe('scrubHomeDirs', () => {
 		// Nothing after the name to mark where it ends.
 		expect(scrubHomeDirs('no access to C:\\Users\\John Smith')).toBe('no access to C:\\Users\\~');
 		expect(scrubHomeDirs('/home/alex: permission denied')).toBe('/home/~: permission denied');
+	});
+});
+
+describe('redact', () => {
+	it.each([
+		['refused 2001:db8::5', 'refused <ip>'],
+		['[2001:db8::5]:25565 timed out', '[<ip>]:25565 timed out'],
+		['at 2001:0db8:85a3:0000:0000:8a2e:0370:7334.', 'at <ip>.'],
+		['fe80::1%eth0, ::ffff:203.0.113.7', '<ip>%eth0, <ip>'],
+		['server-ip=2a00:1450::', 'server-ip=<ip>'],
+		['203.0.113.7:25565', '<ip>:25565'],
+	])('hides the address in "%s"', (text, expected) => {
+		expect(redact(text)).toBe(expected);
+	});
+
+	it.each([
+		'[12:34:56] Done (3.2s)!',
+		'listening on [::1]:25565 and [::]:25565',
+		'std::fs::read failed in mserve_lib::app::support',
+		'http://tauri.localhost/assets/main.js:12:34',
+		'at main.js:12:34 (12:34)',
+		'mac aa:bb:cc:dd:ee:ff',
+		'2026-12-25T06:05:01Z',
+	])('leaves "%s" alone', (text) => {
+		expect(redact(text)).toBe(text);
 	});
 });
 

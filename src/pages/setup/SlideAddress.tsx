@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { useSetup } from './SetupContext';
 import { Eye, EyeOff, ShieldAlert } from 'lucide-react';
-import { useLocalIp, usePublicIp } from '@/hooks/use-ip-address';
+import { missingPublicIpText, useLocalIp, usePublicIp } from '@/hooks/use-ip-address';
 import { SetupBullets, SetupCallout } from './setup-callout';
 import { DEFAULT_MINECRAFT_PORT } from './setup-steps';
 
@@ -12,7 +12,7 @@ export default function SlideAddress() {
 	const { data, updateData, choosePath } = useSetup();
 	const publicIp = usePublicIp();
 	const localIp = useLocalIp();
-	const ipText = publicIp === null ? 'Loading…' : publicIp === false ? 'Unavailable' : publicIp;
+	const ipText = publicIp === null ? 'Loading…' : publicIp === false ? missingPublicIpText() : publicIp;
 	const portSuffix = data.port !== DEFAULT_MINECRAFT_PORT ? `:${data.port}` : '';
 
 	return (
@@ -26,12 +26,17 @@ export default function SlideAddress() {
 					<p className='flex items-center gap-2'>
 						Your public IPv4 address:{' '}
 						<span className='font-mono font-semibold'>
-							{data.ip_hidden ? <span className='blur-xs select-none'>XXX.XXX.X.X</span> : ipText}
-							{portSuffix}
+							{data.ip_hidden && publicIp !== false ? (
+								<span className='blur-xs select-none'>XXX.XXX.X.X</span>
+							) : (
+								ipText
+							)}
+							{publicIp !== false && portSuffix}
 						</span>
 						<Button
 							variant='ghost'
 							size='sm'
+							disabled={publicIp === false}
 							aria-label={data.ip_hidden ? 'Show address' : 'Hide address'}
 							onClick={() => updateData('ip_hidden', !data.ip_hidden)}>
 							{data.ip_hidden ? <Eye /> : <EyeOff />}

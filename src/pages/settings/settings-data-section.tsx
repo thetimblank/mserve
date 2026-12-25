@@ -1,6 +1,7 @@
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { FolderOpen, RotateCcw, Trash } from 'lucide-react';
 import * as React from 'react';
+import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { SettingsRow, SettingsRows } from '@/components/settings/settings-row';
@@ -11,6 +12,7 @@ import { examplePaths } from '@/lib/platform';
 import { getDefaultExportDir } from '@/lib/export-folder';
 import { getErrorMessage } from '@/lib/utils';
 import { isAutoReportingEnabled, isReportingAvailable, setAutoReportingEnabled } from '@/lib/sentry';
+import { isPublicIpLookupEnabled, setPublicIpLookupEnabled } from '@/hooks/use-ip-address';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
 	AlertDialog,
@@ -34,12 +36,17 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 	const { user, updateUserField } = useUser();
 	const [serversRootPath, setServersRootPath] = React.useState(user.servers_root_path);
 	const [defaultServersRootPath, setDefaultServersRootPath] = React.useState('');
-	// Read from storage on every render, so "Clear all data" shows its reset too.
+	// Read from storage on every render. "Clear all data" keeps these switches off if they were.
 	const [, rerender] = React.useReducer((count: number) => count + 1, 0);
 	const sendsErrorReports = isReportingAvailable && isAutoReportingEnabled();
 
 	const handleErrorReportsChange = (checked: boolean | 'indeterminate') => {
 		setAutoReportingEnabled(checked === true);
+		rerender();
+	};
+
+	const handlePublicIpLookupChange = (checked: boolean | 'indeterminate') => {
+		setPublicIpLookupEnabled(checked === true);
 		rerender();
 	};
 
@@ -209,9 +216,14 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 				title='Send error reports automatically'
 				htmlFor='settings-send-error-reports'
 				description={
-					isReportingAvailable
-						? 'When the app hits an unexpected error, mserve sends it privately to the developer through Sentry: the error message and stack trace, the app version, your operating system and WebView version, and the pages and app commands used just before. Console output is not collected, home folder names are replaced with ~, but a message can still name a server folder. Reports you send from the Feedback page are not affected by this setting.'
-						: 'This build of mserve has no error reporting, so nothing is sent.'
+					<>
+						{isReportingAvailable
+							? 'When the app hits an unexpected error, mserve sends it privately to the developer through Sentry: the error message and stack trace, the app version, your operating system and WebView version, and the pages and app commands used just before. mserve removes the home folder names, IP addresses and passwords it recognizes, but a message can still name a server or player. Reports you send from the Feedback page are not affected by this setting.'
+							: 'This build of mserve has no error reporting, so nothing is sent.'}{' '}
+						<Link to='/settings#privacy' className='font-medium text-foreground underline underline-offset-4'>
+							Privacy Policy
+						</Link>
+					</>
 				}
 				control={
 					<Checkbox
@@ -224,10 +236,30 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 			/>
 
 			<SettingsRow
+				title='Look up my public IP address'
+				htmlFor='settings-public-ip-lookup'
+				description={
+					<>
+						mserve asks the website ipify.org for the address your friends join with, and shows it on a
+						server&apos;s Overview, in the help and in the hosting guide. If you turn this off, mserve
+						won&apos;t show your public IP address. You&apos;ll have to look it up yourself to share it with
+						friends or finish the hosting guide. Servers, tunnels and port forwarding keep working.
+					</>
+				}
+				control={
+					<Checkbox
+						id='settings-public-ip-lookup'
+						checked={isPublicIpLookupEnabled()}
+						onCheckedChange={handlePublicIpLookupChange}
+					/>
+				}
+			/>
+
+			<SettingsRow
 				title='Clear all data'
 				description={
 					canClearAllData
-						? 'Remove every server and network from mserve and restore all settings to their defaults. Server files on disk are not deleted.'
+						? 'Remove every server and network from mserve and restore all settings to their defaults. Error reports and the public IP lookup stay off if you turned them off. Server files on disk are not deleted.'
 						: 'Stop every server before clearing all data.'
 				}
 				control={

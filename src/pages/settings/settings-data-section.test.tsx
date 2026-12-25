@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { UserProvider } from '@/data/user';
+import { isPublicIpLookupEnabled } from '@/hooks/use-ip-address';
 import SettingsDataSection from './settings-data-section';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(async () => null) }));
@@ -15,9 +17,11 @@ const STORAGE_KEY = 'mserve.user.v1';
 const renderSection = (stored: object = {}) => {
 	localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
 	return render(
-		<UserProvider>
-			<SettingsDataSection onClearAllData={() => {}} canClearAllData />
-		</UserProvider>,
+		<MemoryRouter>
+			<UserProvider>
+				<SettingsDataSection onClearAllData={() => {}} canClearAllData />
+			</UserProvider>
+		</MemoryRouter>,
 	);
 };
 
@@ -64,6 +68,19 @@ describe('SettingsDataSection export folder', () => {
 	});
 });
 
+describe('SettingsDataSection public IP lookup', () => {
+	it('is on by default and saves a change at once', async () => {
+		renderSection();
+		const checkbox = await screen.findByRole('checkbox', { name: 'Look up my public IP address' });
+		expect(checkbox).toBeChecked();
+
+		fireEvent.click(checkbox);
+
+		expect(checkbox).not.toBeChecked();
+		expect(isPublicIpLookupEnabled()).toBe(false);
+	});
+});
+
 describe('SettingsDataSection automatic error reports', () => {
 	it('is on by default and saves a change at once', async () => {
 		renderSection();
@@ -74,5 +91,10 @@ describe('SettingsDataSection automatic error reports', () => {
 
 		expect(checkbox).not.toBeChecked();
 		expect(localStorage.getItem('mserve.errorReports.v1')).toBe('false');
+	});
+
+	it('links to the privacy policy', async () => {
+		renderSection();
+		expect(await screen.findByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', '/settings#privacy');
 	});
 });
