@@ -10,6 +10,8 @@ import { getDefaultServersRootPath } from '@/lib/server-root-path';
 import { examplePaths } from '@/lib/platform';
 import { getDefaultExportDir } from '@/lib/export-folder';
 import { getErrorMessage } from '@/lib/utils';
+import { isAutoReportingEnabled, isReportingAvailable, setAutoReportingEnabled } from '@/lib/sentry';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -32,6 +34,14 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 	const { user, updateUserField } = useUser();
 	const [serversRootPath, setServersRootPath] = React.useState(user.servers_root_path);
 	const [defaultServersRootPath, setDefaultServersRootPath] = React.useState('');
+	// Read from storage on every render, so "Clear all data" shows its reset too.
+	const [, rerender] = React.useReducer((count: number) => count + 1, 0);
+	const sendsErrorReports = isReportingAvailable && isAutoReportingEnabled();
+
+	const handleErrorReportsChange = (checked: boolean | 'indeterminate') => {
+		setAutoReportingEnabled(checked === true);
+		rerender();
+	};
 
 	React.useEffect(() => {
 		setServersRootPath(user.servers_root_path || defaultServersRootPath);
@@ -194,6 +204,24 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 					</InputGroupAddon>
 				</InputGroup>
 			</SettingsRow>
+
+			<SettingsRow
+				title='Send error reports automatically'
+				htmlFor='settings-send-error-reports'
+				description={
+					isReportingAvailable
+						? 'When the app hits an unexpected error, mserve sends it privately to the developer through Sentry: the error message and stack trace, the app version, your operating system and WebView version, and the pages and app commands used just before. Console output is not collected, home folder names are replaced with ~, but a message can still name a server folder. Reports you send from the Feedback page are not affected by this setting.'
+						: 'This build of mserve has no error reporting, so nothing is sent.'
+				}
+				control={
+					<Checkbox
+						id='settings-send-error-reports'
+						checked={sendsErrorReports}
+						disabled={!isReportingAvailable}
+						onCheckedChange={handleErrorReportsChange}
+					/>
+				}
+			/>
 
 			<SettingsRow
 				title='Clear all data'

@@ -9,6 +9,7 @@ const { toastMock } = vi.hoisted(() => ({
 	toastMock: {
 		error: vi.fn(),
 		success: vi.fn(),
+		warning: vi.fn(),
 		loading: vi.fn(() => 'loading-toast'),
 		dismiss: vi.fn(),
 	},
@@ -79,6 +80,40 @@ describe('useServerBackupActions', () => {
 		).toBe(
 			'Before restoring, mserve backs up the current server, and that backup does not fit the storage limit. Raise the limit in Backups > Settings > Storage limit, or unlock or delete locked backups.',
 		);
+	});
+
+	const restoreReturning = async (skippedWorlds: { names: string[]; folder: string } | null) => {
+		mockInvoke('restore_server_backup', () => ({
+			deletedBackupsCount: 0,
+			snapshotCreated: true,
+			skippedWorlds,
+		}));
+		const { result } = renderActions();
+		await act(() => result.current.handleRestoreBackup('C:/servers/srv/.backups/a'));
+	};
+
+	it('says a restore that left worlds out was only partial, and where they are', async () => {
+		await restoreReturning({
+			names: ['lobby', 'skyblock'],
+			folder: 'C:/servers/srv/.backups/a/mserve-world-container',
+		});
+
+		expect(toastMock.success).not.toHaveBeenCalled();
+		expect(toastMock.warning).toHaveBeenCalledWith('a was only partly restored', {
+			id: 'loading-toast',
+			description:
+				"Not restored: lobby, skyblock. The world folder is outside the server folder, where other servers may keep worlds, so only this server's own were replaced. To restore the others, copy them by hand from C:/servers/srv/.backups/a/mserve-world-container",
+			duration: Infinity,
+		});
+	});
+
+	it('reports a full restore as one', async () => {
+		await restoreReturning(null);
+
+		expect(toastMock.warning).not.toHaveBeenCalled();
+		expect(toastMock.success).toHaveBeenCalledWith('Backup created and a has been restored', {
+			id: 'loading-toast',
+		});
 	});
 
 	it('keeps the storage limit message for a manual backup', async () => {

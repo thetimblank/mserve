@@ -85,18 +85,19 @@ type RuleToggleSpec = {
 	rule: string;
 	section?: ToyboxSectionId;
 	label: string;
-	description: string;
+	description?: string;
+	keywords?: readonly string[];
 	icon: LucideIcon;
 	minVersion?: string;
 	defaultPinned?: boolean;
-	/** Checked means the rule is off (Freeze time is `advance_time false`). */
+	/** On means the rule is off (Freeze time is `advance_time false`). */
 	inverted?: boolean;
-	/** The toasts once it was turned on or off (as the checkbox reads). */
+	/** The toasts once it was turned on or off (as the switch reads). */
 	on: string;
 	off: string;
 };
 
-/** An on/off game rule, as a checkbox. */
+/** An on/off game rule: a switch. */
 const ruleToggle = ({
 	rule,
 	section = 'game-rules',
@@ -164,7 +165,7 @@ export const WORLD_ACTIONS: readonly (ToyboxCommandAction | ToyboxToggleAction)[
 	worldCommand({
 		id: 'time-day',
 		label: 'Day',
-		description: 'Sets the time to morning.',
+		keywords: ['morning'],
 		icon: Sun,
 		pinnable: true,
 		defaultPinned: true,
@@ -175,7 +176,6 @@ export const WORLD_ACTIONS: readonly (ToyboxCommandAction | ToyboxToggleAction)[
 	worldCommand({
 		id: 'time-night',
 		label: 'Night',
-		description: 'Sets the time to nightfall.',
 		icon: Moon,
 		pinnable: true,
 		defaultPinned: true,
@@ -186,7 +186,7 @@ export const WORLD_ACTIONS: readonly (ToyboxCommandAction | ToyboxToggleAction)[
 	worldCommand({
 		id: 'time-of-day',
 		label: 'Time of day',
-		description: 'Picks a moment of the day, or an exact time in ticks (0 to 24000).',
+		description: 'Exact time in ticks, from 0 to 24000.',
 		icon: Clock,
 		pinnable: false,
 		defaultPinned: false,
@@ -202,7 +202,7 @@ export const WORLD_ACTIONS: readonly (ToyboxCommandAction | ToyboxToggleAction)[
 				presets: TIME_PRESETS,
 			},
 		],
-		runLabel: () => 'Set time',
+		runLabel: () => 'Set',
 		build: (context) => buildTimeSetCommand(context.values.ticks),
 		describe: (context) => {
 			const preset = TIME_PRESETS.find((entry) => String(entry.value) === context.values.ticks?.trim());
@@ -214,7 +214,8 @@ export const WORLD_ACTIONS: readonly (ToyboxCommandAction | ToyboxToggleAction)[
 		rule: 'advance_time',
 		section: 'world',
 		label: 'Freeze time',
-		description: 'Stops the sun and moon where they are (the daylight cycle game rule).',
+		description: 'Turns off the daylight cycle game rule.',
+		keywords: ['sun', 'moon'],
 		icon: Snowflake,
 		inverted: true,
 		on: 'Time is frozen.',
@@ -223,7 +224,7 @@ export const WORLD_ACTIONS: readonly (ToyboxCommandAction | ToyboxToggleAction)[
 	worldCommand({
 		id: 'weather-clear',
 		label: 'Clear weather',
-		description: 'Stops rain and thunder.',
+		keywords: ['rain', 'thunder'],
 		icon: CloudSun,
 		pinnable: true,
 		defaultPinned: true,
@@ -234,7 +235,7 @@ export const WORLD_ACTIONS: readonly (ToyboxCommandAction | ToyboxToggleAction)[
 	worldCommand({
 		id: 'weather',
 		label: 'Weather',
-		description: 'Sets clear skies, rain or thunder, for as long as you like.',
+		keywords: ['rain', 'thunder'],
 		icon: CloudLightning,
 		pinnable: false,
 		defaultPinned: false,
@@ -255,7 +256,7 @@ export const WORLD_ACTIONS: readonly (ToyboxCommandAction | ToyboxToggleAction)[
 				unit: 'min',
 			},
 		],
-		runLabel: () => 'Set weather',
+		runLabel: () => 'Set',
 		build: (context) => buildWeatherCommand(context.values.weather, context.values.minutes, context.live.version),
 		describe: (context) => {
 			const weather = context.values.weather;
@@ -267,7 +268,7 @@ export const WORLD_ACTIONS: readonly (ToyboxCommandAction | ToyboxToggleAction)[
 	worldCommand({
 		id: 'difficulty',
 		label: 'Difficulty',
-		description: 'How hard mobs hit, and whether hostile mobs spawn at all (Peaceful).',
+		description: 'Peaceful also removes hostile mobs.',
 		icon: Swords,
 		pinnable: true,
 		defaultPinned: false,
@@ -288,7 +289,6 @@ export const WORLD_ACTIONS: readonly (ToyboxCommandAction | ToyboxToggleAction)[
 	worldCommand({
 		id: 'world-border-size',
 		label: 'World border size',
-		description: 'How wide the playable world is, in blocks, around the border center.',
 		icon: Scan,
 		minVersion: WORLD_BORDER_VERSION,
 		pinnable: false,
@@ -303,14 +303,13 @@ export const WORLD_ACTIONS: readonly (ToyboxCommandAction | ToyboxToggleAction)[
 				unit: 'blocks',
 			},
 		],
-		runLabel: () => 'Set size',
+		runLabel: () => 'Set',
 		build: (context) => buildWorldBorderSizeCommand(context.values.size),
 		describe: (context) => `The world border is now ${context.values.size?.trim()} blocks wide.`,
 	}),
 	worldCommand({
 		id: 'world-border-center',
 		label: 'World border center',
-		description: 'The X and Z coordinates the border is centered on.',
 		icon: Crosshair,
 		minVersion: WORLD_BORDER_VERSION,
 		pinnable: false,
@@ -331,7 +330,7 @@ export const WORLD_ACTIONS: readonly (ToyboxCommandAction | ToyboxToggleAction)[
 				defaultValue: '0',
 			},
 		],
-		runLabel: () => 'Set center',
+		runLabel: () => 'Set',
 		build: (context) => buildWorldBorderCenterCommand(context.values.x, context.values.z),
 		describe: (context) =>
 			`The world border is now centered on ${context.values.x?.trim()}, ${context.values.z?.trim()}.`,
@@ -339,7 +338,7 @@ export const WORLD_ACTIONS: readonly (ToyboxCommandAction | ToyboxToggleAction)[
 	worldCommand({
 		id: 'world-border-warning',
 		label: 'World border warning',
-		description: 'How close to the border, in blocks, players see the red warning.',
+		description: 'Players this close to the border see a red warning.',
 		icon: TriangleAlert,
 		minVersion: WORLD_BORDER_VERSION,
 		pinnable: false,
@@ -354,14 +353,14 @@ export const WORLD_ACTIONS: readonly (ToyboxCommandAction | ToyboxToggleAction)[
 				unit: 'blocks',
 			},
 		],
-		runLabel: () => 'Set warning',
+		runLabel: () => 'Set',
 		build: (context) => buildWorldBorderWarningCommand(context.values.blocks),
 		describe: (context) => `Players are warned ${context.values.blocks?.trim()} blocks from the border.`,
 	}),
 	worldCommand({
 		id: 'save-world',
 		label: 'Save world',
-		description: 'Writes the world to disk now.',
+		keywords: ['disk'],
 		icon: Save,
 		pinnable: true,
 		defaultPinned: true,
@@ -376,7 +375,7 @@ export const GAME_RULE_ACTIONS: readonly (ToyboxToggleAction | ToyboxNumberActio
 		id: 'keep-inventory',
 		rule: 'keep_inventory',
 		label: 'Keep items after dying',
-		description: 'Players keep their items and experience when they die.',
+		description: 'Players keep their experience too.',
 		icon: PackageCheck,
 		defaultPinned: true,
 		on: 'Players keep their items when they die.',
@@ -424,7 +423,7 @@ export const GAME_RULE_ACTIONS: readonly (ToyboxToggleAction | ToyboxNumberActio
 		id: 'mob-spawning',
 		rule: 'spawn_mobs',
 		label: 'Mob spawning',
-		description: 'Animals and monsters spawn on their own.',
+		keywords: ['animals', 'monsters'],
 		icon: Ghost,
 		on: 'Mobs spawn again.',
 		off: 'Mobs no longer spawn on their own.',
@@ -433,7 +432,7 @@ export const GAME_RULE_ACTIONS: readonly (ToyboxToggleAction | ToyboxNumberActio
 		id: 'weather-cycle',
 		rule: 'advance_weather',
 		label: 'Weather changes',
-		description: 'Rain and thunder come and go on their own.',
+		keywords: ['rain', 'thunder'],
 		icon: CloudSun,
 		minVersion: '1.11',
 		on: 'The weather changes on its own again.',
@@ -452,7 +451,7 @@ export const GAME_RULE_ACTIONS: readonly (ToyboxToggleAction | ToyboxNumberActio
 		id: 'death-messages',
 		rule: 'show_death_messages',
 		label: 'Death messages',
-		description: 'A chat message tells everyone when a player dies.',
+		keywords: ['chat'],
 		icon: Skull,
 		on: 'Deaths show in chat again.',
 		off: 'Deaths no longer show in chat.',
@@ -461,7 +460,7 @@ export const GAME_RULE_ACTIONS: readonly (ToyboxToggleAction | ToyboxNumberActio
 		id: 'immediate-respawn',
 		rule: 'immediate_respawn',
 		label: 'Respawn right away',
-		description: 'Players skip the death screen and respawn at once.',
+		description: 'Players skip the death screen.',
 		icon: RotateCcw,
 		minVersion: '1.15',
 		on: 'Players respawn right away.',
@@ -481,7 +480,6 @@ export const GAME_RULE_ACTIONS: readonly (ToyboxToggleAction | ToyboxNumberActio
 		id: 'fall-damage',
 		rule: 'fall_damage',
 		label: 'Fall damage',
-		description: 'Players get hurt when they fall.',
 		icon: ArrowDownToLine,
 		minVersion: '1.15',
 		on: 'Falling hurts again.',
@@ -491,7 +489,7 @@ export const GAME_RULE_ACTIONS: readonly (ToyboxToggleAction | ToyboxNumberActio
 		id: 'advancement-messages',
 		rule: 'show_advancement_messages',
 		label: 'Advancement messages',
-		description: 'A chat message tells everyone when a player earns an advancement.',
+		keywords: ['chat'],
 		icon: Trophy,
 		minVersion: '1.12',
 		on: 'Advancements show in chat again.',
@@ -523,7 +521,7 @@ export const GAME_RULE_ACTIONS: readonly (ToyboxToggleAction | ToyboxNumberActio
 		id: 'respawn-radius',
 		rule: 'respawn_radius',
 		label: 'Spawn radius',
-		description: 'How far from the world spawn, in blocks, new players appear.',
+		description: 'How far from the world spawn new players appear.',
 		icon: LocateFixed,
 		minVersion: '1.9',
 		min: 0,

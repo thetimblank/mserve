@@ -25,7 +25,8 @@ type Args = {
  * What the shown Toybox actions read from the running server: its version and
  * their game rules (`get_gamerules`, over RCON). Nothing is called when none
  * of the actions reads a game rule. `refresh` reads the rules again; `error`
- * says why they couldn't be read (RCON off, for example).
+ * says why they couldn't be read (RCON off, for example). `rulesRead` is true
+ * once the server answered, so a rule missing from `live` is one it didn't report.
  */
 export const useToyboxLiveState = ({ directory, enabled, version, actions }: Args) => {
 	const names = React.useMemo(() => getToyboxGamerules(actions).sort(), [actions]);
@@ -37,5 +38,5 @@ export const useToyboxLiveState = ({ directory, enabled, version, actions }: Arg
 		failure: 'Could not read the game rules.',
 	});
 	const live = React.useMemo<ToyboxLiveState>(() => ({ version, gamerules: data ?? {} }), [data, version]);
-	return { live, error, refresh };
+	return { live, rulesRead: data !== null, error, refresh };
 };

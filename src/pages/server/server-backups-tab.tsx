@@ -9,7 +9,6 @@ import {
 	Pencil,
 	Settings2,
 	Trash,
-	TriangleAlert,
 } from 'lucide-react';
 import OpenFolderButton from '@/components/open-folder-button';
 import EmptyState from '@/components/empty-state';
@@ -96,10 +95,6 @@ const ServerBackupsTab: React.FC<ServerBackupsTabProps> = ({
 	const usagePercent = Math.min(100, Math.round((totalSizeBytes / limitBytes) * 100));
 	const lockedCount = React.useMemo(() => backups.filter((backup) => backup.locked).length, [backups]);
 	const hasAutoBackups = server.auto_backup.length > 0;
-	// Unset until the first scan.
-	const worldsNotBackedUp = server.worlds
-		.filter((world) => world.activated && world.backedUp === false)
-		.map((world) => world.file);
 
 	const handleCreateNamed = () => {
 		const trimmed = backupName.trim();
@@ -158,19 +153,6 @@ const ServerBackupsTab: React.FC<ServerBackupsTabProps> = ({
 				</div>
 				<p className='mt-2 text-xs text-muted-foreground'>{buildRetentionSummary(server)}</p>
 			</div>
-
-			{worldsNotBackedUp.length > 0 && (
-				<div
-					role='note'
-					className='flex items-start gap-2 rounded-md border-2 border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400'>
-					<TriangleAlert className='mt-0.5 size-4 shrink-0' />
-					<p>
-						Backups don’t include these worlds: {worldsNotBackedUp.join(', ')}. This server keeps them in a
-						separate world folder, and mserve only backs up worlds in the main server folder. Copy them
-						yourself to keep them safe.
-					</p>
-				</div>
-			)}
 
 			{isOnline && (
 				<p className='text-xs text-muted-foreground'>
