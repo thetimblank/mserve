@@ -77,7 +77,7 @@ Please don't use mserve to:
 
 ## Updates
 
-mserve looks for new versions by itself and tells you when there is one. You choose when to install it, with one exception: if the app's window fails to load, mserve installs a newer release by itself to repair it. Installing an update can close mserve and the servers it runs. An update may add, change or remove features. We may also stop developing mserve at any time.
+mserve looks for new versions by itself and tells you when there is one. You choose when to install it, with one exception: if the app's window fails to load, mserve installs a newer release by itself to repair it. On Windows, installing an update closes mserve. It first stops the servers it runs, so that they can save. An update may add, change or remove features. We may also stop developing mserve at any time.
 
 ## No guarantee
 

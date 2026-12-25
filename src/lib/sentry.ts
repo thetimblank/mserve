@@ -48,10 +48,24 @@ export const scrubHomeDirs = <T,>(value: T): T =>
 // Error text written by the app or a server can quote an address or a password.
 // Loopback and 0.0.0.0 say nothing about the user, so they stay.
 const IPV4_PATTERN = /\b(?!127\.|0\.0\.0\.0)(?:\d{1,3}\.){3}\d{1,3}\b/g;
+// Anything with enough colons; `hideIpv6` tells an address from a time or a line number.
+// No lookbehind: older WebKitGTK versions refuse to load a script that has one.
+const IPV6_CANDIDATE = /(^|[^\w:.])((?:[\da-f]{0,4}:){2,7}(?:(?:\d{1,3}\.){3}\d{1,3}|[\da-f]{0,4}))(?![\w:])/gi;
+
+const hideIpv6 = (match: string, before: string, address: string): string => {
+	const isShortened = address.includes('::');
+	const groups = address.split(':').length + (address.includes('.') ? 1 : 0);
+	const isLocal = address === '::' || address === '::1';
+	return !isLocal && (isShortened || groups === 8) ? `${before}<ip>` : match;
+};
+
 const SECRET_PATTERN = /((?:password|secret|token)["']?\s*[=:]\s*["']?)[^\s"',}]+/gi;
 
-const redact = <T,>(value: T): T =>
-	mapStrings(value, (text) => text.replace(SECRET_PATTERN, '$1<hidden>').replace(IPV4_PATTERN, '<ip>')) as T;
+/** Exported for the tests. */
+export const redact = <T,>(value: T): T =>
+	mapStrings(value, (text) =>
+		text.replace(SECRET_PATTERN, '$1<hidden>').replace(IPV6_CANDIDATE, hideIpv6).replace(IPV4_PATTERN, '<ip>'),
+	) as T;
 
 const sanitizeError = (event: Sentry.ErrorEvent): Sentry.ErrorEvent => {
 	// The metadata holds the SDK's own objects, none of which are sent as they are.
