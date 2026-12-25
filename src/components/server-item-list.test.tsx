@@ -96,6 +96,19 @@ describe('ServerItemList', () => {
 		expect(screen.queryByRole('button', { name: /Source filter/ })).not.toBeInTheDocument();
 	});
 
+	it('lists a world in a subfolder without a way to deactivate it', () => {
+		renderList({
+			type: 'world',
+			title: 'Worlds',
+			items: [{ name: 'maps/survival', file: 'maps/survival', activated: true, size: 10 }],
+		});
+
+		expect(screen.getByText("In a subfolder (level-name), so it can't be deactivated.")).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /Deactivate/ })).not.toBeInTheDocument();
+		expect(screen.getByRole('button', { name: /Export/ })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: /Delete/ })).toBeInTheDocument();
+	});
+
 	it('filters by status and source, then clears the filters', () => {
 		renderList({ onFindOnModrinth: vi.fn() });
 		expect(cardTitles()).toEqual(['Handmade', 'WorldEdit']);
