@@ -802,6 +802,24 @@ export const isToyboxFormAction = (action: ToyboxAction): boolean => {
 	return action.inputs.length > 1 || (only.kind !== 'text' && only.kind !== 'choice');
 };
 
+/** True when the action's Toybox card is itself the control: a switch, or a click that runs it. */
+export const isToyboxCardControl = (action: ToyboxAction): boolean =>
+	action.kind === 'toggle' || action.kind === 'ban-ip' || (action.kind === 'command' && action.inputs.length === 0);
+
+/**
+ * A section's cards in two groups, so a row holds cards of a similar height:
+ * the ones that are the control (destructive ones last), then the ones with
+ * inputs or choices. Each group starts its own row, and keeps the registry
+ * order otherwise. The Overview keeps the pin order.
+ */
+export const groupToyboxCards = (actions: readonly ToyboxAction[]): ToyboxAction[][] => {
+	const controls = actions.filter(isToyboxCardControl);
+	return [
+		[...controls.filter((action) => !action.destructive), ...controls.filter((action) => action.destructive)],
+		actions.filter((action) => !isToyboxCardControl(action)),
+	].filter((group) => group.length > 0);
+};
+
 /** The game rules these actions read, each once, to ask `get_gamerules` for. */
 export const getToyboxGamerules = (actions: readonly ToyboxAction[]): string[] => [
 	...new Set(

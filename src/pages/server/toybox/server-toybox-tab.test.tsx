@@ -436,6 +436,36 @@ describe('ServerToyboxTab', () => {
 		});
 	});
 
+	it('shows the one-click cards first, destructive ones last, then the ones with inputs', async () => {
+		mockInvoke('get_online_players', () => players());
+		renderTab(makeServer('online'), '#players');
+		await screen.findByRole('article', { name: 'Heal' });
+		const names = screen.getAllByRole('article').map((card) => card.getAttribute('aria-label'));
+		expect(names).toEqual([
+			'Operator',
+			'Add to whitelist',
+			'Heal',
+			'Feed',
+			'Strike with lightning',
+			'Launch into the air',
+			'Kick',
+			'Clear inventory',
+			'Ban',
+			'Ban IP',
+			'Game mode',
+			'Teleport to a player',
+			'Teleport to coordinates',
+			'Give an item',
+			'Give experience',
+			'Apply an effect',
+			'Drop mobs',
+		]);
+		// The second group is its own grid, so it starts on a new row.
+		const grid = (name: string) => screen.getByRole('article', { name }).parentElement;
+		expect(grid('Game mode')).not.toBe(grid('Ban IP'));
+		expect(grid('Game mode')).toBe(grid('Drop mobs'));
+	});
+
 	it('keeps pins off after a failed read, and reads again on the next visit', async () => {
 		mockInvoke('get_server_toybox', () => {
 			throw 'Could not read .mserve-toybox.json. Access is denied.';
