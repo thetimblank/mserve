@@ -51,7 +51,9 @@ src/app/
 │   ├── network.rs        firewall port forwarding (per-OS dispatch), local/public IP,
 │   │                     default gateway (router address), validate_path, get_system_memory_gb, download_server_jar,
 │   │                     verify/discard_downloaded_jar (+ server-jar-download-progress event)
-│   ├── networks.rs       networks.json + per-server network file (Velocity forwarding)
+│   ├── networks.rs       networks.json, the whitelisted per-server network files
+│   │                     (forwarding.secret, config/paper-global.yml, paper.yml) and the
+│   │                     port mserve checks (telemetry_port); both staged while a JVM runs
 │   ├── settings.rs       update_server_settings / backup settings, Java + custom flags,
 │   │                     default servers root, set/get_server_rcon (RCON opt-out),
 │   │                     set_server_sleep_settings and set_server_whitelist_join_prompt
@@ -130,7 +132,8 @@ src/app/
     │                      keys, server.properties keys, a staged jar in .mserve-pending-jar),
     │                      applied before the next start reads its config; pending_settings/
     │                      files.rs holds staged config files (player list rows merged by
-    │                      UUID/name/IP, whole files with a base hash and a .bak on conflict)
+    │                      UUID/name/IP, whole files with a base hash and a .bak on conflict;
+    │                      plain file names plus config/paper-global.yml)
     ├── start_times.rs     learned start time (spawn → online, last 5 starts) in the
     │                      .mserve-start-times.json sidecar: the wake kick's "about N seconds"
     ├── download.rs        HTTP client, per-user scratch dir (not /tmp on Linux), verified

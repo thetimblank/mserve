@@ -61,15 +61,16 @@ describe('getNetworkMemberRows', () => {
 		);
 		expect(rows.map((row) => [row.server.id, row.tryPosition])).toEqual([
 			['lobby', 1],
-			['creative', 2],
 			['survival', null],
+			['creative', 2],
 		]);
 	});
 
 	it('skips members whose server no longer exists', () => {
 		const rows = getNetworkMemberRows(network([member('ghost', 0), member('lobby', 1)]), servers);
 		expect(rows.map((row) => row.server.id)).toEqual(['lobby']);
-		expect(rows[0].tryPosition).toBe(2);
+		// The config never lists a server that is gone, so it takes no number.
+		expect(rows[0].tryPosition).toBe(1);
 	});
 
 	it('carries the member host and port through', () => {

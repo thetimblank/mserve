@@ -112,6 +112,10 @@ const indexDocument = (lines: string[]) => {
 
 type Edit = { section: string; key: string; value: unknown; removed: boolean };
 
+/** A new `[table]` of plain values, added at the end of the file. */
+const isNewTable = (section: string, value: unknown): value is TomlTable =>
+	section === '' && isTable(value) && !Object.values(value).some(isTable);
+
 /** The key-level edits that turn `previous` into `next`, or `null` for deeper changes. */
 const diffRoots = (previous: TomlTable, next: TomlTable): Edit[] | null => {
 	const edits: Edit[] = [];
@@ -125,6 +129,10 @@ const diffRoots = (previous: TomlTable, next: TomlTable): Edit[] | null => {
 
 			const tableBefore = had && isTable(beforeValue);
 			const tableAfter = has && isTable(afterValue);
+			if (!had && isNewTable(section, afterValue)) {
+				edits.push({ section, key, value: afterValue, removed: false });
+				continue;
+			}
 			if (tableBefore || tableAfter) {
 				// Only `[table]` sections directly under the root are patched in place.
 				if (section !== '' || !tableBefore || !tableAfter) return false;
@@ -161,8 +169,18 @@ export const patchTomlText = (original: string, next: TomlTable): string | null 
 
 	const replacements = new Map<number, { end: number; text: string[] }>();
 	const insertions = new Map<number, string[]>();
+	const appended: string[] = [];
 
 	for (const edit of edits) {
+		if (edit.section === '' && !edit.removed && isNewTable('', edit.value)) {
+			if (!BARE_KEY.test(edit.key)) return null;
+			appended.push('', `[${edit.key}]`);
+			for (const [key, value] of Object.entries(edit.value)) {
+				const keyText = BARE_KEY.test(key) ? key : JSON.stringify(key);
+				appended.push(`${keyText} = ${TOML.stringify.value(value as TOML.AnyJson)}`);
+			}
+			continue;
+		}
 		const section = sections.get(edit.section);
 		if (!section) return null;
 		const location = section.keys.get(edit.key);
@@ -205,6 +223,11 @@ export const patchTomlText = (original: string, next: TomlTable): string | null 
 			output.push(lines[index]);
 		}
 		for (const inserted of insertions.get(index) ?? []) output.push(inserted);
+	}
+
+	if (appended.length > 0) {
+		while (output.length > 0 && output[output.length - 1].trim() === '') output.pop();
+		output.push(...appended, '');
 	}
 
 	const patched = output.join(newline);
