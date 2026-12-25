@@ -86,6 +86,10 @@ pub(in crate::app) fn is_stopping_for_update(processes: &Processes) -> bool {
     change(processes, |quit| quit.purpose == Purpose::StoppingForUpdate) == Some(true)
 }
 
+pub(in crate::app) fn is_installing_update(processes: &Processes) -> bool {
+    change(processes, |quit| quit.purpose == Purpose::InstallingUpdate) == Some(true)
+}
+
 /// The servers have stopped for an update. False when mserve is to exit instead.
 pub(in crate::app) fn start_installing_update(processes: &Processes) -> bool {
     change(processes, |quit| {

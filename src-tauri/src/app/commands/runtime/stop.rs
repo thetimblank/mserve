@@ -121,6 +121,11 @@ pub(super) fn stop_server_with(
         .get_mut(&key)
         .ok_or_else(|| "Server is not running.".to_string())?;
 
+    // Stopping a server that is restarting means it stays stopped.
+    if let Some(cancel) = &runtime.restart_cancel {
+        cancel.store(true, Ordering::Relaxed);
+    }
+
     // A sleeping server has no process — just tear the wake listener down and
     // report it offline (this is "Stop Server").
     if matches!(runtime.state, LifecycleState::Sleeping) {
@@ -281,22 +286,32 @@ const RESTART_WAIT: Duration = STOP_LIMIT.saturating_add(Duration::from_secs(30)
 
 /// Waits until the run being restarted has no process left, or `give_up_after`
 /// has passed (the start then refuses, so two JVMs never share a world). False
-/// when Force Kill called the restart off.
+/// when Stop or Force Kill called the restart off. Either way the run can be
+/// restarted again afterwards.
 fn wait_for_stopped_run(
     processes: &Processes,
     key: &str,
-    cancelled: &AtomicBool,
+    cancelled: &Arc<AtomicBool>,
     give_up_after: Duration,
 ) -> bool {
     let started = Instant::now();
     loop {
-        let done = match processes.lock() {
-            Ok(guard) => guard.get(key).is_none_or(|rt| rt.child.is_none()),
-            Err(_) => true,
+        let Ok(mut guard) = processes.lock() else {
+            return !cancelled.load(Ordering::Relaxed);
         };
+        let done = guard.get(key).is_none_or(|rt| rt.child.is_none());
         if done || started.elapsed() >= give_up_after {
+            if let Some(runtime) = guard.get_mut(key)
+                && runtime
+                    .restart_cancel
+                    .as_ref()
+                    .is_some_and(|waiting| Arc::ptr_eq(waiting, cancelled))
+            {
+                runtime.restart_cancel = None;
+            }
             return !cancelled.load(Ordering::Relaxed);
         }
+        drop(guard);
         std::thread::sleep(Duration::from_millis(200));
     }
 }
@@ -338,7 +353,7 @@ fn restart_server_blocking(
     // Wait for the old process to exit, then start fresh, off the command thread.
     std::thread::spawn(move || {
         if !wait_for_stopped_run(&processes, &key, &cancelled, RESTART_WAIT) {
-            emit_system_line(&app, &directory, "Force Kill called off the restart.");
+            emit_system_line(&app, &directory, "The restart was called off.");
             return;
         }
         if let Err(err) =
@@ -378,7 +393,12 @@ mod tests {
         });
         let started = Instant::now();
 
-        let start = wait_for_stopped_run(&processes, "a", &AtomicBool::new(false), RESTART_WAIT);
+        let start = wait_for_stopped_run(
+            &processes,
+            "a",
+            &Arc::new(AtomicBool::new(false)),
+            RESTART_WAIT,
+        );
 
         assert!(start);
         assert!(started.elapsed() >= Duration::from_millis(600));
@@ -387,12 +407,50 @@ mod tests {
     }
 
     #[test]
-    fn a_restart_called_off_by_force_kill_does_not_start() {
+    fn a_restart_called_off_does_not_start() {
         let processes = running();
         processes.lock().unwrap().remove("a");
 
-        let start = wait_for_stopped_run(&processes, "a", &AtomicBool::new(true), RESTART_WAIT);
+        let start = wait_for_stopped_run(
+            &processes,
+            "a",
+            &Arc::new(AtomicBool::new(true)),
+            RESTART_WAIT,
+        );
 
         assert!(!start);
+    }
+
+    #[test]
+    fn stop_calls_off_a_waiting_restart() {
+        let processes = running();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        processes
+            .lock()
+            .unwrap()
+            .get_mut("a")
+            .unwrap()
+            .restart_cancel = Some(cancelled.clone());
+
+        // Called off whether or not the stop itself gets through.
+        let _ = stop_server_with("a", &processes, &|_| {});
+
+        assert!(cancelled.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_restart_that_gave_up_can_be_asked_for_again() {
+        let processes = running();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        processes
+            .lock()
+            .unwrap()
+            .get_mut("a")
+            .unwrap()
+            .restart_cancel = Some(cancelled.clone());
+
+        wait_for_stopped_run(&processes, "a", &cancelled, Duration::ZERO);
+
+        assert!(processes.lock().unwrap()["a"].restart_cancel.is_none());
     }
 }
