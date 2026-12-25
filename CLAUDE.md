@@ -65,7 +65,14 @@ the **run-debug** skill.
   `version`, [src-tauri/tauri.conf.json](src-tauri/tauri.conf.json) `version`.
   Forgetting one breaks the OTA updater (`latest.json` derives from
   `tauri.conf.json`). Use the **release** skill. CI (`.github/workflows/release-tauri.yml`)
-  fires on a pushed `v*` tag.
+  fires on a pushed `v*` tag. A pre-release is `X.Y.Z-N` (number only, or the MSI
+  build fails).
+- **[CHANGELOG.md](CHANGELOG.md) is the one source of release notes:** a `## X.Y.Z`
+  section with bullets under New, Improved and Fixed. A change a server owner notices
+  adds its line to the next version's section. The workflow publishes that section as
+  the GitHub release body (so as `latest.json` notes) and fails without it, and the
+  app bundles the file for Settings > Updates and the "What's new" dialog
+  (`lib/release-notes.ts`, `components/whats-new-dialog.tsx`).
 - **IPC contract:** every `#[tauri::command]` returns `Result<T, String>` (errors
   become plain strings on the JS side). Structs crossing the boundary use
   `#[serde(rename_all = "camelCase")]`, so Rust `snake_case` fields arrive as

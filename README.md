@@ -24,7 +24,9 @@ from the latest GitHub release.
 
 1. Bump `version` to the same semver in `package.json`, `src-tauri/Cargo.toml` and
    `src-tauri/tauri.conf.json`.
-2. Push a matching tag (e.g. `v3.6.0`).
+2. Add the version's section to [CHANGELOG.md](CHANGELOG.md). It becomes the release
+   notes on GitHub and in the app.
+3. Push a matching tag (e.g. `v3.8.0`).
 
 The [release workflow](.github/workflows/release-tauri.yml) checks the tag matches the
 three files, builds and signs the Windows and Linux installers, uploads them to the

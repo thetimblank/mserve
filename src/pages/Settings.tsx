@@ -96,7 +96,7 @@ const Settings: React.FC = () => {
 			group: 'app',
 			title: 'Updates',
 			description: 'Check for and install over-the-air updates of mserve.',
-			keywords: ['update', 'version', 'upgrade', 'install', 'release'],
+			keywords: ['update', 'version', 'upgrade', 'install', 'release', 'changelog', 'new'],
 			render: () => (
 				<SettingsUpdateSection
 					currentVersion={currentVersion}
@@ -106,6 +106,7 @@ const Settings: React.FC = () => {
 					isCheckingUpdate={isCheckingUpdate}
 					isInstallingUpdate={isInstallingUpdate}
 					availableUpdateVersion={availableUpdate?.version ?? null}
+					availableUpdateNotes={availableUpdate?.body ?? null}
 					onCheckForUpdates={checkForUpdates}
 					onInstallUpdate={installUpdate}
 					liveServerNames={liveServerNames}

@@ -45,7 +45,9 @@ if (missing.length > 0) {
 	process.exit(1);
 }
 
-const notes = readFileSync(notesFile, 'utf8').trim() || 'See the release notes on GitHub.';
+// A body edited on GitHub comes back with CRLF line endings.
+const body = readFileSync(notesFile, 'utf8').replace(/\r\n/g, '\n').trim();
+const notes = body || 'See the release notes on GitHub.';
 const manifest = { version, notes, pub_date: new Date().toISOString(), platforms };
 writeFileSync(out, `${JSON.stringify(manifest, null, '\t')}\n`);
 console.log(JSON.stringify({ ...manifest, notes: `${notes.length} chars` }, null, 2));
