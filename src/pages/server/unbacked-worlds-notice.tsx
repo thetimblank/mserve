@@ -22,8 +22,8 @@ export const UnbackedWorldsNotice: React.FC<{ worlds?: UnbackedWorlds }> = ({ wo
 							{rest > 0 && ` and ${rest} more`}
 						</p>
 						<p className='text-muted-foreground'>
-							MSERVE leaves out worlds that look like copies, share a name with another world, or are kept
-							outside the server folder. Copy them by hand if you need them.
+							MSERVE leaves out worlds that look like copies, share a name with another world, are reached
+							through a link, or are kept outside the server folder. Copy them by hand if you need them.
 						</p>
 					</>
 				)}

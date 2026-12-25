@@ -109,7 +109,7 @@ export const ServerItemCard: React.FC<ServerItemCardProps> = ({
 				)}
 				{isNestedWorld(type, item) && <p>In a subfolder, so it can't be deactivated.</p>}
 				{item.notBackedUp && (
-					<p className='font-bold text-amber-600 dark:text-amber-400'>Not backed up</p>
+					<p className='font-bold text-amber-600 dark:text-amber-400'>Never included in backups</p>
 				)}
 			</CardDescription>
 		</CardHeader>

@@ -1,6 +1,8 @@
 use super::super::{ItemActionPayload, ToggleItemPayload};
 use super::scan::{ListedNestedWorld, listed_nested_worlds};
-use super::world_folders::{level_directory, subfolder_worlds, worlds_directory};
+use super::world_folders::{
+    launch_level_name, level_directory, subfolder_worlds, worlds_directory,
+};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -104,13 +106,19 @@ pub(in crate::app) fn toggle_item_activation(payload: ToggleItemPayload) -> Resu
     let file = payload.file.trim();
     if let Some(world) = nested_world(&directory, &payload.item_type, file) {
         // Moved aside, it would lose where it belongs.
-        return Err(if world.is_level {
-            format!(
-                "\"{file}\" is in a subfolder (level-name), so mserve can't deactivate it. To load another world, change level-name in server.properties."
-            )
-        } else {
-            format!("\"{file}\" is in a subfolder, so mserve can't deactivate it.")
-        });
+        return Err(
+            if world.is_level && launch_level_name(&directory).is_some() {
+                format!(
+                    "\"{file}\" is in a subfolder and set by a launch option, so mserve can't deactivate it. To load another world, change the launch option that names it (such as --world)."
+                )
+            } else if world.is_level {
+                format!(
+                    "\"{file}\" is in a subfolder (level-name), so mserve can't deactivate it. To load another world, change level-name in server.properties."
+                )
+            } else {
+                format!("\"{file}\" is in a subfolder, so mserve can't deactivate it.")
+            },
+        );
     }
     if !is_simple_relative_name(file) {
         return Err("Invalid item path.".to_string());
@@ -331,6 +339,29 @@ mod tests {
         for file in ["maps/nothing", "maps/../lobby", "../elsewhere/world"] {
             assert_eq!(nested_world_folder(dir.path(), "world", file), None);
         }
+    }
+
+    #[test]
+    fn a_level_set_by_a_launch_option_is_named_as_that() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("maps/hub")).unwrap();
+        fs::write(dir.path().join("maps/hub/level.dat"), "nbt").unwrap();
+        fs::write(
+            dir.path().join("mserve.json"),
+            serde_json::json!({ "custom_flags": ["--world", "maps/hub"] }).to_string(),
+        )
+        .unwrap();
+
+        let error = toggle_item_activation(ToggleItemPayload {
+            directory: dir.path().to_string_lossy().to_string(),
+            item_type: "world".to_string(),
+            file: "maps/hub".to_string(),
+            activate: false,
+        })
+        .unwrap_err();
+
+        assert!(error.contains("launch option"), "{error}");
+        assert!(!error.contains("level-name"), "{error}");
     }
 
     #[test]

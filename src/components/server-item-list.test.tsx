@@ -104,7 +104,7 @@ describe('ServerItemList', () => {
 		});
 
 		expect(screen.getByText("In a subfolder, so it can't be deactivated.")).toBeInTheDocument();
-		expect(screen.queryByText('Not backed up')).not.toBeInTheDocument();
+		expect(screen.queryByText('Never included in backups')).not.toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: /Deactivate/ })).not.toBeInTheDocument();
 		expect(screen.getByRole('button', { name: /Export/ })).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: /Delete/ })).toBeInTheDocument();
@@ -117,7 +117,7 @@ describe('ServerItemList', () => {
 			items: [{ name: 'saves/world', file: 'saves/world', activated: true, size: 10, notBackedUp: true }],
 		});
 
-		expect(screen.getByText('Not backed up')).toBeInTheDocument();
+		expect(screen.getByText('Never included in backups')).toBeInTheDocument();
 	});
 
 	it('filters by status and source, then clears the filters', () => {
