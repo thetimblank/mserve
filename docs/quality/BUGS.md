@@ -792,7 +792,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: custom flags `--world survival`, then install a datapack.
 - How to confirm: not run. Found by reading while fixing BUG-047. Check which flags each provider accepts.
 - Suggested test: with `--world survival` in the custom flags, level_directory returns the `survival` folder.
-- Status: open
+- Status: fixed in fix/subfolder-worlds (#216). Same bug as BUG-114.
 
 ## BUG-098 [low] [likely] An escaped color code in the sleeping MOTD shows as a color in the preview only
 - Where: src/lib/motd-format.ts (getStoredLiteralMotdValue doesn't decode `\u00A7`; the preview does, through decodeLegacyMotdText)
