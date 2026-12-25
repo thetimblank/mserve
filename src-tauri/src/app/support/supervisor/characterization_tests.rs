@@ -318,6 +318,17 @@ fn offline_event_has_only_directory_and_port() {
     assert_eq!(serde_json::to_value(&event).unwrap()["state"], "offline");
 }
 
+/// BUG-085: the frontend tells a stop the user asked for from a boot that died
+/// by itself, both of which can end offline.
+#[test]
+fn state_event_says_whether_the_stop_was_asked_for() {
+    let mut record = runtime("C:/srv/a", 1, LifecycleState::Offline);
+    let json = |record: &ServerRuntime| serde_json::to_value(state_event(record)).unwrap();
+    assert_eq!(json(&record)["stopRequested"], false);
+    record.stop_requested = true;
+    assert_eq!(json(&record)["stopRequested"], true);
+}
+
 #[test]
 fn lifecycle_states_serialize_kebab_case() {
     let names: Vec<String> = ALL_STATES

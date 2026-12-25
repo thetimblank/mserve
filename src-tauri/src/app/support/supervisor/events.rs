@@ -13,6 +13,7 @@ pub(in crate::app) fn state_event(runtime: &ServerRuntime) -> ServerRuntimeState
         exit_code: runtime.exit_code,
         stderr_tail: runtime.stderr_tail.iter().cloned().collect(),
         server_port: Some(runtime.server_port),
+        stop_requested: runtime.stop_requested,
     }
 }
 
@@ -44,5 +45,6 @@ pub(in crate::app) fn offline_state_event(
         exit_code: None,
         stderr_tail: Vec::new(),
         server_port: Some(server_port),
+        stop_requested: false,
     }
 }
