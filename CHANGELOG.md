@@ -11,7 +11,7 @@ updating, so write what a server owner notices, in plain words.
 - Toybox tab: change the time, weather and game rules, act on players, and set off fun events. Pin your favorites to the Overview.
 - Announcements, countdown timers, scheduled actions and your own custom buttons, which keep running with the server's page closed.
 - Seamless wake (optional, for Paper, Purpur and Folia): a player who joins a sleeping server waits on the loading screen, then lands in the world.
-- Proxies have a Network tab showing the servers behind them.
+- Velocity and BungeeCord proxies have a Network tab: add, remove and order the servers behind them, and MSERVE sets up their configs.
 - Ban a player's IP address, and get asked to whitelist someone who tried to join.
 - MSERVE checks for updates on its own and shows you what changed.
 

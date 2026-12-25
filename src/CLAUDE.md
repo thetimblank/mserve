@@ -11,7 +11,7 @@ contract, event list, and release rule.
 | `pages/` | One file per route (`Home`, `Servers`, `Server`, `Settings`, `Network`, `Setup`, `JavaGuide`, `CreateServer`, `Feedback`) |
 | `pages/server/` | Server-detail building blocks: `hooks/`, `stats/`, panels, tabs, utils |
 | `pages/create-server/` | Multi-slide creation wizard + its own Context |
-| `pages/network/` | React Flow canvas + multi-server orchestration |
+| `pages/network/` | React Flow canvas (hidden for launch) + multi-server orchestration |
 | `components/` | Shared feature components (cards, forms, editors, the runtime monitor) |
 | `components/ui/` | shadcn/Radix primitives (button, dialog, select, chart…) — generated style, edit sparingly |
 | `data/` | **Global state**: React Context providers (see below) |
@@ -61,7 +61,7 @@ through the shared `lib/server-start-recovery.ts`.
 
 ## State (Context, not Redux/Zustand)
 
-Six providers in `data/` (plus the theme). Three persist to `localStorage`
+Seven providers in `data/` (plus the theme). Three persist to `localStorage`
 (through `lib/local-storage.ts`), and networks also persist to disk:
 
 | Provider | File | Storage key |
@@ -72,6 +72,7 @@ Six providers in `data/` (plus the theme). Three persist to `localStorage`
 | `JavaRuntimesProvider` | `data/java-runtimes.tsx` | none (rescanned on startup) |
 | `JavaDownloadProvider` | `data/java-download.tsx` | none (transient dialog state) |
 | `ServerUpdatesProvider` | `data/server-updates.tsx` | none (jar update checks, re-run each launch) |
+| `NetworkSyncProvider` | `data/network-sync.tsx` | none (writes network edits to config files; prunes servers that left mserve, writing config only when the folder was deleted) |
 | Theme | `components/theme-provider.tsx` | `vite-ui-theme` (default `dark`) |
 
 > Bumping a persisted schema = bump the key version suffix (`.v4`, `.v1`) so old
@@ -83,6 +84,16 @@ console/telemetry listeners in `use-server-runtime-feeds.ts` and start/stop/rest
 `use-server-runtime-actions.ts`) and `use-server-terminal.ts` (per-server console history).
 Prefer extending these over inlining logic in JSX. Automatic backups aren't
 frontend logic: the backend supervisor runs them.
+
+**Networks:** a proxy's Network tab (`pages/server/server-network-tab.tsx` and
+`pages/server/network/`) is where its backends are added, removed and ordered. The
+record in `networks.json` is the wanted state; `lib/network/plan.ts` compares it with
+the files as they will be on the next start and writes only what differs
+(`proxy-config.ts`: velocity.toml and BungeeCord's config.yml; `backend-config.ts`:
+server.properties, spigot.yml, Paper's configs, and restoring them on removal). Edit a
+network through `useNetworkSync().editNetwork`, which saves at once and one write at a
+time; while a server runs the backend stages its files. The `/network` canvas is behind
+`SERVER_NETWORKS_PAGE_ENABLED` (`lib/features.ts`).
 
 **Toybox:** every action (World panel, player menus, the Toybox tab) is one entry in
 the registry `lib/toybox/actions.ts` (sections, inputs, command builder, `minVersion`,
@@ -129,7 +140,7 @@ their split-out parts the same way, so keep importing from those.
 /servers                   all servers
 /setup                     initial setup
 /java-guide                Java compatibility guide
-/network                   network canvas
+/network                   network canvas (off: redirects to /servers, see lib/features.ts)
 /servers/new               creation wizard
 /servers/:serverId/:tab?   server detail (tab optional)
 /feedback                  feedback / bug report

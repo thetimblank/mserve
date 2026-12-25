@@ -147,6 +147,8 @@ pub fn run() {
             write_networks_config,
             read_server_network_file,
             write_server_network_file,
+            get_server_network_port,
+            set_server_network_port,
             get_default_servers_root_path,
             open_server_folder,
             open_server_path,

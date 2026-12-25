@@ -3,7 +3,7 @@
 use super::file_ops::copy_dir_filtered;
 use super::sources::{CONFIG_SCOPE_DIR, CONFIG_SCOPE_FILES};
 use super::worlds::world_restore_plan;
-use crate::app::support::forget_pending_file;
+use crate::app::support::{NESTED_STAGEABLE_FILES, forget_pending_file};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -100,6 +100,11 @@ pub(in crate::app) fn restore_backup_contents(
         }
         copy_dir_filtered(&config_dir_source, &destination)?;
         restored_configs = true;
+        for file in NESTED_STAGEABLE_FILES {
+            if let Err(err) = forget_pending_file(server_directory, file) {
+                eprintln!("Could not drop the pending changes to {file} after a restore: {err}");
+            }
+        }
     }
     if restored_configs {
         restored.push("configs".to_string());
