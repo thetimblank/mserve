@@ -44,6 +44,16 @@ pub(in crate::app) fn is_restoring(key: &str) -> bool {
         .contains(key)
 }
 
+/// The keys of the servers being restored.
+pub(in crate::app) fn servers_being_restored() -> Vec<String> {
+    RESTORING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .cloned()
+        .collect()
+}
+
 /// Restores everything a backup contains back into the server: worlds (the
 /// folders the snapshot takes as worlds, see `is_world_folder`, into the folders
 /// `world_restore_plan` picks), the plugins/mods folders, and captured config

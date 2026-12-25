@@ -54,6 +54,7 @@ fn runtime(directory: &str, generation: u64, state: LifecycleState) -> ServerRun
         generation,
         stop_requested: false,
         stop_requested_at: None,
+        quit_stop: false,
         playit_stop: None,
         tunnel_address: None,
         java_executable: Some("java".to_string()),

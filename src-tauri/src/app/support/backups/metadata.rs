@@ -6,6 +6,29 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(super) const BACKUP_METADATA_FILE_NAME: &str = ".mserve-backup.json";
+/// In a backup folder from before the first file is copied until the backup is
+/// whole. One that still has it was cut off (a force quit, a crash, a power
+/// cut): it is never listed or restored, and the next backup removes it.
+pub(super) const INCOMPLETE_MARKER: &str = ".mserve-backup-incomplete";
+
+/// Whether this backup folder was cut off while it was being made.
+pub(in crate::app) fn is_incomplete_backup(backup_directory: &Path) -> bool {
+    backup_directory.join(INCOMPLETE_MARKER).exists()
+}
+
+/// Removes the cut-off backups under `backup_root`. Only call while holding the
+/// server's backup slot or restore claim, so none of them is still being made.
+pub(super) fn remove_incomplete_backups(backup_root: &Path) {
+    let Ok(entries) = fs::read_dir(backup_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if is_folder && is_incomplete_backup(&entry.path()) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct BackupSnapshotMetadata {

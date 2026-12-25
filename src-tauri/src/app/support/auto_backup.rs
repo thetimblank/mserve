@@ -135,6 +135,14 @@ pub(in crate::app) fn is_backup_slot_taken(key: &str) -> bool {
         .is_ok_and(|in_flight| in_flight.iter().any(|running| running == key))
 }
 
+/// The keys of the servers whose backup slot is taken.
+pub(in crate::app) fn servers_with_backup_tasks() -> Vec<String> {
+    IN_FLIGHT
+        .lock()
+        .map(|in_flight| in_flight.clone())
+        .unwrap_or_default()
+}
+
 /// Blocks a start until the server's backup slot is free, so a new JVM never
 /// writes the world while it's being copied (a restart, a wake, or a start
 /// clicked right after a stop).

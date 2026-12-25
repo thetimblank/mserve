@@ -56,6 +56,22 @@ pub(super) fn mark_sleeping(runtime: &mut ServerRuntime) {
     runtime.sleep_requested = true;
 }
 
+/// Marks the runtime stopping, if it is still the same one, and returns the
+/// event to report it with.
+fn mark_generation_stopping(
+    processes: &Processes,
+    key: &str,
+    generation: u64,
+) -> Option<ServerRuntimeStateEvent> {
+    let mut guard = processes.lock().ok()?;
+    let runtime = guard.get_mut(key)?;
+    if runtime.generation != generation {
+        return None;
+    }
+    mark_stopping(runtime);
+    Some(state_event(runtime))
+}
+
 /// After an out-of-lock RCON shutdown, marks the runtime stopping — if it is still
 /// the same runtime — and reports it.
 pub(super) fn mark_stopping_if_current(
@@ -64,23 +80,37 @@ pub(super) fn mark_stopping_if_current(
     generation: u64,
     app: &tauri::AppHandle,
 ) {
-    let event = processes.lock().ok().and_then(|mut guard| {
-        let runtime = guard.get_mut(key)?;
-        if runtime.generation != generation {
-            return None;
-        }
-        mark_stopping(runtime);
-        Some(state_event(runtime))
-    });
-    if let Some(event) = event {
+    if let Some(event) = mark_generation_stopping(processes, key, generation) {
         let _ = app.emit("server-runtime-state", event);
     }
 }
 
-fn stop_server_blocking(
+/// What a stop has to tell the UI.
+pub(super) enum StopNotice {
+    State(ServerRuntimeStateEvent),
+    /// The server is gone from the runtime map (its tunnel with it).
+    Offline(ServerRuntimeStateEvent),
+}
+
+pub(super) fn stop_server_blocking(
     directory: &str,
     processes: &Processes,
     app: &tauri::AppHandle,
+) -> Result<String, String> {
+    stop_server_with(directory, processes, &|notice| match notice {
+        StopNotice::State(event) => {
+            let _ = app.emit("server-runtime-state", event);
+        }
+        StopNotice::Offline(event) => emit_offline(app, event),
+    })
+}
+
+/// What Stop does, for the button and for quitting: releases a sleeping server,
+/// cancels a starting one, or sends the provider's stop command.
+pub(super) fn stop_server_with(
+    directory: &str,
+    processes: &Processes,
+    notify: &dyn Fn(StopNotice),
 ) -> Result<String, String> {
     let key = server_key(directory);
     let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
@@ -94,7 +124,7 @@ fn stop_server_blocking(
         let event = release_sleeping(runtime);
         guard.remove(&key);
         drop(guard);
-        emit_offline(app, event);
+        notify(StopNotice::Offline(event));
         return Ok("Server is no longer sleeping.".to_string());
     }
 
@@ -104,7 +134,7 @@ fn stop_server_blocking(
         mark_stopping(runtime);
         let event = state_event(runtime);
         drop(guard);
-        let _ = app.emit("server-runtime-state", event);
+        notify(StopNotice::State(event));
         return Ok("Cancelling the start.".to_string());
     }
 
@@ -114,7 +144,7 @@ fn stop_server_blocking(
         mark_stopping(runtime);
         let event = state_event(runtime);
         drop(guard);
-        let _ = app.emit("server-runtime-state", event);
+        notify(StopNotice::State(event));
         stop.send();
         return Ok("Stopping server.".to_string());
     }
@@ -134,7 +164,9 @@ fn stop_server_blocking(
         // drop the socket before replying, so a missing reply doesn't mean it
         // ignored us.
         connected = true;
-        mark_stopping_if_current(processes, &key, generation, app);
+        if let Some(event) = mark_generation_stopping(processes, &key, generation) {
+            notify(StopNotice::State(event));
+        }
         client.command(command)
     });
     match sent {
