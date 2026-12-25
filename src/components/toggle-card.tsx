@@ -1,10 +1,10 @@
 /**
  * A card with one on/off choice: title and a short description on the left,
- * the checkbox on the right. Clicking anywhere on the card toggles it, except
- * on the `titleAddon` (a help button) and the `children` (their own controls).
- * Keyboard focus stays on the checkbox. Content that only applies while it's
- * on (a duration picker) goes in `children` and shows under the description
- * when checked.
+ * the checkbox on the right, and a background that shows whether it is on.
+ * Clicking anywhere on the card toggles it, except on the `titleAddon` (a help
+ * button) and the `children` (their own controls). Keyboard focus stays on the
+ * checkbox. Content that only applies while it's on (a duration picker) goes in
+ * `children` and shows under the description when checked.
  *
  *   <ToggleCard id='auto-restart' title='Restart after a crash'
  *     description='…' checked={on} onCheckedChange={setOn}
@@ -14,6 +14,7 @@ import * as React from 'react';
 import { AnimatePresence, m } from 'motion/react';
 
 import { Checkbox } from '@/components/ui/checkbox';
+import { TOGGLE_OFF_SURFACE, TOGGLE_ON_SURFACE } from '@/lib/toggle-surface';
 import { cn } from '@/lib/utils';
 
 type ToggleCardProps = {
@@ -77,9 +78,9 @@ export const ToggleCard: React.FC<ToggleCardProps> = ({
 			onCheckedChange(!checked);
 		}}
 		className={cn(
-			'rounded-2xl border-2 p-4 transition-colors dark:border-transparent dark:bg-secondary/50',
+			'rounded-2xl border-2 p-4 transition-colors',
+			checked ? TOGGLE_ON_SURFACE : TOGGLE_OFF_SURFACE,
 			disabled ? 'cursor-not-allowed' : 'cursor-pointer',
-			checked && 'border-primary/40 dark:border-primary/40',
 			className,
 		)}>
 		<div className='flex items-start gap-4'>

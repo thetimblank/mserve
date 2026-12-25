@@ -54,10 +54,7 @@ export interface Server extends MserveJsonProps {
 		contents?: string[];
 	}[];
 	datapacks: ServerContentItem[];
-	worlds: (Omit<ServerContentItem, 'url' | 'source'> & {
-		/** Whether backups copy this world: they miss worlds kept in a separate folder. */
-		backedUp?: boolean;
-	})[];
+	worlds: Omit<ServerContentItem, 'url' | 'source'>[];
 	plugins: ServerContentItem[];
 	mods: ServerContentItem[];
 	stats: MserveStats;

@@ -18,3 +18,5 @@ export const DEFAULT_SLEEP_IDLE_MINUTES = 15;
 export const SLEEP_IDLE_PRESETS_MINUTES: readonly number[] = [5, 10, 15, 30, 60, 120];
 export const DEFAULT_TELEMETRY_HOST = '127.0.0.1';
 export const DEFAULT_TELEMETRY_PORT = 25565;
+
+export const DISCORD_INVITE_URL = 'https://discord.gg/v9dA5B5qX4';

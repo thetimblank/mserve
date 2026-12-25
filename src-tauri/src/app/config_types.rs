@@ -58,6 +58,10 @@ pub(super) struct InitServerResult {
     pub(super) id: String,
     pub(super) file: String,
     pub(super) directory: String,
+    /// The port saved to the new server's mserve.json. Only set by
+    /// `initialize_server`: an import takes it from the sync that follows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) telemetry_port: Option<u16>,
 }
 
 #[derive(Debug, Deserialize)]

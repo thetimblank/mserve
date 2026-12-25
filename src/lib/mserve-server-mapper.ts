@@ -73,8 +73,8 @@ const buildServerShell = (
 // not already backend-sanitized), so it keeps light guards; `buildImportedServer`
 // copies its already-sanitized config straight through.
 
-/** Only the identity fields of the IPC result are needed to build a Server. */
-type InitServerIdentity = Pick<InitServerResult, 'id' | 'file' | 'directory'>;
+/** The fields of the IPC result needed to build a Server. */
+type InitServerIdentity = Pick<InitServerResult, 'id' | 'file' | 'directory' | 'telemetryPort'>;
 
 export const buildCreatedServer = (form: ServerSetupFormData, result: InitServerIdentity): Server => ({
 	...buildServerShell(result.directory),
@@ -99,7 +99,8 @@ export const buildCreatedServer = (form: ServerSetupFormData, result: InitServer
 	custom_flags: isProxyProvider(form.provider) ? [] : ['--nogui'],
 	provider: createProvider(form.provider ?? DEFAULT_SERVER_PROVIDER, { file: result.file }),
 	telemetry_host: DEFAULT_TELEMETRY_HOST,
-	telemetry_port: DEFAULT_TELEMETRY_PORT,
+	// A proxy's default isn't 25565, and a settings save writes this value back.
+	telemetry_port: result.telemetryPort ?? DEFAULT_TELEMETRY_PORT,
 	created_at: new Date().toISOString(),
 });
 

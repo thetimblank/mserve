@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { AutoSaveIndicator } from '@/components/auto-save/auto-save-indicator';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -101,7 +101,6 @@ export const ToyboxAnnouncementsEditor: React.FC<Props> = ({ announcements, save
 								className='ml-auto'
 								aria-label={`Delete announcement ${index + 1}`}
 								onClick={() => setDraft((current) => current.filter((other) => other.id !== entry.id))}>
-								<Trash2 />
 								Delete
 							</Button>
 						</div>
