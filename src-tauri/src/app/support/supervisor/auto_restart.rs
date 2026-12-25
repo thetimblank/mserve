@@ -2,6 +2,7 @@
 
 use super::run_end::TerminalOutcome;
 use crate::app::ServerRuntime;
+use crate::app::support::quit_state::is_quitting;
 use crate::app::support::runtime_io::emit_system_line;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -73,7 +74,9 @@ pub(super) fn maybe_auto_restart(
     processes: &Arc<Mutex<HashMap<String, ServerRuntime>>>,
     app: &tauri::AppHandle,
 ) {
-    if !(outcome.auto_restart && !outcome.requested && outcome.ever_online) {
+    if !(outcome.auto_restart && !outcome.requested && outcome.ever_online)
+        || is_quitting(processes)
+    {
         return;
     }
 

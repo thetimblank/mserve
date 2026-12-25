@@ -1,7 +1,7 @@
-//! Force-killing one server or all of them.
+//! Force-killing one server, or all of them when a quit gives up on waiting.
 
 use super::Processes;
-use super::reservation::is_start_reservation;
+use super::reservation::{is_adopted, is_start_reservation};
 use super::stop::{emit_offline, mark_stopping, release_sleeping, stop_sleep_listener};
 use crate::app::commands::run_blocking;
 use crate::app::support::{
@@ -9,6 +9,7 @@ use crate::app::support::{
     remove_if_current, server_key, state_event,
 };
 use crate::app::{LifecycleState, RuntimeState, ServerRuntime};
+use std::sync::atomic::Ordering;
 use tauri::{Emitter, State};
 
 /// Kills the process mserve owns and returns the message to show; `None` when
@@ -46,6 +47,10 @@ fn force_kill_server_blocking(
             drop(guard);
             emit_offline(app, event);
             return Ok("Server is no longer sleeping.".to_string());
+        }
+        // Killed by the user: a restart that is waiting for this run is off.
+        if let Some(cancel) = &runtime.restart_cancel {
+            cancel.store(true, Ordering::Relaxed);
         }
         mark_stopping(runtime);
         let event = state_event(runtime);
@@ -97,20 +102,26 @@ pub(in crate::app) async fn force_kill_server(
     run_blocking(move || force_kill_server_blocking(&directory, &processes, &app)).await
 }
 
-#[tauri::command]
-pub(in crate::app) fn force_kill_all_servers(state: State<'_, RuntimeState>) -> Result<(), String> {
-    let mut guard = state.processes.lock().map_err(|_| "Runtime lock failed.")?;
+/// Kills every server mserve owns without letting it save, and lets go of the
+/// ports and public access mserve holds for them. Adopted servers are left alone.
+pub(super) fn kill_owned_servers(processes: &Processes) {
+    let Ok(mut guard) = processes.lock() else {
+        return;
+    };
     for runtime in guard.values_mut() {
-        mark_stopping(runtime);
+        if is_adopted(runtime) {
+            continue;
+        }
+        // Nothing runs behind a sleeping server: marked as stopping it would
+        // read as a start to cancel.
+        if runtime.state != LifecycleState::Sleeping {
+            mark_stopping(runtime);
+        }
         // Release any wake listener so its port is freed on shutdown.
         stop_sleep_listener(runtime);
         runtime.stop_public_access();
-        if let Some(child) = runtime.child.as_mut() {
-            kill_child_process_group(child);
-            let _ = child.kill();
-        }
+        force_kill_child(runtime);
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -119,6 +130,8 @@ mod tests {
     use super::*;
     use crate::app::support::isolate_in_own_process_group;
     use std::process::Stdio;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn force_kill_leaves_an_already_exited_child_to_its_supervisor() {
@@ -160,5 +173,26 @@ mod tests {
 
         runtime.child = None;
         assert!(force_kill_child(&mut runtime).is_none());
+    }
+
+    #[test]
+    fn killing_owned_servers_leaves_a_sleeping_one_asleep() {
+        let mut runtime = runtime_with_exited_child();
+        runtime.child = None;
+        runtime.pid = None;
+        runtime.state = LifecycleState::Sleeping;
+        let listener = Arc::new(AtomicBool::new(false));
+        runtime.sleep_stop = Some(listener.clone());
+        let processes: Processes = Arc::new(Mutex::new(
+            [("a".to_string(), runtime)].into_iter().collect(),
+        ));
+
+        kill_owned_servers(&processes);
+
+        assert!(listener.load(Ordering::Relaxed));
+        assert_eq!(
+            processes.lock().unwrap()["a"].state,
+            LifecycleState::Sleeping
+        );
     }
 }

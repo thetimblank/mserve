@@ -3,9 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
 	isTauri: vi.fn(() => true),
 	check: vi.fn(),
+	invoke: vi.fn(),
+	/** The order of the download, the backend commands and the install. */
+	steps: [] as string[],
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({ isTauri: mocks.isTauri }));
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: mocks.isTauri, invoke: mocks.invoke }));
 vi.mock('@tauri-apps/plugin-updater', () => ({ check: mocks.check }));
 
 import {
@@ -23,8 +26,12 @@ type FakeEvent =
 
 const fakeUpdate = (version: string, download?: (onEvent: (event: FakeEvent) => void) => Promise<void>) => ({
 	version,
-	downloadAndInstall: vi.fn(async (onEvent: (event: FakeEvent) => void) => {
+	download: vi.fn(async (onEvent: (event: FakeEvent) => void) => {
+		mocks.steps.push('download');
 		if (download) await download(onEvent);
+	}),
+	install: vi.fn(async () => {
+		mocks.steps.push('install');
 	}),
 });
 
@@ -32,6 +39,12 @@ beforeEach(() => {
 	resetAppUpdaterForTests();
 	mocks.isTauri.mockReturnValue(true);
 	mocks.check.mockReset();
+	mocks.steps.length = 0;
+	mocks.invoke.mockReset();
+	mocks.invoke.mockImplementation(async (command: string) => {
+		mocks.steps.push(command);
+		return command === 'resume_after_failed_update' ? true : undefined;
+	});
 });
 
 describe('checkForAppUpdate', () => {
@@ -92,6 +105,34 @@ describe('installAppUpdate', () => {
 		await expect(installAppUpdate()).resolves.toBe(false);
 		expect(getAppUpdaterSnapshot().error).toBe('signature mismatch');
 		expect(getAppUpdaterSnapshot().available?.version).toBe('3.8.0');
+	});
+
+	it('stops the servers between the download and the install', async () => {
+		mocks.check.mockResolvedValue(fakeUpdate('3.8.0'));
+		await checkForAppUpdate();
+		await installAppUpdate();
+		expect(mocks.steps).toEqual(['download', 'stop_servers_for_update', 'install']);
+	});
+
+	it('stops no server when the download fails', async () => {
+		const update = fakeUpdate('3.8.0', async () => {
+			throw new Error('offline');
+		});
+		mocks.check.mockResolvedValue(update);
+		await checkForAppUpdate();
+		await expect(installAppUpdate()).resolves.toBe(false);
+		expect(mocks.steps).toEqual(['download']);
+	});
+
+	it('lets servers be started again when the install fails', async () => {
+		const update = fakeUpdate('3.8.0');
+		update.install.mockRejectedValue(new Error('no space left'));
+		mocks.check.mockResolvedValue(update);
+		await checkForAppUpdate();
+		await expect(installAppUpdate()).resolves.toBe(false);
+		expect(mocks.steps).toEqual(['download', 'stop_servers_for_update', 'resume_after_failed_update']);
+		expect(getAppUpdaterSnapshot().error).toBe('no space left Servers that were running are stopped now.');
+		expect(getAppUpdaterSnapshot().status).toBe('idle');
 	});
 
 	it('does not check again once an update is installed', async () => {

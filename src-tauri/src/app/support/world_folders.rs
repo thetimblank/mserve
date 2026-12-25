@@ -69,6 +69,68 @@ pub(in crate::app) fn launch_level_name(directory: &Path) -> Option<String> {
     flag_value(flags, spellings).map(str::to_string)
 }
 
+/// The level the server loads: a launch flag, else `level-name` in the
+/// server.properties in `properties_in` (the server folder, or a backup whose
+/// copy a restore brings back), else `world`.
+pub(in crate::app) fn level_name(directory: &Path, properties_in: &Path) -> String {
+    launch_level_name(directory)
+        .or_else(|| read_property(properties_in, "level-name"))
+        .unwrap_or_else(|| "world".to_string())
+}
+
+/// Folders mserve or a backup scope owns. A world in a subfolder can't be in one:
+/// a restore replaces or writes them as a whole.
+const OWNED_FOLDERS: [&str; 6] = [
+    "plugins",
+    "mods",
+    "config",
+    "inactive",
+    ".backups",
+    "mserve-world-container",
+];
+
+/// Whether `path`, relative to the folder worlds are kept in, can hold a world in
+/// a subfolder: two or more plain names, not starting in a folder mserve owns.
+pub(in crate::app) fn is_nested_world_path(path: &Path) -> bool {
+    let plain = path
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)));
+    let mut parts = path.components();
+    let (Some(first), Some(_)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    // Windows ignores trailing dots and spaces: `config.` is `config`.
+    let first = first.as_os_str().to_string_lossy();
+    let first = first.trim_end_matches(['.', ' ']);
+    plain
+        && !OWNED_FOLDERS
+            .iter()
+            .any(|owned| first.eq_ignore_ascii_case(owned))
+}
+
+/// The folders of a level whose name has subfolders (`maps/survival`), relative
+/// to the folder worlds are kept in: the level, then the `_nether` and `_the_end`
+/// folders Bukkit puts beside it (it names them `<level-name>_<dimension>`;
+/// vanilla keeps the dimensions inside the level folder). Empty for a single
+/// name, and for one that is absolute, uses `..` or lies in a folder mserve owns.
+pub(in crate::app) fn nested_level_folders(level: &str) -> Vec<PathBuf> {
+    let path = Path::new(level)
+        .components()
+        .filter(|part| *part != Component::CurDir)
+        .collect::<PathBuf>();
+    let Some(name) = path.file_name().filter(|_| is_nested_world_path(&path)) else {
+        return vec![];
+    };
+    ["", "_nether", "_the_end"]
+        .iter()
+        .map(|dimension| {
+            let mut folder = name.to_os_string();
+            folder.push(dimension);
+            path.with_file_name(folder)
+        })
+        .collect()
+}
+
 /// Whether two paths name the same folder, however they are spelled.
 pub(in crate::app) fn is_same_folder(first: &Path, second: &Path) -> bool {
     without_dots(first) == without_dots(second)
@@ -76,7 +138,8 @@ pub(in crate::app) fn is_same_folder(first: &Path, second: &Path) -> bool {
             .is_ok_and(|first| dunce::canonicalize(second).is_ok_and(|second| first == second))
 }
 
-fn without_dots(path: &Path) -> PathBuf {
+/// `path` with `.` and `..` resolved lexically.
+pub(in crate::app) fn without_dots(path: &Path) -> PathBuf {
     let mut resolved = PathBuf::new();
     for component in path.components() {
         match component {

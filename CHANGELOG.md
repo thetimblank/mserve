@@ -25,9 +25,15 @@ updating, so write what a server owner notices, in plain words.
 - The new server wizard asks how friends will connect, and no longer downloads the same jar twice.
 - Choose where exported worlds go, and turn off MSERVE's use of RCON per server.
 - Smoother status animations, clearer Java choices and a safer RAM slider.
+- Borders and dividers are the same thickness everywhere.
 
 ### Fixed
 
+- Quitting MSERVE lets running servers save and stop first, instead of cutting them off.
+- Installing an update on Windows stops running servers safely before it installs.
+- Shutting down, restarting or signing out of Windows, or logging out on Linux, saves and stops running servers first.
+- Stopping, restarting or sleeping a large server waits up to 5 minutes for it to save, instead of cutting it off after 10 seconds.
+- Backups include a world kept in a subfolder, such as a level-name of maps/survival.
 - Restoring a backup first saves everything it replaces, and uploaded worlds and datapacks land in the right folder.
 - Editing server.properties and velocity.toml no longer loses, blanks or invents settings.
 - Starting, stopping, sleeping and port conflicts behave more reliably.

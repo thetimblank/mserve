@@ -1,6 +1,9 @@
 use super::super::{ScannedDatapack, ScannedPlugin, ScannedWorld};
 use super::content_meta::read_content_meta;
-use super::world_folders::{level_directory, worlds_directory};
+use super::world_folders::{
+    level_directory, level_name, nested_level_folders, server_world_container, without_dots,
+    worlds_directory,
+};
 use std::collections::HashMap;
 use std::fs;
 use std::net::{IpAddr, UdpSocket};
@@ -265,6 +268,42 @@ pub(in crate::app) fn world_folders_in(directory: &Path) -> Vec<PathBuf> {
     worlds
 }
 
+/// The server's level folders that lie in a subfolder of `base` (the server
+/// folder or the world container), as `level-name=maps/survival` puts them, each
+/// with its path relative to `base`. [`world_folders_in`] doesn't see them; one
+/// inside a world folder directly in `base` is left to that world.
+pub(in crate::app) fn nested_level_worlds(
+    directory: &Path,
+    base: &Path,
+) -> Vec<(PathBuf, PathBuf)> {
+    nested_level_folders(&level_name(directory, directory))
+        .into_iter()
+        .filter_map(|relative| {
+            let path = base.join(&relative);
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            let outer = relative.components().next()?.as_os_str();
+            (is_world_folder(&path, &name)
+                && !is_world_folder(&base.join(outer), &outer.to_string_lossy()))
+            .then_some((relative, path))
+        })
+        .collect()
+}
+
+/// The nested level folders the Worlds tab lists, by the name it lists them
+/// under (`maps/survival`) with their path. None when the worlds are kept
+/// outside the server folder, whose worlds the tab doesn't show.
+pub(in crate::app) fn listed_nested_worlds(directory: &Path) -> Vec<(String, PathBuf)> {
+    let base = server_world_container(directory, |file| directory.join(file))
+        .unwrap_or_else(|| directory.to_path_buf());
+    if !base.starts_with(without_dots(directory)) {
+        return vec![];
+    }
+    nested_level_worlds(directory, &base)
+        .into_iter()
+        .map(|(relative, path)| (relative.to_string_lossy().replace('\\', "/"), path))
+        .collect()
+}
+
 pub(in crate::app) fn list_worlds(directory: &Path) -> Vec<ScannedWorld> {
     let mut worlds = vec![];
     let read =
@@ -293,6 +332,18 @@ pub(in crate::app) fn list_worlds(directory: &Path) -> Vec<ScannedWorld> {
         false,
         false,
         &mut worlds,
+    );
+    worlds.extend(
+        listed_nested_worlds(directory)
+            .into_iter()
+            .map(|(file, path)| ScannedWorld {
+                name: Some(file.clone()),
+                file,
+                size: Some(path_size_bytes(&path)),
+                added_at: fs::metadata(&path).ok().as_ref().and_then(added_at_millis),
+                path: path.to_string_lossy().into_owned(),
+                activated: true,
+            }),
     );
 
     dedup_by_file(worlds, |world| &world.file, |world| world.activated)
@@ -475,5 +526,26 @@ mod tests {
 
         assert_eq!(found, [("old", false), ("survival", true)]);
         assert_eq!(PathBuf::from(&worlds[1].path), live);
+    }
+
+    #[test]
+    fn a_level_in_a_subfolder_is_listed_with_its_dimension_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("server.properties"), "level-name=maps/survival\n").unwrap();
+        for name in ["survival", "survival_nether", "arena"] {
+            let world = root.join("maps").join(name);
+            fs::create_dir_all(&world).unwrap();
+            fs::write(world.join("level.dat"), b"x").unwrap();
+        }
+
+        let mut files = list_worlds(root)
+            .into_iter()
+            .map(|world| world.file)
+            .collect::<Vec<_>>();
+        files.sort();
+
+        // Other worlds under maps/ are not the server's level.
+        assert_eq!(files, ["maps/survival", "maps/survival_nether"]);
     }
 }

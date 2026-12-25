@@ -271,7 +271,7 @@ const JarVersionSelectorPane: React.FC<JarVersionSelectorPaneProps> = ({
 									key={row.id}
 									onClick={() => onSelectRow(row)}
 									className={[
-										'border-t transition-colors',
+										'border-t-2 transition-colors',
 										selected
 											? 'bg-accent text-accent-foreground'
 											: 'cursor-pointer hover:bg-secondary/50',

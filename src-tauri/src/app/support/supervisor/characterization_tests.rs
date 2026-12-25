@@ -7,7 +7,7 @@
 //! here.
 
 use super::decisions::{backs_up_on_close, terminal_state};
-use super::run_end::STOP_GRACE;
+use super::run_end::{STOP_LIMIT, StopLimits};
 use super::*;
 use crate::app::TpsCommandState;
 use crate::app::support::supervisor::auto_restart::{
@@ -54,6 +54,8 @@ fn runtime(directory: &str, generation: u64, state: LifecycleState) -> ServerRun
         generation,
         stop_requested: false,
         stop_requested_at: None,
+        slow_stop_said: false,
+        restart_cancel: None,
         playit_stop: None,
         tunnel_address: None,
         java_executable: Some("java".to_string()),
@@ -84,7 +86,10 @@ fn timing_constants_are_unchanged() {
     assert_eq!(ONLINE_POLL, Duration::from_millis(5000));
     assert_eq!(EXTERNAL_OFFLINE_STREAK, 3);
     assert_eq!(STARTING_WARNING_AFTER, Duration::from_secs(180));
-    assert_eq!(STOP_GRACE, Duration::from_secs(10));
+    // Changed on purpose from a 10 second grace: it cut slow saves off.
+    assert_eq!(STOP_LIMIT, Duration::from_secs(5 * 60));
+    assert_eq!(StopLimits::DEFAULT.notice, Duration::from_secs(30));
+    assert_eq!(StopLimits::DEFAULT.kill, STOP_LIMIT);
     assert_eq!(INTERVAL_BACKUP_CHECK, Duration::from_secs(60));
 }
 

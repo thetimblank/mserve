@@ -25,7 +25,7 @@ export const JoinPromptList: React.FC<Props> = ({ prompts, now, whitelistUrl, di
 	if (prompts.length === 0) return null;
 	return (
 		<div className='border-b-2 px-6 py-2 dark:border-background/60'>
-			<ul aria-live='polite' aria-label='Join attempts' className='divide-y'>
+			<ul aria-live='polite' aria-label='Join attempts' className='divide-y-2'>
 				{prompts.map((prompt) => {
 					const pulsing = isJoinPromptPulsing(prompt, now);
 					return (
