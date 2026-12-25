@@ -71,8 +71,8 @@ pub(super) struct BackupSnapshotMetadata {
     /// was taken. Unset for backups made before mserve copied containers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) used_world_container: Option<bool>,
-    /// The level folders that lie in a subfolder (`level-name=maps/survival`),
-    /// as paths inside the backup.
+    /// The world folders that lie in subfolders (`maps/survival`), as paths
+    /// inside the backup.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) level_worlds: Vec<String>,
 }

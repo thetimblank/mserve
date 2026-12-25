@@ -95,8 +95,11 @@ export const HELP_TOPICS: Record<HelpTopicId, HelpTopic> = {
 			{
 				icon: Layers,
 				title: 'Choose what gets saved',
-				body: 'Backups capture your worlds (with their datapacks) by default. You can also include:',
-				bullets: ['Plugins or mods, with their configs', 'Core config files like server.properties and the whitelist'],
+				body: 'Backups capture your worlds (with their datapacks) by default, including ones in subfolders unless they look like copies. You can also include:',
+				bullets: [
+					'Plugins or mods, with their configs',
+					'Core config files like server.properties and the whitelist',
+				],
 			},
 			{
 				icon: ListFilter,

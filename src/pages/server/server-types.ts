@@ -51,6 +51,7 @@ export type ScanServerContentsResult = {
 	backups: ScannedBackupEntry[];
 	worldsSizeBytes: number;
 	backupsSizeBytes: number;
+	unbackedWorlds: NonNullable<MserveServer['unbackedWorlds']>;
 };
 
 /** Backend lifecycle states (mirrors the Rust `LifecycleState`, kebab-case). */

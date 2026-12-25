@@ -6,7 +6,7 @@ use super::{has_zip_extension, remove_path};
 use crate::app::commands::run_blocking;
 use crate::app::support::{
     copy_dir_filtered, extract_zip_to_directory, forget_content_meta, is_simple_relative_name,
-    item_roots, level_name, nested_level_folders,
+    item_roots, launch_level_name, level_name, nested_level_folders, subfolder_worlds,
 };
 use crate::app::{UploadItemPayload, UploadPreview};
 use std::collections::BTreeSet;
@@ -87,7 +87,7 @@ fn upload_plan(upload: &UploadTarget) -> Result<Vec<(PathBuf, String)>, String> 
 }
 
 /// A world upload lands directly in the folder worlds are kept in, so it can't
-/// replace a level in a subfolder. Refused rather than adding a world under its
+/// replace a world in a subfolder. Refused rather than adding a world under its
 /// name that the server never loads.
 fn refuse_nested_level(
     upload: &UploadTarget,
@@ -97,17 +97,48 @@ fn refuse_nested_level(
     if item_type != "world" {
         return Ok(());
     }
+    let named = |folder: &Path| {
+        let leaf = folder.file_name()?.to_str()?;
+        names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(leaf))
+            .then(|| folder.to_string_lossy().replace('\\', "/"))
+    };
     let level = level_name(&upload.server_directory, &upload.server_directory);
-    for folder in nested_level_folders(&level) {
-        let Some(leaf) = folder.file_name().and_then(|name| name.to_str()) else {
-            continue;
+    if let Some(folder) = nested_level_folders(&level)
+        .iter()
+        .find_map(|folder| named(folder))
+    {
+        let setting = if launch_level_name(&upload.server_directory).is_some() {
+            "a launch option"
+        } else {
+            "level-name"
         };
-        if names.iter().any(|name| name.eq_ignore_ascii_case(leaf)) {
-            let folder = folder.to_string_lossy().replace('\\', "/");
-            return Err(format!(
-                "This server loads its world from \"{folder}\" (level-name), a subfolder mserve can't upload into. Copy the world into that folder by hand."
-            ));
-        }
+        return Err(format!(
+            "This server loads its world from \"{folder}\" ({setting}), a subfolder mserve can't upload into. Copy the world into that folder by hand."
+        ));
+    }
+    let found = subfolder_worlds(&upload.server_directory);
+    // Ones that aren't backed up count too, unless the upload has a place of its
+    // own: replacing a world directly here, or the server's main world. Worlds
+    // kept outside the server folder may be another server's.
+    let level_leaf = Path::new(&level).file_name();
+    let unprotected = found.unprotected.iter().filter(|folder| {
+        found.base.starts_with(&upload.server_directory)
+            && folder.file_name().is_some_and(|leaf| {
+                !upload.target_root.join(leaf).exists()
+                    && level_leaf.is_none_or(|level| !level.eq_ignore_ascii_case(leaf))
+            })
+    });
+    if let Some(folder) = found
+        .live
+        .iter()
+        .chain(unprotected)
+        .find_map(|folder| named(folder))
+    {
+        return Err(format!(
+            "This server has a world at \"{folder}\", a subfolder mserve can't upload into. Copy the world into that folder by hand, or rename the upload."
+        ));
     }
     Ok(())
 }
@@ -264,5 +295,46 @@ mod tests {
 
         upload_server_item_blocking(&upload("creative")).unwrap();
         assert!(server.path().join("creative").join("level.dat").is_file());
+    }
+
+    #[test]
+    fn a_world_named_like_a_plugin_world_in_a_subfolder_is_not_uploaded_beside_it() {
+        let server = tempfile::tempdir().unwrap();
+        // A live world, and a copy that mustn't block an upload.
+        for folder in ["maps/arena", "backups/lobby"] {
+            fs::create_dir_all(server.path().join(folder)).unwrap();
+            fs::write(server.path().join(folder).join("level.dat"), "nbt").unwrap();
+        }
+        let source = tempfile::tempdir().unwrap();
+        let upload = |name: &str| {
+            let folder = source.path().join(name);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("level.dat"), "new").unwrap();
+            UploadItemPayload {
+                directory: server.path().to_string_lossy().to_string(),
+                item_type: "world".to_string(),
+                source_path: folder.to_string_lossy().to_string(),
+            }
+        };
+
+        let error = upload_server_item_blocking(&upload("Arena")).unwrap_err();
+        assert!(error.contains("maps/arena"), "{error}");
+        assert!(!server.path().join("Arena").exists());
+
+        upload_server_item_blocking(&upload("lobby")).unwrap();
+        assert!(server.path().join("lobby").join("level.dat").is_file());
+
+        // Two plugin worlds with one name aren't backed up, and aren't replaced
+        // by an upload either. A copy of a world that is directly here, or of
+        // the main world, doesn't keep that one from being uploaded.
+        for folder in ["maps/duel", "minigames/duel", "saves/lobby", "saves/world"] {
+            fs::create_dir_all(server.path().join(folder)).unwrap();
+            fs::write(server.path().join(folder).join("level.dat"), "nbt").unwrap();
+        }
+        let error = upload_server_item_blocking(&upload("duel")).unwrap_err();
+        assert!(error.contains("maps/duel"), "{error}");
+        assert!(!server.path().join("duel").exists());
+        upload_server_item_blocking(&upload("lobby")).unwrap();
+        upload_server_item_blocking(&upload("world")).unwrap();
     }
 }
