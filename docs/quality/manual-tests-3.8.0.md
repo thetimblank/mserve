@@ -1,7 +1,7 @@
 # Manual tests for 3.8.0
 
-Run these on the installed pre-release (`3.8.0-1`), not on a dev build. There are six
-lists of about 20 to 30 minutes each. They cover what the automated tests can't: upgrades,
+Run these on the installed pre-release (`3.8.0-1`), not on a dev build. There are seven
+lists of about 15 to 30 minutes each. They cover what the automated tests can't: upgrades,
 old versions, modpacks, a real game client, and killing things at bad moments. The nightly
 run already starts and stops a fresh Vanilla, Paper and Velocity server, so that isn't
 repeated here.
@@ -23,6 +23,7 @@ covered.
 | 4 | Fabric or Forge modpack | |
 | 5 | Velocity with two Papers | |
 | 6 | Backups, crashes, sleep | |
+| 7 | Quitting, updating and shutting down | |
 
 ## 1. Upgrading from 3.7.0
 
@@ -120,14 +121,30 @@ Use a small Paper server with auto restart on. Join and place a sign before you 
 6. [ ] End Java while the server is Online. It says it will restart shortly, and does.
 7. [ ] Do that until it gives up. After three automatic restarts within ten minutes, the next crash leaves it Crashed, with a message that auto restart is paused.
 8. [ ] Start it yourself. It works.
-9. [ ] With the app window open and the server running, right-click the tray icon and choose Quit MSERVE. The app warns you and lists the server. Cancel: the server is still Online.
-10. [ ] End `mserve` itself in Task Manager while the server runs. No Java process is left behind. Reopen the app and start the server: no "port in use" and no world lock error.
+9. [ ] End `mserve` itself in Task Manager while the server runs. No Java process is left behind. Reopen the app and start the server: no "port in use" and no world lock error.
 
 **Sleep and ports**
 
-11. [ ] Press Sleep, then Awake straight after. It ends Online, not stuck on Starting.
-12. [ ] Give a second server the same port and start it. The app moves it to a free port and shows the new address. The first server is not affected.
+10. [ ] Press Sleep, then Awake straight after. It ends Online, not stuck on Starting.
+11. [ ] Give a second server the same port and start it. The app moves it to a free port and shows the new address. The first server is not affected.
 
 **Reporting**
 
-13. [ ] Feedback page: send one bug report. It says it was sent, and it arrives in Sentry without your Windows user name in it.
+12. [ ] Feedback page: send one bug report. It says it was sent, and it arrives in Sentry without your Windows user name in it.
+
+## 7. Quitting, updating and shutting down
+
+Use the small Paper server from list 6. "Saved" below means: the block you placed is there
+after the next start, and the end of the server's `logs/latest.log` (before that start) says
+"Stopping server" and that all dimensions are saved. Save your own work in other programs
+before steps 6 to 8.
+
+1. [ ] With the server running, close the window. The app warns you and lists the server. Cancel: the server is still Online.
+2. [ ] Place a block, close the window again and confirm. A dialog shows the server stopping, then mserve closes by itself. Saved.
+3. [ ] Put the app in background mode with the server running, place a block, and choose Quit MSERVE in the tray menu. mserve is gone after a moment. Saved, and no Java process is left.
+4. [ ] Turn on the on-close backup, then quit with the server running. The dialog says it is finishing a backup, and the backup is listed after you reopen the app.
+5. [ ] Press Restart, then Stop before it is back. It ends Offline and does not start again.
+6. [ ] Place a block, put the app in background mode, and choose Restart in the Windows Start menu. If "Saving your Minecraft servers" appears, don't press "Restart anyway". After signing in: saved.
+7. [ ] Do the same with Sign out, with the app window open. Saved.
+8. [ ] Do the same with Shut down, and cancel it if you get the chance. The server may have stopped and mserve may have closed, which is expected. Saved.
+9. [ ] Together with list 1, step 9: let 3.8.0-1 update itself while the server runs. The app asks to stop the servers first, stops them, then installs. Saved.

@@ -592,7 +592,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: start a manual backup of a large world, then delete it, restore another backup or start the server before it finishes.
 - How to confirm: not run. Found by reading while fixing BUG-065. Check which of these the UI already blocks while it is busy.
 - Suggested test: with a manual backup in progress, delete_server_backup returns the "backup slot taken" error and leaves the folder in place.
-- Status: open
+- Status: fixed in fix/backup-data-loss (#204). A manual backup claims the server's backup slot, like deletes and automatic backups.
 
 ## BUG-073 [medium] [likely] Saving backup settings during a restore can delete the backup being restored
 - Where: src-tauri/src/app/commands/backups.rs:91 (apply_server_backup_retention takes no claim and protects no backup); called after a settings save in src/pages/server/hooks/use-server-backup-actions.ts:179
@@ -600,7 +600,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: start a restore of an old backup, then save a lower backup count or age limit before it finishes.
 - How to confirm: not run. Found by reading while fixing BUG-065.
 - Suggested test: apply_server_backup_retention during an active restore claim deletes nothing and returns an error.
-- Status: open
+- Status: fixed in fix/backup-data-loss (#204). Applying retention after a settings save takes the same claim.
 
 ## BUG-074 [low] [likely] A server whose port is held by another program can briefly show as online
 - Where: src-tauri/src/app/support/supervisor.rs:327 (next_state turns `starting` into `online` as soon as anything accepts on the port)
@@ -672,7 +672,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: create a BungeeCord proxy, then save its settings before its first start or an app restart.
 - How to confirm: not run. Found by reading while fixing BUG-059.
 - Suggested test: a newly created server takes its port from the backend's result.
-- Status: open
+- Status: fixed in fix/launch-runtime-bugs (#207). `initialize_server` returns the port it saved and the app uses it.
 
 ## BUG-083 [medium] [likely] Changing a network's base port doesn't update the port mserve checks for its proxy
 - Where: src/lib/network-schema.ts (getProxyBind) and the network plan that writes velocity.toml
@@ -680,7 +680,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: change the base port of a network with a Velocity proxy, apply it and start the proxy.
 - How to confirm: not run. Found by reading while fixing BUG-059.
 - Suggested test: applying a network with a changed base port updates the proxy's telemetry port, and the members' ports if they have the same gap.
-- Status: open
+- Status: fixed in feat/proxy-network-manager (#208). Changing the public port moves the port mserve checks.
 
 ## BUG-084 [low] [likely] A proxy on an older Velocity version may be saved with the wrong default port
 - Where: src-tauri/src/app/support/proxy_config.rs (default port per proxy type)
@@ -696,7 +696,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: start a server that prints such an error but keeps running for a moment, then click Stop before it exits.
 - How to confirm: not run. Found by reading while fixing BUG-048.
 - Suggested test: with the error flagged, a stop the user asked for ends in `offline` with no new start.
-- Status: open
+- Status: fixed in fix/launch-runtime-bugs (#207). The runtime event carries `stopRequested`, so a requested stop never counts as a failed boot.
 
 ## BUG-086 [low] [likely] The runtime monitor can skip recovery of a later boot crash
 - Where: src/components/server-runtime-monitor.tsx (`everRunning` in the per-server recovery record)
@@ -712,7 +712,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: either command called while the server is online.
 - How to confirm: not run. Found by reading while fixing BUG-042.
 - Suggested test: both commands refuse and leave the file unchanged while the server runs.
-- Status: open
+- Status: fixed. Both commands stage the change in `.mserve-pending.json` while the server runs; `write_server_network_file` since feat/proxy-network-manager (#208).
 
 ## BUG-088 [low] [likely] An editor left open across a start can write back other old server.properties values
 - Where: src/components/server-config-file-editor/use-managed-config-file.ts; write_managed_server_config_file in src-tauri/src/app/commands/config_files.rs
@@ -760,7 +760,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a Paper server with `world-container: worlds`, then create a backup.
 - How to confirm: the current behaviour is pinned by `a_world_container_does_not_change_which_worlds_are_backed_up`, added with BUG-047. Not run against a real server.
 - Suggested test: a backup of a server with a world container holds its worlds, a restore puts them back in the container, and backups made before the fix still restore.
-- Status: open
+- Status: fixed in fix/backup-data-loss (#204). Container worlds are backed up into `mserve-world-container/` and restored to the folder the server uses.
 
 ## BUG-094 [low] [likely] Memory limits in an argfile or environment variable silently override the Memory setting
 - Where: src-tauri/src/app/commands/runtime.rs (split_custom_flags filters `-Xmx` / `-Xms` only from the flags as typed)
@@ -857,7 +857,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: the server side follows from the code. What the client shows (ping "?" or an error, possibly a flaky entry) was not run. Found by reading while implementing U24 (#145).
 - Suggested test: a fake client sends handshake(1) + Status Request + Ping (8-byte payload) and gets exactly one Status Response, then a Pong (id 0x01) with the same payload, then a clean close.
 - Also reported by the U25 agent while implementing #182 (seamless wake off, the old listener's path).
-- Status: open
+- Status: fixed in fix/launch-runtime-bugs (#207). The sleep listener reads the Status Request, answers once and echoes the Ping.
 
 ## BUG-106 [low] [likely] Turning Auto-restart off in the Backups tab doesn't apply to the run in progress
 - Where: src-tauri/src/app/commands/settings.rs (update_server_backup_settings), src-tauri/src/app/commands/runtime/start.rs:124 (reservation.auto_restart), src-tauri/src/app/support/supervisor/run_end.rs:142 (outcome.auto_restart)
@@ -881,4 +881,112 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: set `server-ip` to an IPv6 address, turn on sleep mode, and let the server go idle.
 - How to confirm: follows from the code; not run. Reported by the U25 agent while implementing #182.
 - Suggested test: `resolve_bind_host` + the bind formatting with `server-ip=::1` produce `[::1]:<port>`, and a listener binds on it. Building a `SocketAddr` from the parsed `IpAddr` avoids the string formatting.
+- Status: open
+
+## BUG-109 [high] [confirmed] Quitting mserve, or updating it on Windows, kills running servers without saving
+- Where: src-tauri/src/app/window.rs (quit_app, confirm_close), the Windows installer run by the updater
+- What happens: quitting ended mserve at once and its job object took every server with it, so whatever wasn't autosaved was lost. The tray's Quit gave no warning when the window was in the background. A Windows update install did the same after "Install anyway".
+- Trigger: quit from the tray, or install an update, with a server running.
+- How to confirm: read in the code.
+- Status: fixed in fix/safe-quit-nested-worlds (#210). Both stop the servers, wait up to 5 minutes for saves and backups, and then go on. A real update install has not been run yet.
+
+## BUG-110 [medium] [likely] Shutting down or signing out of the computer kills running servers without saving
+- Where: no handling of `WM_QUERYENDSESSION`/`WM_ENDSESSION`; the Linux signal handler killed the servers
+- What happens: Windows ended mserve, and the servers with it. On Linux, SIGTERM killed them.
+- Trigger: shut down, restart or sign out with a server running.
+- How to confirm: follows from the code; not run.
+- Status: fixed in fix/safe-quit-nested-worlds (#210), `app/session_end.rs`. Tests send the messages to their own windows; a real shutdown is in list 7 of manual-tests-3.8.0.md.
+
+## BUG-111 [high] [confirmed] Stop, Restart and Sleep force kill a server that needs more than 10 seconds to save
+- Where: src-tauri/src/app/support/supervisor/run_end.rs (STOP_GRACE)
+- What happens: a large or modded world was cut off mid-save, and the on-close backup was skipped.
+- Trigger: stop a server whose save takes over 10 seconds.
+- How to confirm: `a_quit_waits_longer_than_the_stop_grace` in the first version of #210 showed the kill.
+- Status: fixed in fix/safe-quit-nested-worlds (#210). One 5 minute limit for every stop, with a console line after 30 seconds (test: `a_stop_slower_than_ten_seconds_is_not_killed`).
+
+## BUG-112 [high] [likely] A main world kept in a subfolder is not listed or backed up
+- Where: src-tauri/src/app/support/world_folders.rs, scan.rs, backups.rs
+- What happens: with `level-name=maps/survival` the world was missing from the Worlds tab and from every backup.
+- Trigger: set `level-name` to a path with a subfolder.
+- Status: fixed in fix/safe-quit-nested-worlds (#210).
+
+## BUG-113 [medium] [likely] Worlds in subfolders that aren't the main world are not listed or backed up
+- Where: src-tauri/src/app/support/world_folders.rs, scan.rs
+- What happens: a world a plugin keeps in a subfolder (`maps/arena`) is missing from the Worlds tab and from backups, with no warning.
+- Trigger: a multi-world plugin that stores worlds in subfolders.
+- How to confirm: follows from the code; not run.
+- Suggested test: a server folder with `world/level.dat` and `maps/arena/level.dat` lists and backs up both.
+- Status: open
+
+## BUG-114 [medium] [likely] The Datapacks tab ignores the `--world` and `--level-name` launch flags
+- Where: src-tauri/src/app/support/world_folders.rs (level_directory)
+- What happens: the folder comes from server.properties only, so with either flag set datapacks are listed from, and installed into, a world the server doesn't load.
+- Trigger: add `--world other` to the launch flags and open the Datapacks tab.
+- How to confirm: follows from the code; not run.
+- Suggested test: `level_directory` with the flag set returns the flag's world.
+- Status: open
+
+## BUG-115 [medium] [likely] Worlds in a container outside the server folder aren't listed, and uploads go to the wrong folder
+- Where: src-tauri/src/app/commands/items.rs, support/scan.rs
+- What happens: the Worlds tab lists nothing for such a server, and an uploaded world lands in the server folder, which the server never reads.
+- Trigger: `--world-container` with an absolute path elsewhere.
+- How to confirm: follows from the code; not run.
+- Suggested test: an outside container's worlds are listed, and an upload lands in it (or is refused with a reason).
+- Status: open
+
+## BUG-116 [low] [likely] A backup claimed just before a start can copy the world while the server boots
+- Where: src-tauri/src/app/commands/runtime/start.rs
+- What happens: the start waits for the backup slot first and reserves the server after, so a backup can slip into the gap.
+- Trigger: a scheduled or manual backup in the moment between the two.
+- How to confirm: follows from the code; not run.
+- Suggested test: claim a backup between the wait and the reservation and assert the start waits for it.
+- Status: open
+
+## BUG-117 [low] [likely] Restarting a server whose start is still being prepared reports a failure
+- Where: src-tauri/src/app/commands/runtime/stop.rs (restart_server_blocking)
+- What happens: the restart doesn't cancel the start in progress. Its own start is refused with "Restart failed" while the first one carries on.
+- Trigger: press Restart while the start waits for a backup or prepares files.
+- How to confirm: follows from the code; not run.
+- Suggested test: a restart during a start reservation ends with one running server and no error.
+- Status: open
+
+## BUG-118 [medium] [confirmed] "Clear all data" turns automatic error reports back on
+- Where: src/lib/local-storage.ts (clearAppStorage)
+- What happens: the opt-out was cleared with everything else, and reports are on by default.
+- Trigger: turn error reports off, then use Clear all data.
+- Status: fixed in feat/terms-privacy (#213; test: "leaves error reports off for someone who turned them off").
+
+## BUG-119 [low] [confirmed] "Clear all data" leaves the playit.gg key and server statistics behind
+- Where: src/pages/Settings.tsx (handleClearAllData)
+- What happens: only localStorage is cleared. The key and `telemetry.db` stay. The privacy policy says so, but the button's name suggests otherwise.
+- Trigger: connect playit.gg, then use Clear all data.
+- Suggested test: clearing also disconnects playit.gg and empties the statistics.
+- Status: open
+
+## BUG-120 [medium] [likely] Error reports can contain IPv6 addresses
+- Where: src/lib/sentry.ts (IPV4_PATTERN)
+- What happens: only IPv4 addresses are replaced before a report is sent.
+- Trigger: an error message that quotes an IPv6 address.
+- Suggested test: `redact` replaces `2001:db8::5` and leaves `::1`, times and Java class names alone.
+- Status: open
+
+## BUG-121 [low] [confirmed] Error text is hard to read on dark surfaces
+- Where: src/index.css (`--destructive`), used as `text-destructive`
+- What happens: the red meant for button backgrounds is too dark as text in the dark theme, for example on the Feedback page.
+- Status: open
+
+## BUG-122 [low] [confirmed] Every confirm dialog logs a React ref warning in development
+- Where: src/components/ui/alert-dialog.tsx (AlertDialogOverlay)
+- What happens: the overlay takes no forwarded ref, so React 18 warns "Function components cannot be given refs".
+- Trigger: open any confirm dialog in a dev build.
+- Status: open
+
+## BUG-123 [low] [likely] The sidebar's `outline` button variant draws no outline
+- Where: src/components/ui/sidebar-menu.tsx
+- What happens: it wraps an `oklch` variable in `hsl()`, so the shadow is invalid. Nothing uses the variant.
+- Status: open
+
+## BUG-124 [low] [confirmed] CI can fail with no code change when a new Rust version comes out
+- Where: .github/workflows/ci.yml (`dtolnay/rust-toolchain@stable`)
+- What happens: a new clippy lint fails the build. It happened with Rust 1.101 on 2026-12-24.
 - Status: open
