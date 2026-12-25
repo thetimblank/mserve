@@ -30,6 +30,8 @@ src/app/
 ├── provider_types.rs # provider versions, Java runtimes
 ├── runtime_types.rs  # LifecycleState, ServerRuntime, RuntimeState, telemetry + event payloads
 ├── window.rs         # main window, tray, close handling (app-close-requested, quit progress)
+├── session_end.rs    # Windows shutdown/sign-out and Linux SIGTERM start the quit
+│                     # (session_end/win.rs, unix.rs)
 ├── commands/         # #[tauri::command] IPC handlers — the frontend-facing API
 │   ├── runtime.rs        background mode, delete_server, shared helpers; runtime/ has start.rs,
 │   │                     stop.rs (stop/sleep/restart), force_kill.rs, quit.rs (stops
@@ -153,7 +155,7 @@ src/app/
     ├── proxy_config.rs    the address and port a proxy listens on, from velocity.toml or
     │                      BungeeCord's config.yml
     ├── process.rs         OS process plumbing (port→PID kill); process/lifetime.rs ties a
-    │                      server to the app (job object / process groups)
+    │                      server to the app (job object / process groups, Unix signal handlers)
     ├── backups.rs         backup creation; backups/ has restore, retention, sources, metadata
     │                      and worlds.rs (world containers: a backup keeps their worlds in
     │                      `mserve-world-container/`, a restore puts them where the server looks.
@@ -234,6 +236,14 @@ struct RuntimeState { processes: Arc<Mutex<HashMap<String, ServerRuntime>>> }
   start/restart) overwriting state after a new one has taken over.
 
 ## Subsystems worth knowing
+
+- **session end** (`session_end/win.rs`): a hidden top-level window on the main
+  thread holds the block reason, and every window of that thread is subclassed,
+  so tao never sees a `WM_ENDSESSION` while there is work to save (its handling
+  tears the event loop down, which aborts a release build mid-quit). Shutdown
+  level 0x3FF puts mserve ahead of the server processes (0x280). Tests send the
+  messages to their own windows only; never broadcast them. On Linux the signal
+  handler (`support/process/lifetime.rs`) only records the signal.
 
 - **supervisor** (`support/supervisor.rs`): one thread per started/adopted server.
   Owns lifecycle — watches the child for exit, probes the TCP port to flip

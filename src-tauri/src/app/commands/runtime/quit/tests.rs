@@ -426,3 +426,25 @@ fn closing_while_stopping_for_an_update_exits_instead_of_installing() {
     assert!(!end_update_quit(&processes), "a real quit is not undone");
     assert!(refuse_while_quitting(&processes).is_err());
 }
+
+#[test]
+fn a_shutdown_waits_only_for_servers_that_would_lose_something() {
+    let nothing = processes(vec![
+        record("external", LifecycleState::RunningExternal),
+        record("crashed", LifecycleState::Crashed),
+    ]);
+    assert!(!has_servers_to_stop(&nothing));
+
+    let ending = track_run_end(&nothing, "crashed");
+    assert!(has_servers_to_stop(&nothing), "its backup is still going");
+    drop(ending);
+
+    // A start that has claimed the server, and a parked one.
+    let mut reserved = record("starting", LifecycleState::Starting);
+    reserved.java_executable = Some("java".to_string());
+    assert!(has_servers_to_stop(&processes(vec![reserved])));
+    assert!(has_servers_to_stop(&processes(vec![record(
+        "sleeping",
+        LifecycleState::Sleeping
+    )])));
+}
