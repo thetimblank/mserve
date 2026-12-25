@@ -3,8 +3,10 @@
 //! A hidden top-level window holds the block reason and a timer that keeps it
 //! registered while there is something to save: an app with no visible window
 //! needs one to be waited for. Every window of the thread is watched, because
-//! tao's own handling of `WM_ENDSESSION` tears its event loop down, which would
-//! abort mserve in the middle of the quit.
+//! tao's own handling of `WM_ENDSESSION` (on its hidden event window) tears its
+//! event loop down, which would abort mserve in the middle of the quit. Windows
+//! made later, like the main window rebuilt after background mode, are picked up
+//! by the timer, so they hold the session too.
 
 use crate::app::RuntimeState;
 use crate::app::commands::{begin_quit, has_work_to_save};
@@ -67,6 +69,18 @@ struct Guard {
 }
 
 impl Guard {
+    /// Watches every window the calling thread has now. Watching one again
+    /// changes nothing.
+    fn watch_windows(&'static self) {
+        unsafe {
+            EnumThreadWindows(
+                GetCurrentThreadId(),
+                Some(watch_window),
+                std::ptr::from_ref(self) as LPARAM,
+            );
+        }
+    }
+
     /// Registers or withdraws the block reason.
     fn set_blocking(&self, blocking: bool) {
         if self.blocking.get() == blocking {
@@ -128,12 +142,8 @@ fn install(host: Box<dyn SessionHost>) -> Option<HWND> {
         blocking: Cell::new(false),
         held: Cell::new(false),
     }));
+    guard.watch_windows();
     unsafe {
-        EnumThreadWindows(
-            GetCurrentThreadId(),
-            Some(watch_window),
-            std::ptr::from_ref(guard) as LPARAM,
-        );
         SetTimer(owner, ID, CHECK_EVERY_MS, None);
     }
     Some(owner)
@@ -156,9 +166,10 @@ unsafe extern "system" fn on_message(
     guard: usize,
 ) -> LRESULT {
     // SAFETY: the pointer is the leaked `Guard` of `install`.
-    let guard = unsafe { &*(guard as *const Guard) };
+    let guard: &'static Guard = unsafe { &*(guard as *const Guard) };
     match message {
         WM_QUERYENDSESSION => {
+            guard.watch_windows();
             guard.set_blocking(guard.host.has_unsaved_work());
             // Yes either way: nothing is stopped until the session really ends.
             return TRUE as LRESULT;
@@ -173,6 +184,7 @@ unsafe extern "system" fn on_message(
             return 0;
         }
         WM_TIMER if window == guard.owner && wparam == ID => {
+            guard.watch_windows();
             guard.set_blocking(guard.host.has_unsaved_work());
             return 0;
         }

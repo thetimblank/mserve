@@ -178,7 +178,11 @@ export const CloseWarningDialog: React.FC = () => {
 
 				{installing ? null : isQuitting ? (
 					<AlertDialogFooter className='sm:items-center sm:justify-between'>
-						<p className='text-sm text-muted-foreground'>Forcing it loses unsaved progress.</p>
+						<p className='text-sm text-muted-foreground'>
+							{progress?.finishing.length
+								? 'Forcing it loses unsaved progress and can leave a restore half done.'
+								: 'Forcing it loses unsaved progress.'}
+						</p>
 						<Button variant='destructive' onClick={handleForceQuit} disabled={!canForce || isForcing}>
 							{forUpdate ? 'Force stop now' : 'Force quit now'}
 						</Button>

@@ -89,7 +89,7 @@ describe('CloseWarningDialog', () => {
 		const dialog = screen.getByRole('alertdialog');
 		expect(dialog).toHaveTextContent('SurvivalSaving and stopping');
 		expect(dialog).toHaveTextContent('CreativeFinishing a backup or restore');
-		expect(dialog).toHaveTextContent('Forcing it loses unsaved progress.');
+		expect(dialog).toHaveTextContent('Forcing it loses unsaved progress and can leave a restore half done.');
 		expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
 		fireEvent.keyDown(dialog, { key: 'Escape' });
 		expect(screen.getByRole('alertdialog')).toBeInTheDocument();

@@ -192,3 +192,18 @@ fn the_block_reason_follows_the_work_without_being_asked() {
     fixture.app.work.set(false);
     pump_until(false);
 }
+
+#[test]
+fn a_window_made_later_holds_the_session_too() {
+    let fixture = fixture();
+    fixture.app.work.set(true);
+    let later = hidden_window();
+
+    send(fixture.owner, WM_TIMER, ID);
+    send(later, WM_ENDSESSION, 1);
+
+    assert_eq!(fixture.app.quits.get(), 1);
+    unsafe {
+        DestroyWindow(later);
+    }
+}

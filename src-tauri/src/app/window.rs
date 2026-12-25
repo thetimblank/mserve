@@ -2,7 +2,10 @@
 
 use super::commands::{FORCE_BACKSTOP, QuitProgress, begin_quit, owned_running_server_directories};
 use super::runtime_types::RuntimeState;
-use super::support::{is_quitting, is_stopping_for_update, request_force_quit};
+use super::support::{
+    exit_instead_of_updating, is_installing_update, is_quitting, is_stopping_for_update,
+    request_force_quit,
+};
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::menu::MenuItem;
@@ -70,13 +73,11 @@ pub(in crate::app) fn show_quit_progress(app: &tauri::AppHandle, progress: &Quit
         return;
     }
     shown.clone_from(&waiting_for);
-    if let Some(item) = app.try_state::<TrayQuitItem>() {
-        let _ = item.0.set_text(FORCE_QUIT_LABEL);
-    }
-    // Linux trays have no tooltip: the menu text is what shows there.
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some(format!("MSERVE is closing: {waiting_for}")));
-    }
+    set_tray(
+        app,
+        FORCE_QUIT_LABEL,
+        format!("MSERVE is closing: {waiting_for}"),
+    );
 }
 
 /// An update that didn't install: takes the quit back off the window and tray.
@@ -86,12 +87,22 @@ pub(in crate::app) fn clear_quit_progress(app: &tauri::AppHandle) {
         return;
     };
     shown.clear();
-    if let Some(item) = app.try_state::<TrayQuitItem>() {
-        let _ = item.0.set_text(QUIT_LABEL);
-    }
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some("MSERVE"));
-    }
+    set_tray(app, QUIT_LABEL, "MSERVE".to_string());
+}
+
+/// Sets the tray's quit item and tooltip without waiting for the main thread: a
+/// quit must not hang on one that is holding a Windows shutdown open.
+fn set_tray(app: &tauri::AppHandle, quit_text: &'static str, tooltip: String) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(item) = handle.try_state::<TrayQuitItem>() {
+            let _ = item.0.set_text(quit_text);
+        }
+        // Linux trays have no tooltip: the menu text is what shows there.
+        if let Some(tray) = handle.tray_by_id(TRAY_ID) {
+            let _ = tray.set_tooltip(Some(tooltip));
+        }
+    });
 }
 
 /// Set once the frontend has finished booting and swapped the splash for the
@@ -178,8 +189,14 @@ fn show_main_window(app: &tauri::AppHandle) {
 /// dialog), stop the servers and exit. While quitting the item reads "Force
 /// quit" and does that. Runs on the event thread, so nothing here waits.
 fn quit_app(app: &tauri::AppHandle) {
-    if is_quitting(&app.state::<RuntimeState>().processes) {
-        force_quit(app.clone());
+    let processes = app.state::<RuntimeState>().processes.clone();
+    if is_quitting(&processes) {
+        // The installer is being launched: ending mserve now could stop it.
+        if !is_installing_update(&processes) {
+            // From the tray this means quit, not go on with the update.
+            exit_instead_of_updating(&processes);
+            force_quit(app.clone());
+        }
         return;
     }
     // A frontend that never booted can't answer the close request.
