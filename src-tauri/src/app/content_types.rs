@@ -163,4 +163,16 @@ pub(super) struct RestoreBackupResult {
     /// False when nothing the restore replaces held any data, so no safety
     /// snapshot was taken.
     pub(super) snapshot_created: bool,
+    /// Set when the restore left some of the backup's worlds out.
+    pub(super) skipped_worlds: Option<SkippedWorlds>,
+}
+
+/// Worlds a restore didn't write, because the folder they belong in is outside
+/// the server folder and they may be another server's.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SkippedWorlds {
+    pub(super) names: Vec<String>,
+    /// The folder inside the backup that holds them.
+    pub(super) folder: String,
 }

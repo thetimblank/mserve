@@ -55,7 +55,7 @@ pub(in crate::app) fn restore_backup_contents(
     let mut restored = vec![];
 
     // Planned before the config files below change what it reads.
-    let worlds = world_restore_plan(server_directory, backup_directory)?;
+    let worlds = world_restore_plan(server_directory, backup_directory)?.writes;
     if !worlds.is_empty() {
         for (backup_world, destination) in &worlds {
             if destination.exists() {

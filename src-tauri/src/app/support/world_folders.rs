@@ -54,6 +54,21 @@ pub(in crate::app) fn server_world_container(
     (container.is_absolute() && !is_same_folder(&container, directory)).then_some(container)
 }
 
+/// The level name a launch flag sets, which overrides `level-name` in
+/// `server.properties`.
+pub(in crate::app) fn launch_level_name(directory: &Path) -> Option<String> {
+    let config = get_runtime_config(directory).ok()?;
+    let provider = normalize_provider_name(config.provider_name()).unwrap_or_default();
+    let spellings: &[&str] = if matches!(provider.as_str(), "paper" | "purpur" | "folia" | "spigot")
+    {
+        &["--world", "--level-name", "-w"]
+    } else {
+        &["--world"]
+    };
+    let flags = config.custom_flags.as_deref().unwrap_or_default();
+    flag_value(flags, spellings).map(str::to_string)
+}
+
 /// Whether two paths name the same folder, however they are spelled.
 pub(in crate::app) fn is_same_folder(first: &Path, second: &Path) -> bool {
     without_dots(first) == without_dots(second)

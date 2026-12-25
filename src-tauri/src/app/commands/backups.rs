@@ -1,7 +1,7 @@
 use super::super::support::{
     AutoBackupClaim, RestoreClaim, claim_restore, enforce_backup_retention, ensure_not_proxy,
     is_backup_slot_taken, is_restoring, restore_backup_contents, server_key, set_backup_locked,
-    snapshot_before_restore, snapshot_then_retain, try_claim_auto_backup,
+    skipped_restore_worlds, snapshot_before_restore, snapshot_then_retain, try_claim_auto_backup,
 };
 use super::super::{
     CreateBackupResult, RestoreBackupPayload, RestoreBackupResult, RuntimeState,
@@ -158,6 +158,8 @@ pub(in crate::app) async fn restore_server_backup(
         let selected_backup =
             resolve_backup_inside_root(&server_directory, &payload.backup_directory)?;
 
+        let skipped_worlds = skipped_restore_worlds(&server_directory, &selected_backup)?;
+
         // Safety net: snapshot the current state before overwriting it (skipped
         // when nothing the restore replaces exists).
         let (snapshot, deleted_backups_count) =
@@ -168,6 +170,7 @@ pub(in crate::app) async fn restore_server_backup(
         Ok(RestoreBackupResult {
             deleted_backups_count,
             snapshot_created: snapshot.is_some(),
+            skipped_worlds,
         })
     })
     .await
