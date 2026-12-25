@@ -57,6 +57,7 @@ pub(in crate::app) fn initialize_server(
             id: String::new(),
             file: payload.file,
             directory: payload.directory,
+            telemetry_port: None,
         });
     }
 
@@ -70,6 +71,7 @@ pub(in crate::app) fn initialize_server(
                 id: String::new(),
                 file: payload.file,
                 directory: directory_str.to_string(),
+                telemetry_port: None,
             });
         }
 
@@ -90,6 +92,7 @@ pub(in crate::app) fn initialize_server(
             id: String::new(),
             file: payload.file,
             directory: directory_str.to_string(),
+            telemetry_port: None,
         });
     }
 
@@ -168,6 +171,7 @@ pub(in crate::app) fn initialize_server(
         id: server_id,
         file: resolved_file,
         directory: directory_str.to_string(),
+        telemetry_port: Some(config.telemetry_port),
     })
 }
 
@@ -181,6 +185,7 @@ pub(in crate::app) fn import_server(directory: String) -> Result<InitServerResul
             id: String::new(),
             file: String::new(),
             directory: directory.clone(),
+            telemetry_port: None,
         });
     }
 
@@ -193,6 +198,7 @@ pub(in crate::app) fn import_server(directory: String) -> Result<InitServerResul
             id: String::new(),
             file: String::new(),
             directory: directory_str.to_string(),
+            telemetry_port: None,
         });
     }
 
@@ -203,6 +209,7 @@ pub(in crate::app) fn import_server(directory: String) -> Result<InitServerResul
             id: String::new(),
             file: String::new(),
             directory: directory_str.to_string(),
+            telemetry_port: None,
         });
     }
 
@@ -232,6 +239,7 @@ pub(in crate::app) fn import_server(directory: String) -> Result<InitServerResul
                 id: String::new(),
                 file: String::new(),
                 directory: directory_str.to_string(),
+                telemetry_port: None,
             });
         };
 
@@ -252,6 +260,7 @@ pub(in crate::app) fn import_server(directory: String) -> Result<InitServerResul
         id: server_id,
         file: jar_file,
         directory: directory_str.to_string(),
+        telemetry_port: None,
     })
 }
 
@@ -326,6 +335,20 @@ mod tests {
             fs::read_to_string(directory.join("server.properties")).unwrap(),
             "motd=Survival World\n"
         );
+    }
+
+    #[test]
+    fn init_returns_the_port_it_saved() {
+        // BUG-082: the app assumed 25565 while mserve.json said 25577.
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Bungee");
+        fs::create_dir(&directory).unwrap();
+
+        let result = initialize_server(adopt_payload(&directory, "BungeeCord.jar")).unwrap();
+        assert!(result.ok, "{}", result.message);
+        let config = crate::app::support::get_runtime_config(&directory).unwrap();
+        assert_eq!(result.telemetry_port, Some(25577));
+        assert_eq!(config.telemetry_port, Some(25577));
     }
 
     #[test]

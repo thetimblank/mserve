@@ -61,6 +61,8 @@ export type InitServerResult = {
 	id: string;
 	file: string;
 	directory: string;
+	/** The port `initialize_server` saved for the new server (not sent on import). */
+	telemetryPort?: number;
 };
 
 type SyncMserveJsonResult = {
