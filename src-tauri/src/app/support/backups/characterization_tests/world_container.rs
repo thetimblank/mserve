@@ -5,31 +5,31 @@ use crate::app::support::testkit::write_server;
 
 /// A Paper server whose bukkit.yml sets `container` as the world container
 /// (none when empty), with worlds and configs in its backup scope.
-fn server(container: &str) -> tempfile::TempDir {
+pub(super) fn server(container: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     write_mserve_json(dir.path(), provider_json("paper"));
     set_container(dir.path(), container);
     dir
 }
 
-fn set_container(server: &Path, container: &str) {
+pub(super) fn set_container(server: &Path, container: &str) {
     write_file(
         &server.join("bukkit.yml"),
         &format!("settings:\n  world-container: '{container}'\n"),
     );
 }
 
-fn set_scope(server: &Path, scope: &[&str]) {
+pub(super) fn set_scope(server: &Path, scope: &[&str]) {
     let mut config = provider_json("paper");
     config["backup_scope"] = serde_json::json!(scope);
     write_mserve_json(server, config);
 }
 
-fn level(world: &Path) -> String {
+pub(super) fn level(world: &Path) -> String {
     read(&world.join("level.dat"))
 }
 
-fn back_up(server: &Path) -> PathBuf {
+pub(super) fn back_up(server: &Path) -> PathBuf {
     PathBuf::from(
         create_backup_snapshot(server, None, "manual")
             .unwrap()
@@ -38,14 +38,14 @@ fn back_up(server: &Path) -> PathBuf {
 }
 
 /// What `restore_server_backup` does: the safety snapshot, then the restore.
-fn restore(server: &Path, backup: &Path) -> PathBuf {
+pub(super) fn restore(server: &Path, backup: &Path) -> PathBuf {
     let (snapshot, _) = snapshot_before_restore(server, backup).unwrap();
     restore_backup_contents(server, backup).unwrap();
     PathBuf::from(snapshot.expect("a safety snapshot").directory)
 }
 
 /// A restore that must be refused without changing or adding anything.
-fn refusal(server: &Path, backup: &Path) -> String {
+pub(super) fn refusal(server: &Path, backup: &Path) -> String {
     let count = || list_backups(server).len();
     let before = count();
     let error = snapshot_before_restore(server, backup).unwrap_err();
@@ -140,7 +140,7 @@ fn set_universe_scope(server: &Path) {
 }
 
 /// Changes only the backup scope of an existing mserve.json.
-fn set_scope_in(server: &Path, scope: &[&str]) {
+pub(super) fn set_scope_in(server: &Path, scope: &[&str]) {
     let text = read(&server.join("mserve.json"));
     let mut config: serde_json::Value = serde_json::from_str(&text).unwrap();
     config["backup_scope"] = serde_json::json!(scope);
@@ -297,7 +297,7 @@ fn contents_of(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 
 /// A server folder beside `shared`, the world container it uses with others,
 /// whose level is `survival` and whose backups hold worlds and configs.
-fn shared_server(extra_flags: &[&str]) -> (tempfile::TempDir, PathBuf, PathBuf) {
+pub(super) fn shared_server(extra_flags: &[&str]) -> (tempfile::TempDir, PathBuf, PathBuf) {
     let parent = tempfile::tempdir().unwrap();
     let root = parent.path().join("server");
     let shared = parent.path().join("shared");

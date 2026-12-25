@@ -67,6 +67,7 @@ fn set_backup_locked_keeps_existing_metadata() {
             locked: false,
             contents: vec!["configs".to_string()],
             used_world_container: Some(true),
+            level_worlds: Vec::new(),
         },
     )
     .unwrap();

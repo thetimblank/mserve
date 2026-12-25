@@ -156,7 +156,11 @@ src/app/
     │                      `mserve-world-container/`, a restore puts them where the server looks.
     │                      A container outside the server folder may be shared, so a restore
     │                      writes only the server's level folder, `_nether` and `_the_end` there
-    │                      and reports the rest, `skippedWorlds`)
+    │                      and reports the rest, `skippedWorlds`.
+    │                      A `level-name` with subfolders (`maps/survival`) is copied to the same
+    │                      relative path with its `_nether`/`_the_end`, listed in the metadata's
+    │                      `level_worlds`; other worlds under `maps/` are not. A level mserve
+    │                      can't copy (absolute, `..`) fails a worlds backup)
     ├── auto_backup.rs     automatic backups the supervisor triggers (on start/close,
     │                      interval); emits server-backups-changed
     ├── auto_ram.rs        auto RAM (`ram_mode: "auto"`): the one heap estimate, system
@@ -170,7 +174,9 @@ src/app/
     ├── scan.rs            enumerate worlds/plugins/datapacks
     ├── items.rs           move items between active/inactive folders
     ├── world_folders.rs   where the server keeps its worlds: world container (launch flags,
-    │                      bukkit.yml, paper-global.yml) + level-name
+    │                      bukkit.yml, paper-global.yml) + level-name. A level in a subfolder
+    │                      is listed by its relative path; it can be exported and deleted, but
+    │                      not deactivated or uploaded over
     ├── core.rs            platform helpers (no_window_command, home_dir, file moves), `replace_file`
     │                      (atomic temp file + rename, use it for user config files)
     ├── testkit.rs         test-only fake Minecraft server (SLP + RCON), cfg(test)

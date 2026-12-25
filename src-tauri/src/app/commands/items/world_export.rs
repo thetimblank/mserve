@@ -1,7 +1,9 @@
 //! Exports a world as a zip.
 
 use crate::app::commands::run_blocking;
-use crate::app::support::{add_path_to_zip, is_simple_relative_name, resolve_item_locations};
+use crate::app::support::{
+    add_path_to_zip, is_simple_relative_name, nested_world_folder, resolve_item_locations,
+};
 use crate::app::{ExportWorldResult, ItemActionPayload};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -74,17 +76,21 @@ fn export_server_world_blocking(
     }
 
     let file = payload.file.trim();
-    if !is_simple_relative_name(file) {
-        return Err("Invalid world path.".to_string());
-    }
-
-    let (active_path, inactive_path) = resolve_item_locations(&directory, "world", file)?;
-    let world_path = if active_path.exists() {
-        active_path
-    } else if inactive_path.exists() {
-        inactive_path
-    } else {
-        return Err("World folder not found.".to_string());
+    let world_path = match nested_world_folder(&directory, "world", file) {
+        Some(nested) => nested,
+        None => {
+            if !is_simple_relative_name(file) {
+                return Err("Invalid world path.".to_string());
+            }
+            let (active_path, inactive_path) = resolve_item_locations(&directory, "world", file)?;
+            if active_path.exists() {
+                active_path
+            } else if inactive_path.exists() {
+                inactive_path
+            } else {
+                return Err("World folder not found.".to_string());
+            }
+        }
     };
 
     if !world_path.is_dir() {
@@ -92,7 +98,9 @@ fn export_server_world_blocking(
     }
 
     let timestamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
-    let zip_path = target_dir.join(format!("{file}-{timestamp}.zip"));
+    // `maps/survival` exports as `survival-<time>.zip`.
+    let name = file.rsplit('/').next().unwrap_or(file);
+    let zip_path = target_dir.join(format!("{name}-{timestamp}.zip"));
     if let Err(err) = write_world_zip(&world_path, &zip_path) {
         let _ = fs::remove_file(&zip_path);
         return Err(err);
@@ -191,5 +199,33 @@ mod tests {
             "{names:?}"
         );
         assert!(!names.iter().any(|name| name.ends_with("session.lock")));
+    }
+
+    #[test]
+    fn exports_a_world_in_a_subfolder_under_its_own_name() {
+        let server = tempfile::tempdir().unwrap();
+        fs::write(
+            server.path().join("server.properties"),
+            "level-name=maps/survival\n",
+        )
+        .unwrap();
+        let world = server.path().join("maps").join("survival");
+        fs::create_dir_all(&world).unwrap();
+        fs::write(world.join("level.dat"), "data").unwrap();
+        let target = tempfile::tempdir().unwrap();
+
+        let payload = ItemActionPayload {
+            directory: server.path().to_string_lossy().to_string(),
+            item_type: "world".to_string(),
+            file: "maps/survival".to_string(),
+        };
+        let result = export_server_world_blocking(&payload, target.path()).unwrap();
+
+        let zip_path = PathBuf::from(&result.path);
+        assert_eq!(zip_path.parent().unwrap(), target.path());
+        let name = zip_path.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with("survival"), "{name}");
+        let archive = zip::ZipArchive::new(fs::File::open(&zip_path).unwrap()).unwrap();
+        assert!(archive.file_names().any(|name| name.ends_with("level.dat")));
     }
 }

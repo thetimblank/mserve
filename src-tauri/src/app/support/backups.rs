@@ -22,8 +22,8 @@ use sources::{
     pre_restore_source_paths, sources_size_bytes,
 };
 use worlds::{
-    backup_holds_worlds, current_world_container, ensure_container_reachable, path_in_backup,
-    world_restore_plan,
+    NestedSource, backup_holds_worlds, current_world_container, ensure_container_reachable,
+    ensure_level_is_covered, nested_sources, path_in_backup, world_restore_plan,
 };
 
 /// Backups are pointless for proxy servers (no worlds, no meaningful state),
@@ -72,10 +72,19 @@ pub(in crate::app) fn snapshot_before_restore(
     selected_backup: &Path,
 ) -> Result<(Option<ScannedBackup>, usize), String> {
     let config = resolve_backup_config(server_directory)?;
-    let world_destinations = world_restore_plan(server_directory, selected_backup)?
-        .writes
+    let writes = world_restore_plan(server_directory, selected_backup)?.writes;
+    // The level folders in subfolders: the ones there now, and the ones the
+    // restore will replace.
+    let mut nested = nested_sources(server_directory);
+    nested.extend(writes.iter().filter_map(|write| {
+        Some(NestedSource {
+            source: write.destination.clone(),
+            in_backup: write.safety_path.clone()?,
+        })
+    }));
+    let world_destinations = writes
         .into_iter()
-        .map(|(_, destination)| destination)
+        .map(|write| write.destination)
         .collect::<Vec<PathBuf>>();
     let sources = pre_restore_source_paths(
         server_directory,
@@ -95,7 +104,8 @@ pub(in crate::app) fn snapshot_before_restore(
         sources_size_bytes(&sources),
         &extra_protected,
     )?;
-    let backup = create_snapshot_from_sources(server_directory, &sources, None, "pre_restore")?;
+    let backup =
+        create_snapshot_from_sources(server_directory, &sources, &nested, None, "pre_restore")?;
     let (backup, deleted) = retain_after_snapshot(server_directory, backup, &extra_protected)?;
     Ok((Some(backup), deleted))
 }
@@ -194,23 +204,27 @@ pub(in crate::app) fn create_backup_snapshot(
     let config = resolve_backup_config(directory)?;
     ensure_worlds_reachable(directory, &config.scope)?;
     let sources = backup_source_paths(directory, &config.scope);
-    create_snapshot_from_sources(directory, &sources, name, reason)
+    let nested = nested_sources(directory);
+    create_snapshot_from_sources(directory, &sources, &nested, name, reason)
 }
 
-/// A backup of the worlds fails when the folder they are kept in is missing,
-/// rather than succeeding without them.
+/// A backup of the worlds fails when the folder they are kept in is missing, or
+/// the level is somewhere mserve doesn't copy, rather than succeeding without
+/// them.
 fn ensure_worlds_reachable(directory: &Path, scope: &[String]) -> Result<(), String> {
-    match current_world_container(directory) {
-        Some(container) if scope.iter().any(|item| item == "worlds") => {
-            ensure_container_reachable(directory, &container)
-        }
-        _ => Ok(()),
+    if !scope.iter().any(|item| item == "worlds") {
+        return Ok(());
     }
+    if let Some(container) = current_world_container(directory) {
+        ensure_container_reachable(directory, &container)?;
+    }
+    ensure_level_is_covered(directory)
 }
 
 fn create_snapshot_from_sources(
     directory: &Path,
     sources: &[(String, Vec<PathBuf>)],
+    nested: &[NestedSource],
     name: Option<String>,
     reason: &str,
 ) -> Result<ScannedBackup, String> {
@@ -248,7 +262,7 @@ fn create_snapshot_from_sources(
     let marker = backup_dir.join(INCOMPLETE_MARKER);
     if let Err(err) = fs::write(&marker, b"")
         .map_err(|err| err.to_string())
-        .and_then(|()| copy_backup_sources(directory, sources, &backup_dir))
+        .and_then(|()| copy_backup_sources(directory, sources, nested, &backup_dir))
     {
         let _ = fs::remove_dir_all(&backup_dir);
         return Err(err);
@@ -278,6 +292,16 @@ fn create_snapshot_from_sources(
         locked: false,
         contents: contents.clone(),
         used_world_container: Some(current_world_container(directory).is_some()),
+        level_worlds: nested
+            .iter()
+            .filter(|level| {
+                level.source.is_dir()
+                    && sources
+                        .iter()
+                        .any(|(_, paths)| paths.contains(&level.source))
+            })
+            .map(|level| level.in_backup.to_string_lossy().replace('\\', "/"))
+            .collect(),
     };
     if let Err(err) = write_backup_metadata(&backup_dir, &metadata)
         .and_then(|()| fs::remove_file(&marker).map_err(|err| err.to_string()))
@@ -300,11 +324,12 @@ fn create_snapshot_from_sources(
 fn copy_backup_sources(
     directory: &Path,
     sources: &[(String, Vec<PathBuf>)],
+    nested: &[NestedSource],
     backup_dir: &Path,
 ) -> Result<(), String> {
     for (_, paths) in sources {
         for source in paths {
-            let Some(path) = path_in_backup(directory, source) else {
+            let Some(path) = path_in_backup(directory, source, nested) else {
                 continue;
             };
             let destination = backup_dir.join(path);
