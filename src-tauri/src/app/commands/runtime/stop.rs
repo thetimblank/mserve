@@ -5,9 +5,12 @@ use super::reservation::{ADOPTED_SERVER_ERROR, is_adopted, is_start_reservation}
 use super::start::start_server_internal;
 use crate::app::commands::run_blocking;
 use crate::app::support::{
-    emit_system_line, offline_state_event, playit, server_key, state_event, stop_request,
+    STOP_LIMIT, emit_system_line, offline_state_event, playit, server_key, state_event,
+    stop_request,
 };
 use crate::app::{LifecycleState, RuntimeState, ServerRuntime, ServerRuntimeStateEvent};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, State};
 
@@ -36,7 +39,7 @@ pub(in crate::app) fn emit_offline(app: &tauri::AppHandle, event: ServerRuntimeS
 /// (offline/crashed) runtimes are left as-is so their state isn't resurrected.
 /// A stop overrides a pending sleep request, so the exit lands Offline instead
 /// of parking in Sleeping (use `mark_sleeping` to stop into sleep). Repeated
-/// requests keep the first one's grace period.
+/// requests don't restart the stop limit.
 pub(super) fn mark_stopping(runtime: &mut ServerRuntime) {
     runtime.sleep_requested = false;
     runtime.stop_requested = true;
@@ -56,6 +59,22 @@ pub(super) fn mark_sleeping(runtime: &mut ServerRuntime) {
     runtime.sleep_requested = true;
 }
 
+/// Marks the runtime stopping, if it is still the same one, and returns the
+/// event to report it with.
+fn mark_generation_stopping(
+    processes: &Processes,
+    key: &str,
+    generation: u64,
+) -> Option<ServerRuntimeStateEvent> {
+    let mut guard = processes.lock().ok()?;
+    let runtime = guard.get_mut(key)?;
+    if runtime.generation != generation {
+        return None;
+    }
+    mark_stopping(runtime);
+    Some(state_event(runtime))
+}
+
 /// After an out-of-lock RCON shutdown, marks the runtime stopping — if it is still
 /// the same runtime — and reports it.
 pub(super) fn mark_stopping_if_current(
@@ -64,23 +83,37 @@ pub(super) fn mark_stopping_if_current(
     generation: u64,
     app: &tauri::AppHandle,
 ) {
-    let event = processes.lock().ok().and_then(|mut guard| {
-        let runtime = guard.get_mut(key)?;
-        if runtime.generation != generation {
-            return None;
-        }
-        mark_stopping(runtime);
-        Some(state_event(runtime))
-    });
-    if let Some(event) = event {
+    if let Some(event) = mark_generation_stopping(processes, key, generation) {
         let _ = app.emit("server-runtime-state", event);
     }
 }
 
-fn stop_server_blocking(
+/// What a stop has to tell the UI.
+pub(super) enum StopNotice {
+    State(ServerRuntimeStateEvent),
+    /// The server is gone from the runtime map (its tunnel with it).
+    Offline(ServerRuntimeStateEvent),
+}
+
+pub(super) fn stop_server_blocking(
     directory: &str,
     processes: &Processes,
     app: &tauri::AppHandle,
+) -> Result<String, String> {
+    stop_server_with(directory, processes, &|notice| match notice {
+        StopNotice::State(event) => {
+            let _ = app.emit("server-runtime-state", event);
+        }
+        StopNotice::Offline(event) => emit_offline(app, event),
+    })
+}
+
+/// What Stop does, for the button and for quitting: releases a sleeping server,
+/// cancels a starting one, or sends the provider's stop command.
+pub(super) fn stop_server_with(
+    directory: &str,
+    processes: &Processes,
+    notify: &dyn Fn(StopNotice),
 ) -> Result<String, String> {
     let key = server_key(directory);
     let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
@@ -88,13 +121,18 @@ fn stop_server_blocking(
         .get_mut(&key)
         .ok_or_else(|| "Server is not running.".to_string())?;
 
+    // Stopping a server that is restarting means it stays stopped.
+    if let Some(cancel) = &runtime.restart_cancel {
+        cancel.store(true, Ordering::Relaxed);
+    }
+
     // A sleeping server has no process — just tear the wake listener down and
     // report it offline (this is "Stop Server").
     if matches!(runtime.state, LifecycleState::Sleeping) {
         let event = release_sleeping(runtime);
         guard.remove(&key);
         drop(guard);
-        emit_offline(app, event);
+        notify(StopNotice::Offline(event));
         return Ok("Server is no longer sleeping.".to_string());
     }
 
@@ -104,7 +142,7 @@ fn stop_server_blocking(
         mark_stopping(runtime);
         let event = state_event(runtime);
         drop(guard);
-        let _ = app.emit("server-runtime-state", event);
+        notify(StopNotice::State(event));
         return Ok("Cancelling the start.".to_string());
     }
 
@@ -114,7 +152,7 @@ fn stop_server_blocking(
         mark_stopping(runtime);
         let event = state_event(runtime);
         drop(guard);
-        let _ = app.emit("server-runtime-state", event);
+        notify(StopNotice::State(event));
         stop.send();
         return Ok("Stopping server.".to_string());
     }
@@ -134,7 +172,9 @@ fn stop_server_blocking(
         // drop the socket before replying, so a missing reply doesn't mean it
         // ignored us.
         connected = true;
-        mark_stopping_if_current(processes, &key, generation, app);
+        if let Some(event) = mark_generation_stopping(processes, &key, generation) {
+            notify(StopNotice::State(event));
+        }
         client.command(command)
     });
     match sent {
@@ -240,6 +280,42 @@ pub(in crate::app) fn restart_server_from_backend(
     )
 }
 
+/// How long a restart waits for the old process. The supervisor force kills it
+/// at [`STOP_LIMIT`], so this only runs out if that didn't work.
+const RESTART_WAIT: Duration = STOP_LIMIT.saturating_add(Duration::from_secs(30));
+
+/// Waits until the run being restarted has no process left, or `give_up_after`
+/// has passed (the start then refuses, so two JVMs never share a world). False
+/// when Stop or Force Kill called the restart off. Either way the run can be
+/// restarted again afterwards.
+fn wait_for_stopped_run(
+    processes: &Processes,
+    key: &str,
+    cancelled: &Arc<AtomicBool>,
+    give_up_after: Duration,
+) -> bool {
+    let started = Instant::now();
+    loop {
+        let Ok(mut guard) = processes.lock() else {
+            return !cancelled.load(Ordering::Relaxed);
+        };
+        let done = guard.get(key).is_none_or(|rt| rt.child.is_none());
+        if done || started.elapsed() >= give_up_after {
+            if let Some(runtime) = guard.get_mut(key)
+                && runtime
+                    .restart_cancel
+                    .as_ref()
+                    .is_some_and(|waiting| Arc::ptr_eq(waiting, cancelled))
+            {
+                runtime.restart_cancel = None;
+            }
+            return !cancelled.load(Ordering::Relaxed);
+        }
+        drop(guard);
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 fn restart_server_blocking(
     directory: String,
     java_executable: Option<String>,
@@ -248,6 +324,7 @@ fn restart_server_blocking(
 ) -> Result<String, String> {
     let key = server_key(&directory);
 
+    let cancelled = Arc::new(AtomicBool::new(false));
     let stopping = {
         let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
         match guard.get_mut(&key) {
@@ -255,6 +332,11 @@ fn restart_server_blocking(
                 return Err(ADOPTED_SERVER_ERROR.to_string());
             }
             Some(runtime) if runtime.child.is_some() => {
+                // One restart waits at a time.
+                if runtime.restart_cancel.is_some() {
+                    return Ok("Restarting server.".to_string());
+                }
+                runtime.restart_cancel = Some(cancelled.clone());
                 mark_stopping(runtime);
                 Some((state_event(runtime), stop_request(runtime)))
             }
@@ -268,18 +350,11 @@ fn restart_server_blocking(
         }
     }
 
-    // Wait for the old process to exit (supervisor escalates to a kill at grace),
-    // then start fresh, off the command thread.
+    // Wait for the old process to exit, then start fresh, off the command thread.
     std::thread::spawn(move || {
-        for _ in 0..200 {
-            let done = match processes.lock() {
-                Ok(guard) => guard.get(&key).is_none_or(|rt| rt.child.is_none()),
-                Err(_) => true,
-            };
-            if done {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(200));
+        if !wait_for_stopped_run(&processes, &key, &cancelled, RESTART_WAIT) {
+            emit_system_line(&app, &directory, "The restart was called off.");
+            return;
         }
         if let Err(err) =
             start_server_internal(directory.clone(), java_executable, processes, app.clone())
@@ -289,4 +364,93 @@ fn restart_server_blocking(
     });
 
     Ok("Restarting server.".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_support::runtime_with_exited_child;
+    use super::*;
+    use std::sync::Mutex;
+
+    /// A run whose process the supervisor hasn't let go of yet.
+    fn running() -> Processes {
+        Arc::new(Mutex::new(
+            [("a".to_string(), runtime_with_exited_child())]
+                .into_iter()
+                .collect(),
+        ))
+    }
+
+    #[test]
+    fn a_restart_waits_until_the_old_process_is_gone() {
+        let processes = running();
+        let supervisor = std::thread::spawn({
+            let processes = processes.clone();
+            move || {
+                std::thread::sleep(Duration::from_millis(600));
+                processes.lock().unwrap().remove("a");
+            }
+        });
+        let started = Instant::now();
+
+        let start = wait_for_stopped_run(
+            &processes,
+            "a",
+            &Arc::new(AtomicBool::new(false)),
+            RESTART_WAIT,
+        );
+
+        assert!(start);
+        assert!(started.elapsed() >= Duration::from_millis(600));
+        assert!(RESTART_WAIT > STOP_LIMIT);
+        supervisor.join().unwrap();
+    }
+
+    #[test]
+    fn a_restart_called_off_does_not_start() {
+        let processes = running();
+        processes.lock().unwrap().remove("a");
+
+        let start = wait_for_stopped_run(
+            &processes,
+            "a",
+            &Arc::new(AtomicBool::new(true)),
+            RESTART_WAIT,
+        );
+
+        assert!(!start);
+    }
+
+    #[test]
+    fn stop_calls_off_a_waiting_restart() {
+        let processes = running();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        processes
+            .lock()
+            .unwrap()
+            .get_mut("a")
+            .unwrap()
+            .restart_cancel = Some(cancelled.clone());
+
+        // Called off whether or not the stop itself gets through.
+        let _ = stop_server_with("a", &processes, &|_| {});
+
+        assert!(cancelled.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_restart_that_gave_up_can_be_asked_for_again() {
+        let processes = running();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        processes
+            .lock()
+            .unwrap()
+            .get_mut("a")
+            .unwrap()
+            .restart_cancel = Some(cancelled.clone());
+
+        wait_for_stopped_run(&processes, "a", &cancelled, Duration::ZERO);
+
+        assert!(processes.lock().unwrap()["a"].restart_cancel.is_none());
+    }
 }

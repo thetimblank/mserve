@@ -62,7 +62,7 @@ const TunnelSetupPromptBody: React.FC<{ tunnel: ServerTunnel; account: PlayitAcc
 
 	if (account.claimed) {
 		return (
-			<div className='flex w-full flex-wrap items-center gap-3 rounded-xl border border-sky-500/40 bg-sky-500/10 p-3 text-sm'>
+			<div className='flex w-full flex-wrap items-center gap-3 rounded-xl border-2 border-sky-500/40 bg-sky-500/10 p-3 text-sm'>
 				<Waypoints className='size-4 shrink-0 text-sky-500' />
 				<p className='flex-1 font-semibold'>
 					{autoEnableFailed ? "The tunnel couldn't be turned on." : 'Finishing tunnel setup...'}
@@ -85,7 +85,7 @@ const TunnelSetupPromptBody: React.FC<{ tunnel: ServerTunnel; account: PlayitAcc
 	}
 
 	return (
-		<div className='flex w-full flex-col gap-2 rounded-xl border border-sky-500/40 bg-sky-500/10 p-3 text-sm'>
+		<div className='flex w-full flex-col gap-2 rounded-xl border-2 border-sky-500/40 bg-sky-500/10 p-3 text-sm'>
 			<div className='flex flex-wrap items-center gap-3'>
 				<Waypoints className='size-4 shrink-0 text-sky-500' />
 				<div className='min-w-0 flex-1'>

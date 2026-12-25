@@ -87,7 +87,7 @@ const MemberRow: React.FC<{
 	React.useEffect(() => setHost(member.host), [member.host]);
 
 	return (
-		<div className='rounded-xl border bg-card p-3'>
+		<div className='rounded-xl border-2 bg-card p-3'>
 			<div className='flex items-center justify-between gap-2'>
 				<p className='min-w-0 flex-1 truncate text-sm font-semibold'>
 					{server?.name ?? 'Missing server'}
@@ -264,7 +264,7 @@ export const NetworkInspector: React.FC<NetworkInspectorProps> = ({
 	return (
 		<div className='flex h-full flex-col gap-5 overflow-y-auto p-1'>
 			{!isSetupComplete && (
-				<div className='rounded-xl border border-dashed bg-muted/20 p-3'>
+				<div className='rounded-xl border-2 border-dashed bg-muted/20 p-3'>
 					<p className='mb-2 text-xs font-bold uppercase tracking-wider text-muted-foreground'>
 						Finish setting up
 					</p>
@@ -292,7 +292,7 @@ export const NetworkInspector: React.FC<NetworkInspectorProps> = ({
 			<div>
 				<SectionLabel>Proxy</SectionLabel>
 				{proxies.length === 0 ? (
-					<div className='rounded-lg border border-dashed p-3 text-xs text-muted-foreground'>
+					<div className='rounded-lg border-2 border-dashed p-3 text-xs text-muted-foreground'>
 						<p>No Velocity proxy servers yet. A proxy is the front door players connect to.</p>
 						<Button asChild size='sm' variant='secondary' className='mt-2 w-full'>
 							<Link to='/servers/new'>Create a Velocity proxy</Link>
@@ -361,7 +361,7 @@ export const NetworkInspector: React.FC<NetworkInspectorProps> = ({
 						/>
 					))}
 					{network.members.length === 0 && (
-						<p className='rounded-lg border border-dashed p-3 text-xs text-muted-foreground'>
+						<p className='rounded-lg border-2 border-dashed p-3 text-xs text-muted-foreground'>
 							No backends yet. Add a server below (Paper/Folia get automatic forwarding).
 						</p>
 					)}
@@ -379,7 +379,7 @@ export const NetworkInspector: React.FC<NetworkInspectorProps> = ({
 											key={server.id}
 											type='button'
 											onClick={() => addBackend(server)}
-											className='inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-muted'
+											className='inline-flex items-center gap-1.5 rounded-lg border-2 px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-muted'
 											title={`Add ${server.name} as a backend`}>
 											<Plus className='size-3.5' />
 											{server.name}
@@ -397,7 +397,7 @@ export const NetworkInspector: React.FC<NetworkInspectorProps> = ({
 							</div>
 						</div>
 					) : (
-						<p className='rounded-lg border border-dashed p-3 text-center text-xs text-muted-foreground'>
+						<p className='rounded-lg border-2 border-dashed p-3 text-center text-xs text-muted-foreground'>
 							{servers.length <= (network.proxyServerId ? 1 : 0) + network.members.length
 								? 'No other servers available to add. Create a server from the Create Server flow.'
 								: 'All eligible servers are already in this network.'}
@@ -432,7 +432,7 @@ export const NetworkInspector: React.FC<NetworkInspectorProps> = ({
 							<div
 								key={index}
 								className={clsx(
-									'flex items-start gap-2 rounded-lg border p-2 text-xs',
+									'flex items-start gap-2 rounded-lg border-2 p-2 text-xs',
 									diagnostic.level === 'error'
 										? 'border-destructive/40 bg-destructive/10 text-destructive'
 										: 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400',

@@ -324,7 +324,7 @@ const NetworkPage: React.FC = () => {
 				</div>
 			) : activeNetwork ? (
 				<div className='mt-4 flex min-h-0 flex-1 gap-4'>
-					<div className='relative min-h-0 flex-1 overflow-hidden rounded-2xl border bg-muted/10'>
+					<div className='relative min-h-0 flex-1 overflow-hidden rounded-2xl border-2 bg-muted/10'>
 						<NetworkCanvas
 							network={activeNetwork}
 							servers={servers}
@@ -337,7 +337,7 @@ const NetworkPage: React.FC = () => {
 							onAutoLayout={handleAutoLayout}
 						/>
 					</div>
-					<aside className='flex w-90 shrink-0 flex-col overflow-hidden rounded-2xl border bg-background p-3'>
+					<aside className='flex w-90 shrink-0 flex-col overflow-hidden rounded-2xl border-2 bg-background p-3'>
 						<NetworkInspector
 							network={activeNetwork}
 							servers={servers}

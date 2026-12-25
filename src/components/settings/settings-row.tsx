@@ -19,7 +19,7 @@ export const SettingsRows: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({ c
 	<div
 		data-slot='settings-rows'
 		className={cn(
-			'divide-y divide-border *:py-7 *:first:pt-0 *:last:pb-0',
+			'divide-y-2 divide-border *:py-7 *:first:pt-0 *:last:pb-0',
 			className,
 		)}
 		{...props}

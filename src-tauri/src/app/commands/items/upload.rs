@@ -6,7 +6,7 @@ use super::{has_zip_extension, remove_path};
 use crate::app::commands::run_blocking;
 use crate::app::support::{
     copy_dir_filtered, extract_zip_to_directory, forget_content_meta, is_simple_relative_name,
-    item_roots,
+    item_roots, level_name, nested_level_folders,
 };
 use crate::app::{UploadItemPayload, UploadPreview};
 use std::collections::BTreeSet;
@@ -86,6 +86,32 @@ fn upload_plan(upload: &UploadTarget) -> Result<Vec<(PathBuf, String)>, String> 
     }
 }
 
+/// A world upload lands directly in the folder worlds are kept in, so it can't
+/// replace a level in a subfolder. Refused rather than adding a world under its
+/// name that the server never loads.
+fn refuse_nested_level(
+    upload: &UploadTarget,
+    item_type: &str,
+    names: &[String],
+) -> Result<(), String> {
+    if item_type != "world" {
+        return Ok(());
+    }
+    let level = level_name(&upload.server_directory, &upload.server_directory);
+    for folder in nested_level_folders(&level) {
+        let Some(leaf) = folder.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if names.iter().any(|name| name.eq_ignore_ascii_case(leaf)) {
+            let folder = folder.to_string_lossy().replace('\\', "/");
+            return Err(format!(
+                "This server loads its world from \"{folder}\" (level-name), a subfolder mserve can't upload into. Copy the world into that folder by hand."
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Lists what an upload would install and replace, without changing anything,
 /// so the UI can ask before an existing world is replaced.
 pub(super) fn preview_server_item_upload_blocking(
@@ -96,6 +122,7 @@ pub(super) fn preview_server_item_upload_blocking(
         .into_iter()
         .map(|(_, name)| name)
         .collect();
+    refuse_nested_level(&upload, &payload.item_type, &names)?;
     let replaces = names
         .iter()
         .filter(|name| upload.target_root.join(name).exists())
@@ -107,6 +134,11 @@ pub(super) fn preview_server_item_upload_blocking(
 pub(super) fn upload_server_item_blocking(payload: &UploadItemPayload) -> Result<(), String> {
     let upload = resolve_upload(payload)?;
     let plan = upload_plan(&upload)?;
+    let names = plan
+        .iter()
+        .map(|(_, name)| name.clone())
+        .collect::<Vec<_>>();
+    refuse_nested_level(&upload, &payload.item_type, &names)?;
     let target_root = &upload.target_root;
     fs::create_dir_all(target_root).map_err(|err| err.to_string())?;
 
@@ -197,5 +229,40 @@ fn clean_upload_leftovers(target_root: &Path) {
         } else if name.starts_with(".mserve-replaced") || name.ends_with(".mserve-replaced") {
             let _ = trash::delete(entry.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_world_named_like_a_level_in_a_subfolder_is_not_uploaded_beside_it() {
+        let server = tempfile::tempdir().unwrap();
+        fs::write(
+            server.path().join("server.properties"),
+            "level-name=maps/survival\n",
+        )
+        .unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let upload = |name: &str| {
+            let folder = source.path().join(name);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("level.dat"), "new").unwrap();
+            UploadItemPayload {
+                directory: server.path().to_string_lossy().to_string(),
+                item_type: "world".to_string(),
+                source_path: folder.to_string_lossy().to_string(),
+            }
+        };
+
+        let level = upload("survival");
+        let error = preview_server_item_upload_blocking(&level).unwrap_err();
+        assert!(error.contains("maps/survival"), "{error}");
+        assert_eq!(upload_server_item_blocking(&level).unwrap_err(), error);
+        assert!(!server.path().join("survival").exists());
+
+        upload_server_item_blocking(&upload("creative")).unwrap();
+        assert!(server.path().join("creative").join("level.dat").is_file());
     }
 }

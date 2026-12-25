@@ -185,7 +185,7 @@ export const BackupSettingsDrawer: React.FC<{
 							{BACKUP_TRIGGERS.map((trigger) => (
 								<label
 									key={trigger.value}
-									className='flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors hover:bg-muted/40'>
+									className='flex cursor-pointer items-start gap-3 rounded-xl border-2 p-3 transition-colors hover:bg-muted/40'>
 									<Checkbox
 										className='mt-0.5'
 										checked={autoBackup.includes(trigger.value)}
@@ -220,7 +220,7 @@ export const BackupSettingsDrawer: React.FC<{
 							{visibleScopes.map((item) => (
 								<label
 									key={item}
-									className='flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors hover:bg-muted/40'>
+									className='flex cursor-pointer items-start gap-3 rounded-xl border-2 p-3 transition-colors hover:bg-muted/40'>
 									<Checkbox
 										className='mt-0.5'
 										checked={scope.includes(item)}

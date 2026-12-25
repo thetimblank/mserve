@@ -1,7 +1,8 @@
 use super::super::support::{
     AutoBackupClaim, RestoreClaim, claim_restore, enforce_backup_retention, ensure_not_proxy,
-    is_backup_slot_taken, is_restoring, restore_backup_contents, server_key, set_backup_locked,
-    skipped_restore_worlds, snapshot_before_restore, snapshot_then_retain, try_claim_auto_backup,
+    is_backup_slot_taken, is_incomplete_backup, is_restoring, refuse_while_quitting,
+    restore_backup_contents, server_key, set_backup_locked, skipped_restore_worlds,
+    snapshot_before_restore, snapshot_then_retain, try_claim_auto_backup,
 };
 use super::super::{
     CreateBackupResult, RestoreBackupPayload, RestoreBackupResult, RuntimeState,
@@ -62,6 +63,12 @@ fn resolve_backup_inside_root(
         );
     }
 
+    if is_incomplete_backup(&entry) {
+        return Err(
+            "This backup was cut off while it was being made, so it can't be used.".to_string(),
+        );
+    }
+
     dunce::canonicalize(&entry).map_err(|err| err.to_string())
 }
 
@@ -116,6 +123,8 @@ fn claim_stopped_server(state: &RuntimeState, directory: &str) -> Result<Restore
         .processes
         .lock()
         .map_err(|_| "Runtime lock failed.".to_string())?;
+    // A quit mustn't cut a restore off half way, so none begins during one.
+    refuse_while_quitting(&state.processes)?;
     let key = server_key(directory);
     if processes
         .get(&key)
@@ -224,6 +233,14 @@ mod tests {
         let (dir, backup) = server_with_backup("2026-12-12_10.00.00");
         let resolved = resolve_backup_inside_root(dir.path(), backup.to_str().unwrap()).unwrap();
         assert_eq!(resolved, dunce::canonicalize(&backup).unwrap());
+    }
+
+    #[test]
+    fn rejects_a_backup_that_was_cut_off() {
+        let (dir, backup) = server_with_backup("2026-12-12_10.00.00");
+        fs::write(backup.join(".mserve-backup-incomplete"), "").unwrap();
+        let error = resolve_backup_inside_root(dir.path(), backup.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("cut off"), "{error}");
     }
 
     #[test]

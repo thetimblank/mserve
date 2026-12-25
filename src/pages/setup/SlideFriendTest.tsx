@@ -17,7 +17,7 @@ import { FRIEND_TEST_FALSE_RESULTS, FRIEND_TEST_RESULTS } from './friend-test-re
 type TestOutcome = 'testing' | 'worked' | 'failed';
 
 const ResultsTable: React.FC = () => (
-	<div className='w-full overflow-hidden rounded-xl border text-sm'>
+	<div className='w-full overflow-hidden rounded-xl border-2 text-sm'>
 		<table className='w-full text-left'>
 			<thead className='bg-secondary/50 text-xs text-muted-foreground'>
 				<tr>
@@ -27,7 +27,7 @@ const ResultsTable: React.FC = () => (
 			</thead>
 			<tbody>
 				{FRIEND_TEST_RESULTS.map((result) => (
-					<tr key={result.sees} className='border-t align-top'>
+					<tr key={result.sees} className='border-t-2 align-top'>
 						<td className='w-2/5 px-3 py-2 font-medium'>{result.sees}</td>
 						<td className='px-3 py-2'>
 							<p className={cn('font-medium', result.networkWorks && 'text-green-600 dark:text-green-400')}>
