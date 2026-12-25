@@ -24,6 +24,7 @@ updating, so write what a server owner notices, in plain words.
 - The new server wizard asks how friends will connect, and no longer downloads the same jar twice.
 - Choose where exported worlds go, and turn off MSERVE's use of RCON per server.
 - Smoother status animations, clearer Java choices and a safer RAM slider.
+- Borders and dividers are the same thickness everywhere.
 
 ### Fixed
 

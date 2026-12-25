@@ -15,7 +15,7 @@ export const SetupCallout: React.FC<{
 	className?: string;
 	children?: React.ReactNode;
 }> = ({ icon: Icon, title, tone = 'info', className, children }) => (
-	<div className={cn('flex w-full gap-3 rounded-xl border p-3 text-left text-sm', TONE_CLASSES[tone], className)}>
+	<div className={cn('flex w-full gap-3 rounded-xl border-2 p-3 text-left text-sm', TONE_CLASSES[tone], className)}>
 		<Icon data-callout-icon className='mt-0.5 size-4 shrink-0' />
 		<div className='min-w-0 space-y-1'>
 			<p className='font-semibold'>{title}</p>

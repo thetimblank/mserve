@@ -163,6 +163,9 @@ and a proxy hides the Toybox, Worlds, Datapacks and Backups. The gate lives in
   (lookups), `parse*` (input parsing).
 - **Styling:** Tailwind utilities + `class-variance-authority` for variants;
   compose classes with `cn()` from `lib/utils.ts`. Don't hand-roll CSS files.
+- **Borders:** borders and dividers are 2px (`border-2`, `border-t-2`, `divide-y-2`,
+  `h-0.5` separators), also in components freshly added from shadcn.
+  `test/border-width.test.ts` fails on a 1px one.
 - **Toasts:** user-facing errors go through `sonner` (`toast.error(...)`), not
   `alert`/`console`.
 - **Path alias:** `@/` → `src/` (configured in `tsconfig.json` + `vite.config.ts`).

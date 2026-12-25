@@ -44,7 +44,7 @@ export const AdvancedPropertiesSection = ({
 
 	return (
 		<section className='space-y-4'>
-			<hr className='w-full border-b-2 my-10' />
+			<hr className='w-full border-t-2 my-10' />
 			<div className='space-y-1'>
 				<p className='text-3xl font-semibold'>Advanced properties</p>
 				<p className='text-sm text-muted-foreground'>{description}</p>
