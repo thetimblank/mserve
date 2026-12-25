@@ -744,7 +744,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: install Velocity 3.5.1, whose only build (615) was `RECOMMENDED` on 2026-12-15.
 - How to confirm: the channel value was seen in the live API; mserve's result was not run. Found while fixing BUG-053.
 - Suggested test: a `RECOMMENDED` build resolves as stable, and the newest of the `STABLE` and `RECOMMENDED` builds is picked.
-- Status: open
+- Status: fixed in fix/medium-bugs (#218). Covered by tests; not run with a real server.
 
 ## BUG-092 [low] [likely] Importing a Paper server drops its build number
 - Where: src-tauri/src/app/support/mserve_config.rs (infer_version_from_jar_file)
@@ -784,7 +784,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: two custom flags with the same value, given as separate entries.
 - How to confirm: not run. Found by reading while fixing BUG-047. `normalize_custom_flags_trims_and_dedupes` covers only whole repeated flags.
 - Suggested test: `--universe`, `worlds`, `--world`, `worlds` keeps all four entries, while a repeated `--nogui` is still removed.
-- Status: open
+- Status: fixed in fix/medium-bugs (#218). Covered by tests; not run with a real server.
 
 ## BUG-097 [low] [likely] A world name set with a launch flag is ignored
 - Where: src-tauri/src/app/support/world_folders.rs (level_directory reads only `level-name` from server.properties)
@@ -932,7 +932,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: `--world-container` with an absolute path elsewhere.
 - How to confirm: follows from the code; not run.
 - Suggested test: an outside container's worlds are listed, and an upload lands in it (or is refused with a reason).
-- Status: open
+- Status: fixed in fix/medium-bugs (#218). Covered by tests; not run with a real server.
 
 ## BUG-116 [low] [likely] A backup claimed just before a start can copy the world while the server boots
 - Where: src-tauri/src/app/commands/runtime/start.rs
