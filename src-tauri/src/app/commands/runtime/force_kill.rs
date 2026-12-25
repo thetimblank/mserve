@@ -9,6 +9,7 @@ use crate::app::support::{
     remove_if_current, server_key, state_event,
 };
 use crate::app::{LifecycleState, RuntimeState, ServerRuntime};
+use std::sync::atomic::Ordering;
 use tauri::{Emitter, State};
 
 /// Kills the process mserve owns and returns the message to show; `None` when
@@ -46,6 +47,10 @@ fn force_kill_server_blocking(
             drop(guard);
             emit_offline(app, event);
             return Ok("Server is no longer sleeping.".to_string());
+        }
+        // Killed by the user: a restart that is waiting for this run is off.
+        if let Some(cancel) = &runtime.restart_cancel {
+            cancel.store(true, Ordering::Relaxed);
         }
         mark_stopping(runtime);
         let event = state_event(runtime);
@@ -125,7 +130,7 @@ mod tests {
     use super::*;
     use crate::app::support::isolate_in_own_process_group;
     use std::process::Stdio;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
 
     #[test]
