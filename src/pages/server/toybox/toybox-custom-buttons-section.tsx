@@ -6,7 +6,7 @@
  * a schedule. Running goes through the Toybox runner, like any action.
  */
 import React from 'react';
-import { Play, Plus, Trash2, X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { AutoSaveIndicator } from '@/components/auto-save/auto-save-indicator';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -195,7 +195,6 @@ export const ToyboxCustomButtonsSection: React.FC<Props> = ({
 								className='w-fit'
 								disabled={button.commands.length >= MAX_BUTTON_COMMANDS}
 								onClick={() => update(button.id, { commands: [...button.commands, ''] })}>
-								<Plus />
 								Add command
 							</Button>
 						</fieldset>
@@ -212,11 +211,11 @@ export const ToyboxCustomButtonsSection: React.FC<Props> = ({
 								variant='secondary'
 								size='sm'
 								disabled={!canRun || problem !== null}
+								aria-label={button.target === 'player' && picked ? undefined : `Run ${label}`}
 								onClick={() =>
 									void onRun(action, { player: picked, values: {}, live, players: names })
 								}>
-								<Play />
-								{button.target === 'player' && picked ? `Run for ${picked.name}` : `Run ${label}`}
+								{button.target === 'player' && picked ? `Run for ${picked.name}` : 'Run'}
 							</Button>
 							<ToyboxPinButton
 								label={label}
@@ -233,7 +232,6 @@ export const ToyboxCustomButtonsSection: React.FC<Props> = ({
 									setDraft((current) => current.filter((other) => other.id !== button.id));
 									onPinnedChange(pinId, false);
 								}}>
-								<Trash2 />
 								Delete
 							</Button>
 						</div>

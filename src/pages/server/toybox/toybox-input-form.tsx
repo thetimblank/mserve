@@ -99,7 +99,6 @@ export const ToyboxInputForm: React.FC<Props> = ({ action, context, players, dis
 		(input) => input.kind === 'player' && !players.some((entry) => entry.name === values[input.id]),
 	);
 	const canRun = !pickedPlayerLeft && action.build(runContext) !== null;
-	const Icon = action.icon;
 	const setValue = React.useCallback(
 		(id: string, value: string) => setValues((current) => ({ ...current, [id]: value })),
 		[],
@@ -244,7 +243,6 @@ export const ToyboxInputForm: React.FC<Props> = ({ action, context, players, dis
 				size='sm'
 				className='w-fit'
 				disabled={disabled || !canRun}>
-				<Icon />
 				{resolveToyboxRunLabel(action, runContext)}
 			</Button>
 		</form>
