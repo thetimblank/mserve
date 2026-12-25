@@ -5,6 +5,7 @@ mod content_types;
 pub mod e2e_support;
 mod provider_types;
 mod runtime_types;
+mod session_end;
 mod support;
 mod update_rescue;
 mod window;
@@ -50,6 +51,9 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(err) = setup_tray(app.handle()) {
         eprintln!("[Tray] Failed to create tray icon: {err}");
     }
+
+    // After the tray: it watches the windows that exist by now.
+    session_end::install(app.handle());
 
     // Updates itself if this release's frontend never boots (release builds only).
     update_rescue::spawn(app.handle().clone());
@@ -174,7 +178,6 @@ pub fn run() {
             sleep_server,
             restart_server,
             force_kill_server,
-            force_kill_all_servers,
             run_in_background,
             send_server_command,
             get_online_players,
@@ -210,7 +213,10 @@ pub fn run() {
             set_server_whitelist_join_prompt,
             check_upnp,
             complete_startup,
-            confirm_close
+            confirm_close,
+            force_quit,
+            stop_servers_for_update,
+            resume_after_failed_update
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -218,8 +224,8 @@ pub fn run() {
             // When the main window is destroyed for background mode, the last
             // window closing would normally end the app. Veto that exit so the
             // Rust process (and every running server) stays alive behind the tray
-            // icon. A real quit goes through `confirm_close` / the tray "Quit"
-            // item, which call `std::process::exit` and bypass this guard.
+            // icon. A real quit goes through `commands/runtime/quit.rs`, which
+            // calls `std::process::exit` and bypasses this guard.
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
                 api.prevent_exit();
             }

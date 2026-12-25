@@ -17,6 +17,7 @@ use super::{
     resolve_server_id,
 };
 use crate::app::commands::{apply_pending_before_launch, launch_upnp, run_blocking};
+use crate::app::support::refuse_while_quitting;
 use crate::app::support::{
     AutoRun, GC_LOG_DIR, RconSession, can_bind_port, commit_lesson, emit_output_reader,
     emit_system_line, ensure_rcon_enabled, estimated_start_secs, forget_auto_run,
@@ -65,6 +66,8 @@ pub(in crate::app) fn start_server_internal(
     }
 
     let key = server_key(&directory);
+    // Early, before any waiting or file writes; checked again with the claim.
+    refuse_while_quitting(&processes)?;
     wait_for_auto_backup(&app, &directory)?;
     wait_for_supervisor_reap(&processes, &key, REAP_WAIT);
     // A relayed run mserve never saw end (a crash or a kill) left the server
@@ -95,6 +98,7 @@ pub(in crate::app) fn start_server_internal(
     // right before the spawn (the "wake" path).
     let (wake_handoff, server_port, heap, auto_plan) = {
         let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
+        refuse_while_quitting(&processes)?;
         if is_restoring(&key) {
             return Err(
                 "A backup is being restored for this server. Try again when it's done.".to_string(),

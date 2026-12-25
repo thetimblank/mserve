@@ -20,6 +20,7 @@ export const describeAppUpdate = (isDesktopApp: boolean, snapshot: AppUpdaterSna
 			? 'Downloading update...'
 			: `Downloading update... ${Math.round(snapshot.progress * 100)}%`;
 	}
+	if (snapshot.status === 'installing') return 'Installing the update...';
 	if (snapshot.status === 'installed') return 'Update installed. Restart MSERVE to finish updating.';
 	if (snapshot.available) return `Update ${snapshot.available.version} is available.`;
 	if (snapshot.lastCheckedAt !== null) return 'You are on the latest version.';
@@ -83,7 +84,7 @@ export const useAppUpdate = () => {
 		currentVersion,
 		isVersionReady,
 		isCheckingUpdate: snapshot.status === 'checking',
-		isInstallingUpdate: snapshot.status === 'downloading',
+		isInstallingUpdate: snapshot.status === 'downloading' || snapshot.status === 'installing',
 		availableUpdate: snapshot.status === 'installed' ? null : snapshot.available,
 		updateMessage: describeAppUpdate(isDesktopApp, snapshot),
 		errorMessage: snapshot.error,

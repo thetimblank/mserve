@@ -20,8 +20,26 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::Emitter;
 
-/// How long to wait for a graceful `stop` before force-killing the process.
-pub(super) const STOP_GRACE: Duration = Duration::from_secs(10);
+/// How long a stop may take before the process is force killed. Saving a large
+/// modded world can take minutes, and Force Kill is there for a hung one. A quit
+/// uses the same limit.
+pub(in crate::app) const STOP_LIMIT: Duration = Duration::from_secs(5 * 60);
+/// The console line of a stop that is taking a while.
+pub(super) const SLOW_STOP_LINE: &str = "Still saving and stopping. MSERVE waits up to 5 minutes. Force Kill stops it now, but unsaved progress is lost.";
+
+/// When a stop says it is slow, and when it is given up on.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StopLimits {
+    pub(super) notice: Duration,
+    pub(super) kill: Duration,
+}
+
+impl StopLimits {
+    pub(super) const DEFAULT: Self = Self {
+        notice: Duration::from_secs(30),
+        kill: STOP_LIMIT,
+    };
+}
 
 pub(super) struct Snapshot {
     pub(super) directory: String,
@@ -44,6 +62,8 @@ pub(super) struct Snapshot {
     pub(super) tps_state: TpsCommandState,
     pub(super) sleep_enabled: bool,
     pub(super) sleep_idle_minutes: u32,
+    /// The stop became slow on this poll: say so, once.
+    pub(super) slow_stop: bool,
 }
 
 /// A terminal exit of an owned child, carrying both the state event to emit and
@@ -84,6 +104,7 @@ pub(super) fn read_runtime(
     runtimes: &mut HashMap<String, ServerRuntime>,
     key: &str,
     generation: u64,
+    limits: &StopLimits,
 ) -> Phase1 {
     let phase = match runtimes.get_mut(key) {
         None => Phase1::Stop,
@@ -164,19 +185,27 @@ pub(super) fn read_runtime(
                     })
                 }
             } else {
-                // Escalate a graceful stop that has overstayed its grace.
-                if runtime.stop_requested
-                    && runtime
-                        .stop_requested_at
-                        .is_some_and(|at| at.elapsed() >= STOP_GRACE)
+                // Escalate a stop that has overstayed its limit.
+                let stopping_for = runtime
+                    .stop_requested_at
+                    .filter(|_| runtime.stop_requested)
+                    .map(|at| at.elapsed());
+                let mut slow_stop = false;
+                if let Some(waited) = stopping_for
                     && let Some(child) = runtime.child.as_mut()
                 {
-                    kill_child_process_group(child);
-                    let _ = child.kill();
-                    // The save was cut off: skip the on-close backup.
-                    runtime.force_killed = true;
+                    if waited >= limits.kill {
+                        kill_child_process_group(child);
+                        let _ = child.kill();
+                        // The save was cut off: skip the on-close backup.
+                        runtime.force_killed = true;
+                    } else if waited >= limits.notice && !runtime.slow_stop_said {
+                        runtime.slow_stop_said = true;
+                        slow_stop = true;
+                    }
                 }
                 Phase1::Continue(Snapshot {
+                    slow_stop,
                     directory: runtime.directory.clone(),
                     state: runtime.state,
                     pid: runtime.pid,
@@ -334,7 +363,7 @@ pub(super) fn enter_sleep(
                 "No players online. The server is now sleeping and will wake automatically when someone joins.",
             );
             // The process saved and exited, like a graceful stop
-            // (unless the stop grace ran out and it was killed).
+            // (unless the stop limit ran out and it was killed).
             if sleep.back_up {
                 run_auto_backup(app, &directory, AutoBackupReason::OnClose, None);
             }
@@ -407,6 +436,98 @@ mod tests {
         (runtime, session)
     }
 
+    /// A process that was asked to stop `ago` and is still running.
+    fn stopping_run(ago: Duration) -> HashMap<String, ServerRuntime> {
+        let mut runtime = new_runtime(
+            "C:/servers/a".to_string(),
+            "a",
+            &RuntimeServerConfig::default(),
+            "127.0.0.1".to_string(),
+            25565,
+            7,
+            LifecycleState::Stopping,
+        );
+        #[cfg(windows)]
+        let mut command = std::process::Command::new("ping");
+        #[cfg(windows)]
+        command.args(["-n", "60", "127.0.0.1"]);
+        #[cfg(not(windows))]
+        let mut command = std::process::Command::new("sleep");
+        #[cfg(not(windows))]
+        command.arg("60");
+        command.stdout(std::process::Stdio::null());
+        crate::app::support::isolate_in_own_process_group(&mut command);
+        runtime.child = Some(command.spawn().expect("spawn a long-lived process"));
+        runtime.stop_requested = true;
+        runtime.stop_requested_at = std::time::Instant::now().checked_sub(ago);
+        assert!(runtime.stop_requested_at.is_some());
+        HashMap::from([("a".to_string(), runtime)])
+    }
+
+    /// Polls once; returns whether it reported a slow stop.
+    fn poll(runtimes: &mut HashMap<String, ServerRuntime>, limits: &StopLimits) -> bool {
+        match read_runtime(runtimes, "a", 7, limits) {
+            Phase1::Continue(snapshot) => snapshot.slow_stop,
+            _ => panic!("the run has not ended"),
+        }
+    }
+
+    fn end(mut runtimes: HashMap<String, ServerRuntime>) {
+        let child = runtimes.get_mut("a").unwrap().child.as_mut().unwrap();
+        crate::app::support::kill_child_process_group(child);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn a_stop_slower_than_ten_seconds_is_not_killed() {
+        let mut runtimes = stopping_run(Duration::from_secs(11));
+
+        assert!(!poll(&mut runtimes, &StopLimits::DEFAULT));
+
+        let runtime = runtimes.get_mut("a").unwrap();
+        assert!(!runtime.force_killed);
+        assert!(
+            runtime
+                .child
+                .as_mut()
+                .unwrap()
+                .try_wait()
+                .unwrap()
+                .is_none()
+        );
+        end(runtimes);
+    }
+
+    #[test]
+    fn a_slow_stop_is_said_once() {
+        let mut runtimes = stopping_run(Duration::from_secs(2));
+        let limits = StopLimits {
+            notice: Duration::from_secs(1),
+            kill: Duration::from_secs(600),
+        };
+
+        assert!(poll(&mut runtimes, &limits));
+        assert!(!poll(&mut runtimes, &limits));
+        assert!(!runtimes["a"].force_killed);
+        end(runtimes);
+    }
+
+    #[test]
+    fn a_stop_past_the_limit_is_killed() {
+        let mut runtimes = stopping_run(Duration::from_secs(2));
+        let limits = StopLimits {
+            notice: Duration::from_secs(1),
+            kill: Duration::from_secs(1),
+        };
+
+        assert!(!poll(&mut runtimes, &limits));
+
+        assert!(runtimes["a"].force_killed);
+        let child = runtimes.get_mut("a").unwrap().child.as_mut().unwrap();
+        assert!(!child.wait().unwrap().success());
+    }
+
     #[test]
     fn the_rcon_session_ends_with_the_run_and_into_sleep() {
         for sleep in [false, true] {
@@ -414,7 +535,7 @@ mod tests {
             let (runtime, held_by_a_caller) = exited_run(&server, sleep);
             let mut runtimes = HashMap::from([("a".to_string(), runtime)]);
 
-            let phase = read_runtime(&mut runtimes, "a", 7);
+            let phase = read_runtime(&mut runtimes, "a", 7, &StopLimits::DEFAULT);
 
             assert_eq!(matches!(phase, Phase1::Sleep(_)), sleep);
             assert!(runtimes.get("a").is_none_or(|kept| kept.rcon.is_none()));
