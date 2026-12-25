@@ -2,7 +2,7 @@ use super::super::{ScannedDatapack, ScannedPlugin, ScannedWorld, UnbackedWorlds}
 use super::content_meta::read_content_meta;
 use super::world_folders::{
     SubfolderWorlds, level_directory, level_name, nested_level_folders, subfolder_worlds,
-    without_dots, worlds_directory,
+    worlds_directory,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -300,16 +300,12 @@ pub(in crate::app) struct ListedNestedWorld {
 }
 
 /// The worlds in subfolders the Worlds tab lists: the level's folders, then the
-/// others (`subfolder_worlds`). None when the worlds are kept outside the server
-/// folder, whose worlds the tab doesn't show.
+/// others (`subfolder_worlds`).
 pub(in crate::app) fn listed_nested_worlds(
     directory: &Path,
     found: &SubfolderWorlds,
 ) -> Vec<ListedNestedWorld> {
     let base = &found.base;
-    if !without_dots(base).starts_with(without_dots(directory)) {
-        return vec![];
-    }
     let listed =
         |relative: &Path, path: PathBuf, is_level: bool, backed_up: bool| ListedNestedWorld {
             name: slashed(relative),

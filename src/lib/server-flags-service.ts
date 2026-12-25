@@ -38,6 +38,30 @@ export const toBareNoguiFlags = (flags: readonly string[]): string[] => {
 	return result;
 };
 
+/** Whether the entry after this flag can be its value (`--world`, `lobby`). */
+const takesSeparateValue = (flag: string): boolean => /^-(?![XD])[^=\s]*$/.test(flag);
+
+/**
+ * Drops empty and repeated flags. A flag and the value after it count as one,
+ * so two flags can have the same value. Mirrors `normalize_custom_flags` in
+ * `support/mserve_config.rs`.
+ */
+export const dedupeCustomFlags = (flags: readonly string[]): string[] => {
+	const entries = flags.map((flag) => flag.trim()).filter(Boolean);
+	const groups = new Map<string, string[]>();
+	for (let index = 0; index < entries.length; index++) {
+		const group = [entries[index]];
+		const next = entries[index + 1];
+		if (takesSeparateValue(entries[index]) && next !== undefined && !next.startsWith('-')) {
+			group.push(next);
+			index++;
+		}
+		const key = group.join('\n');
+		if (!groups.has(key)) groups.set(key, group);
+	}
+	return [...groups.values()].flat();
+};
+
 /** Persists just `custom_flags` in mserve.json without touching other settings. */
 export const setServerCustomFlags = (directory: string, customFlags: readonly string[]) =>
 	invoke<void>('set_server_custom_flags', { directory, customFlags: [...customFlags] });
