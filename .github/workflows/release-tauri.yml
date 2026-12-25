@@ -124,9 +124,12 @@ jobs:
            shell: bash
            env:
               VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
+              SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
            run: |
               if [ -z "$VITE_SENTRY_DSN" ]; then
                 echo "::warning title=Error reporting is off::The VITE_SENTRY_DSN secret is not set, so this release sends no error or bug reports."
+              elif [ -z "$SENTRY_AUTH_TOKEN" ]; then
+                echo "::warning title=Stack traces will be unreadable::The SENTRY_AUTH_TOKEN secret is not set, so no source maps are uploaded for this release."
               fi
 
          - name: Build signed Tauri release artifacts
@@ -134,6 +137,8 @@ jobs:
               TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
               TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
               VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
+              # Uploads the source maps (vite.config.ts), so stack traces are readable.
+              SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
            run: npm run release:build
 
          # The updater installs .deb and .rpm packages directly, so they need a
