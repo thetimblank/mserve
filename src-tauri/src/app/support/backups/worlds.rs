@@ -13,11 +13,10 @@ use super::metadata::read_backup_metadata;
 use super::sources::{CONFIG_SCOPE_DIR, canonicalized_path};
 use crate::app::SkippedWorlds;
 use crate::app::support::world_folders::{
-    is_nested_world_path, is_same_folder, level_name, server_world_container, without_dots,
+    ensure_container_reachable, is_nested_world_path, is_same_folder, level_name,
+    server_world_container, without_dots,
 };
 use crate::app::support::{nested_level_worlds, subfolder_worlds, world_folders_in, worlds_below};
-use std::fs;
-use std::io;
 use std::path::{Component, Path, PathBuf};
 
 /// The folder inside a backup that holds the world container's worlds.
@@ -217,29 +216,6 @@ fn ensure_no_world_is_lost(write: &WorldWrite) -> Result<(), String> {
 pub(super) fn backup_holds_worlds(backup: &Path) -> bool {
     let (at_top, contained) = backup_worlds(backup);
     !at_top.is_empty() || !contained.is_empty()
-}
-
-/// Fails when the world container can't be read, so worlds are never silently
-/// left out of a backup or restored into a folder that isn't really there. A
-/// container inside the server folder that doesn't exist yet is fine: it holds
-/// nothing, and the server or a restore creates it.
-pub(super) fn ensure_container_reachable(directory: &Path, container: &Path) -> Result<(), String> {
-    let Err(err) = fs::read_dir(container) else {
-        return Ok(());
-    };
-    // A link whose target is gone (an unplugged drive) is not a new folder.
-    let is_broken_link = container
-        .ancestors()
-        .take_while(|path| *path != directory)
-        .any(|path| path.symlink_metadata().is_ok() && !path.exists());
-    if err.kind() == io::ErrorKind::NotFound && container.starts_with(directory) && !is_broken_link
-    {
-        return Ok(());
-    }
-    Err(format!(
-        "mserve can't open this server's world folder ({}). Reconnect its drive or fix the world container setting, then try again.",
-        container.display()
-    ))
 }
 
 /// Whether `container` lies outside the server folder, where other servers can
