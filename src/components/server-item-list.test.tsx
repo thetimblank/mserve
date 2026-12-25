@@ -103,10 +103,21 @@ describe('ServerItemList', () => {
 			items: [{ name: 'maps/survival', file: 'maps/survival', activated: true, size: 10 }],
 		});
 
-		expect(screen.getByText("In a subfolder (level-name), so it can't be deactivated.")).toBeInTheDocument();
+		expect(screen.getByText("In a subfolder, so it can't be deactivated.")).toBeInTheDocument();
+		expect(screen.queryByText('Never included in backups')).not.toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: /Deactivate/ })).not.toBeInTheDocument();
 		expect(screen.getByRole('button', { name: /Export/ })).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: /Delete/ })).toBeInTheDocument();
+	});
+
+	it('says when backups leave a world out', () => {
+		renderList({
+			type: 'world',
+			title: 'Worlds',
+			items: [{ name: 'saves/world', file: 'saves/world', activated: true, size: 10, notBackedUp: true }],
+		});
+
+		expect(screen.getByText('Never included in backups')).toBeInTheDocument();
 	});
 
 	it('filters by status and source, then clears the filters', () => {

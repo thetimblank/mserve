@@ -40,6 +40,7 @@ import {
 	SCOPE_LABELS,
 } from './backup-labels';
 import { BackupSettingsDrawer } from './backup-settings-drawer';
+import { UnbackedWorldsNotice } from './unbacked-worlds-notice';
 
 type ServerBackupsTabProps = {
 	backups: Backup[];
@@ -153,6 +154,8 @@ const ServerBackupsTab: React.FC<ServerBackupsTabProps> = ({
 				</div>
 				<p className='mt-2 text-xs text-muted-foreground'>{buildRetentionSummary(server)}</p>
 			</div>
+
+			{server.backup_scope.includes('worlds') && <UnbackedWorldsNotice worlds={server.unbackedWorlds} />}
 
 			{isOnline && (
 				<p className='text-xs text-muted-foreground'>

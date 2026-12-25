@@ -12,6 +12,7 @@ export const scanServerContents = async (directory: string): Promise<ServerUpdat
 		worlds: result.worlds,
 		datapacks: result.datapacks,
 		backups: mapScannedBackups(result.backups),
+		unbackedWorlds: result.unbackedWorlds,
 		stats: {
 			worlds_size_bytes: Math.max(0, Number(result.worldsSizeBytes) || 0),
 			backups_size_bytes: Math.max(0, Number(result.backupsSizeBytes) || 0),

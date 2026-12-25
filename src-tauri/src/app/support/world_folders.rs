@@ -1,7 +1,7 @@
 //! Where a server keeps its worlds. `worlds_directory` is the one answer the
 //! world scan, uploads, toggles and deletes use; `level_directory` builds on it.
 //! Backups use `server_world_container`, which also reaches outside the server
-//! folder.
+//! folder. `world_folders/subfolders.rs` finds worlds kept in subfolders.
 
 use super::super::RuntimeServerConfig;
 use super::mserve_config::normalize_provider_name;
@@ -17,14 +17,13 @@ pub(in crate::app) fn worlds_directory(directory: &Path) -> PathBuf {
 }
 
 /// The folder of the server's main world, where the server loads datapacks
-/// from: `level-name` in `server.properties`, or `world` when it is unset,
-/// inside `worlds_directory`. `.` and `..` are resolved lexically, and a value
-/// that would leave the server folder (absolute, too many `..`) also falls back
-/// to `world`, so item paths always stay under `directory`.
+/// from: the level the server really loads (see `level_name`) inside
+/// `worlds_directory`. `.` and `..` are resolved lexically, and a value that
+/// would leave the server folder (absolute, too many `..`) falls back to
+/// `world`, so item paths always stay under `directory`.
 pub(in crate::app) fn level_directory(directory: &Path) -> PathBuf {
     let container = world_container(directory);
-    let level = read_property(directory, "level-name")
-        .and_then(|name| path_inside(&container.join(name)))
+    let level = path_inside(&container.join(level_name(directory, directory)))
         .filter(|level| *level != container)
         .unwrap_or_else(|| container.join("world"));
     directory.join(level)
@@ -77,6 +76,9 @@ pub(in crate::app) fn level_name(directory: &Path, properties_in: &Path) -> Stri
         .or_else(|| read_property(properties_in, "level-name"))
         .unwrap_or_else(|| "world".to_string())
 }
+
+mod subfolders;
+pub(in crate::app) use subfolders::*;
 
 /// Folders mserve or a backup scope owns. A world in a subfolder can't be in one:
 /// a restore replaces or writes them as a whole.

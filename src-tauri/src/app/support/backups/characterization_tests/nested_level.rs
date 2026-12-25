@@ -41,9 +41,9 @@ fn recorded_levels(backup: &Path) -> Vec<String> {
 /// restore with its safety snapshot.
 fn round_trip(root: &Path, base: &Path, recorded_prefix: &str) {
     make_levels(base, "then");
-    // Beside the level, and none of the server's business.
+    // Beside the level, and none of the server's business: a file, and a copy.
     write_file(&base.join("maps").join("notes.txt"), "keep");
-    make_world(&base.join("maps"), "arena", "then");
+    make_world(&base.join("maps"), "arena_old", "then");
 
     let backup = back_up(root);
     assert_eq!(
@@ -55,25 +55,25 @@ fn round_trip(root: &Path, base: &Path, recorded_prefix: &str) {
             .contents
             .contains(&"worlds".to_string())
     );
-    assert!(!backup.join(recorded_prefix).join("maps/arena").exists());
+    assert!(!backup.join(recorded_prefix).join("maps/arena_old").exists());
 
     make_levels(base, "now");
     write_file(&base.join("maps/survival/newer.txt"), "x");
-    make_world(&base.join("maps"), "arena", "now");
+    make_world(&base.join("maps"), "arena_old", "now");
     assert!(skipped_restore_worlds(root, &backup).unwrap().is_none());
 
     let snapshot = restore(root, &backup);
 
     assert_levels(base, "then");
     assert!(!base.join("maps/survival/newer.txt").exists());
-    assert_eq!(level(&base.join("maps/arena")), "now");
+    assert_eq!(level(&base.join("maps/arena_old")), "now");
     assert_eq!(read(&base.join("maps/notes.txt")), "keep");
     assert!(!base.join("survival").exists());
 
     restore(root, &snapshot);
     assert_levels(base, "now");
     assert_eq!(read(&base.join("maps/survival/newer.txt")), "x");
-    assert_eq!(level(&base.join("maps/arena")), "now");
+    assert_eq!(level(&base.join("maps/arena_old")), "now");
 }
 
 #[test]
