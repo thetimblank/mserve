@@ -132,6 +132,10 @@ Use a small Paper server with auto restart on. Join and place a sign before you 
 
 12. [ ] Feedback page: send one bug report. It says it was sent, and it arrives in Sentry without your Windows user name in it.
 
+**Worlds in subfolders**
+
+13. [ ] Stop the server. Copy its `world` folder to `maps/arena` and to `backups/old` inside the server folder. The Worlds tab lists `maps/arena`, and the Backups tab says `backups/` is not backed up. Make a backup, delete `maps/arena`, and restore. `maps/arena` is back, and `backups/old` was not touched.
+
 ## 7. Quitting, updating and shutting down
 
 Use the small Paper server from list 6. "Saved" below means: the block you placed is there
