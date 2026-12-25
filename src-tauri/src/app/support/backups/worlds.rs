@@ -15,9 +15,7 @@ use crate::app::SkippedWorlds;
 use crate::app::support::world_folders::{
     is_nested_world_path, is_same_folder, level_name, server_world_container, without_dots,
 };
-use crate::app::support::{
-    nested_level_worlds, subfolder_worlds, world_folders_in, worlds_below,
-};
+use crate::app::support::{nested_level_worlds, subfolder_worlds, world_folders_in, worlds_below};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};

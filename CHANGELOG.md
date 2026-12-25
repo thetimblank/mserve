@@ -33,6 +33,8 @@ updating, so write what a server owner notices, in plain words.
 - Shutting down, restarting or signing out of Windows, or logging out on Linux, saves and stops running servers first.
 - Stopping, restarting or sleeping a large server waits up to 5 minutes for it to save, instead of cutting it off after 10 seconds.
 - Backups include a world kept in a subfolder, such as a level-name of maps/survival.
+- Backups include the worlds a multi-world plugin keeps in subfolders, such as maps/arena. Folders that look like copies are left out, and the Backups tab names them.
+- The Datapacks tab follows the world set by a launch option such as --world.
 - Restoring a backup first saves everything it replaces, and uploaded worlds and datapacks land in the right folder.
 - Editing server.properties and velocity.toml no longer loses, blanks or invents settings.
 - Starting, stopping, sleeping and port conflicts behave more reliably.

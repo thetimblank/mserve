@@ -278,4 +278,32 @@ mod tests {
         upload_server_item_blocking(&upload("creative")).unwrap();
         assert!(server.path().join("creative").join("level.dat").is_file());
     }
+
+    #[test]
+    fn a_world_named_like_a_plugin_world_in_a_subfolder_is_not_uploaded_beside_it() {
+        let server = tempfile::tempdir().unwrap();
+        // A live world, and a copy that mustn't block an upload.
+        for folder in ["maps/arena", "backups/lobby"] {
+            fs::create_dir_all(server.path().join(folder)).unwrap();
+            fs::write(server.path().join(folder).join("level.dat"), "nbt").unwrap();
+        }
+        let source = tempfile::tempdir().unwrap();
+        let upload = |name: &str| {
+            let folder = source.path().join(name);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("level.dat"), "new").unwrap();
+            UploadItemPayload {
+                directory: server.path().to_string_lossy().to_string(),
+                item_type: "world".to_string(),
+                source_path: folder.to_string_lossy().to_string(),
+            }
+        };
+
+        let error = upload_server_item_blocking(&upload("Arena")).unwrap_err();
+        assert!(error.contains("maps/arena"), "{error}");
+        assert!(!server.path().join("Arena").exists());
+
+        upload_server_item_blocking(&upload("lobby")).unwrap();
+        assert!(server.path().join("lobby").join("level.dat").is_file());
+    }
 }

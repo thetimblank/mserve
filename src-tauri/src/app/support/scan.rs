@@ -307,17 +307,16 @@ pub(in crate::app) fn listed_nested_worlds(
     found: &SubfolderWorlds,
 ) -> Vec<ListedNestedWorld> {
     let base = &found.base;
-    if !base.starts_with(without_dots(directory)) {
+    if !without_dots(base).starts_with(without_dots(directory)) {
         return vec![];
     }
-    let listed = |relative: &Path, path: PathBuf, is_level: bool, backed_up: bool| {
-        ListedNestedWorld {
+    let listed =
+        |relative: &Path, path: PathBuf, is_level: bool, backed_up: bool| ListedNestedWorld {
             name: slashed(relative),
             path,
             is_level,
             backed_up,
-        }
-    };
+        };
     let level = nested_level_worlds(directory, base)
         .into_iter()
         .map(|(relative, path)| listed(&relative, path, true, true));
@@ -610,7 +609,42 @@ mod tests {
             .collect::<Vec<_>>();
         files.sort();
 
-        // Other worlds under maps/ are not the server's level.
-        assert_eq!(files, ["maps/survival", "maps/survival_nether"]);
+        // Beside the level, a plugin's world is listed too.
+        assert_eq!(
+            files,
+            ["maps/arena", "maps/survival", "maps/survival_nether"]
+        );
+    }
+
+    #[test]
+    fn worlds_in_subfolders_are_listed_and_the_ones_backups_skip_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in [
+            "world",
+            "maps/arena",
+            "saves/monday/world",
+            "backups/2026-01-01/world",
+        ] {
+            fs::create_dir_all(dir.path().join(folder)).unwrap();
+            fs::write(dir.path().join(folder).join("level.dat"), "nbt").unwrap();
+        }
+
+        let found = subfolder_worlds(dir.path());
+        let listed = list_worlds_with(dir.path(), &found)
+            .into_iter()
+            .map(|world| (world.file, world.not_backed_up))
+            .collect::<Vec<_>>();
+        let unbacked = unbacked_worlds(&found);
+
+        assert_eq!(
+            listed,
+            [
+                ("maps/arena".to_string(), false),
+                ("saves/monday/world".to_string(), true),
+                ("world".to_string(), false),
+            ]
+        );
+        assert_eq!(unbacked.folders, ["backups/", "saves/monday/world"]);
+        assert!(!unbacked.incomplete);
     }
 }

@@ -209,11 +209,15 @@ fn worlds_in_a_container_outside_the_server_folder_are_not_backed_up() {
     )
     .unwrap();
     world(&container, "maps/arena");
+    // Another server keeping its folder there.
+    world(&container, "neighbour/maps/theirs");
+    fs::write(container.join("neighbour/server.properties"), "").unwrap();
 
     let found = subfolder_worlds(&server);
 
     assert!(found.live.is_empty());
     assert_eq!(named(&found.unprotected), ["maps/arena"]);
+    assert!(found.copies.is_empty(), "{:?}", found.copies);
 }
 
 #[test]
