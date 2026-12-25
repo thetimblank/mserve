@@ -33,7 +33,7 @@ await invoke('start_server', { directory, javaExecutable });
 const unlisten = await listen('server-runtime-state', (e) => { /* e.payload */ });
 ```
 
-The thirteen backend → frontend events and where they're consumed:
+The fourteen backend → frontend events and where they're consumed:
 
 | Event | Payload (camelCase) | Primary consumer |
 | --- | --- | --- |
@@ -47,7 +47,8 @@ The thirteen backend → frontend events and where they're consumed:
 | `playit-tunnel-state` | `{ directory, status, address, error, message }` | `pages/server/hooks/use-server-tunnel.ts` |
 | `server-upnp-state` | `{ directory, status, address, error }` | `pages/server/hooks/use-server-upnp.ts` |
 | `app-close-requested` | `{ runningServerDirectories }` | `components/close-warning-dialog.tsx` |
-| `app-quit-progress` | `{ stopping, finishing }` (server directories) | `components/close-warning-dialog.tsx` |
+| `app-quit-progress` | `{ forUpdate, stopping, finishing }` (server directories) | `components/close-warning-dialog.tsx` |
+| `app-quit-cancelled` | none | `components/close-warning-dialog.tsx` |
 | `server-backups-changed` | `{ directory, reason, deletedBackupsCount, error }` | `components/server-runtime-monitor.tsx` (rescans the server's backups) |
 | `toybox-timer-state` | `{ directory, countdowns: [{ id, name, timerId, display, color, totalSeconds, remainingSeconds, endsAt }] }` | `pages/server/toybox/use-toybox-schedules.ts` (`useToyboxCountdowns`) |
 

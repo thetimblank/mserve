@@ -10,9 +10,11 @@ use super::Processes;
 use super::force_kill::kill_owned_servers;
 use super::reservation::is_start_reservation;
 use super::stop::stop_server_blocking;
+use crate::app::commands::run_blocking;
 use crate::app::support::{
-    STOP_LIMIT, is_force_quit_requested, mark_quitting, pending_run_ends, server_key,
-    servers_being_restored, servers_with_backup_tasks,
+    QUITTING_ERROR, STOP_LIMIT, end_update_quit, exit_instead_of_updating, is_force_quit_requested,
+    is_stopping_for_update, mark_quitting, mark_stopping_for_update, pending_run_ends, server_key,
+    servers_being_restored, servers_with_backup_tasks, start_installing_update,
 };
 use crate::app::{LifecycleState, RuntimeState};
 use serde::Serialize;
@@ -43,6 +45,8 @@ struct QuitLimits {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::app) struct QuitProgress {
+    /// The servers are stopping so that an update can be installed.
+    pub(in crate::app) for_update: bool,
     /// Servers that haven't exited yet.
     pub(in crate::app) stopping: Vec<String>,
     /// Stopped servers with a backup, restore or cleanup still running.
@@ -139,6 +143,7 @@ fn run_quit(processes: &Processes, host: &impl QuitHost, limits: &QuitLimits) ->
             killed_at = Some(Instant::now());
         }
         host.report(&QuitProgress {
+            for_update: is_stopping_for_update(processes),
             stopping,
             finishing,
         });
@@ -151,6 +156,30 @@ struct AppQuit {
     processes: Processes,
     /// Whether anything had to be waited for.
     waited: std::cell::Cell<bool>,
+}
+
+impl AppQuit {
+    fn new(app: tauri::AppHandle, processes: Processes) -> Self {
+        Self {
+            app,
+            processes,
+            waited: std::cell::Cell::new(false),
+        }
+    }
+
+    /// Runs the quit to its end and gives the exits time to be handled.
+    fn run(&self) {
+        let limits = QuitLimits {
+            stop: STOP_LIMIT,
+            ask_again: ASK_AGAIN,
+            kill_settle: KILL_SETTLE,
+            poll: POLL,
+        };
+        let end = run_quit(&self.processes, self, &limits);
+        if end == QuitEnd::Forced || self.waited.get() {
+            std::thread::sleep(EXIT_SETTLE);
+        }
+    }
 }
 
 impl QuitHost for AppQuit {
@@ -182,33 +211,71 @@ impl QuitHost for AppQuit {
 }
 
 /// Stops the owned servers on a background thread and then exits mserve. Does
-/// nothing when a quit is already under way.
+/// nothing when a quit is already under way; one that was for an update then
+/// exits too, without installing.
 pub(in crate::app) fn begin_quit(app: &tauri::AppHandle) {
     let processes = app.state::<RuntimeState>().processes.clone();
     if !mark_quitting(&processes) {
+        exit_instead_of_updating(&processes);
         return;
     }
-    let app = app.clone();
+    let host = AppQuit::new(app.clone(), processes);
     std::thread::spawn(move || {
-        let host = AppQuit {
-            app,
-            processes: processes.clone(),
-            waited: std::cell::Cell::new(false),
-        };
-        let limits = QuitLimits {
-            stop: STOP_LIMIT,
-            ask_again: ASK_AGAIN,
-            kill_settle: KILL_SETTLE,
-            poll: POLL,
-        };
-        let end = run_quit(&processes, &host, &limits);
-        if end == QuitEnd::Forced || host.waited.get() {
-            std::thread::sleep(EXIT_SETTLE);
-        }
-        // Not the Tauri exit: the webview's cleanup races the window's
-        // destruction and logs "Failed to unregister class Chrome_WidgetWin_0".
-        std::process::exit(0);
+        host.run();
+        exit_now();
     });
+}
+
+/// Not the Tauri exit: the webview's cleanup races the window's destruction and
+/// logs "Failed to unregister class Chrome_WidgetWin_0".
+fn exit_now() -> ! {
+    std::process::exit(0);
+}
+
+/// Before an update install, whose Windows installer ends mserve and with it
+/// every server: stops them the way a quit does and returns once they have
+/// saved. Blocking. Does nothing elsewhere, where installing leaves mserve
+/// running.
+pub(in crate::app) fn stop_for_update(app: &tauri::AppHandle) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    let processes = app.state::<RuntimeState>().processes.clone();
+    if !mark_stopping_for_update(&processes) {
+        return Err(QUITTING_ERROR.to_string());
+    }
+    let host = AppQuit::new(app.clone(), processes.clone());
+    host.run();
+    if !start_installing_update(&processes) {
+        exit_now();
+    }
+    if host.waited.get() {
+        // Nothing left to wait for: the dialog says it is installing.
+        crate::app::window::show_quit_progress(
+            app,
+            &QuitProgress {
+                for_update: true,
+                ..QuitProgress::default()
+            },
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(in crate::app) async fn stop_servers_for_update(app: tauri::AppHandle) -> Result<(), String> {
+    run_blocking(move || stop_for_update(&app)).await
+}
+
+/// The update didn't install: lets servers be started again. True when they had
+/// been stopped for it.
+#[tauri::command]
+pub(in crate::app) fn resume_after_failed_update(app: tauri::AppHandle) -> bool {
+    let resumed = end_update_quit(&app.state::<RuntimeState>().processes);
+    if resumed {
+        crate::app::window::clear_quit_progress(&app);
+    }
+    resumed
 }
 
 #[cfg(test)]

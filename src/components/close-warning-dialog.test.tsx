@@ -19,7 +19,7 @@ const invoked = () => invokeMock.mock.calls.map(([command]) => command);
 
 const show = async () => {
 	render(<CloseWarningDialog />);
-	await waitFor(() => expect(listenMock).toHaveBeenCalledTimes(2));
+	await waitFor(() => expect(listenMock).toHaveBeenCalledTimes(3));
 	// The listeners register once their `listen` promises resolve.
 	await act(async () => {});
 };
@@ -99,6 +99,30 @@ describe('CloseWarningDialog', () => {
 		act(() => vi.advanceTimersByTime(1500));
 		fireEvent.click(force);
 		expect(invoked()).toEqual(['confirm_close', 'force_quit']);
+	});
+
+	it('waits for the servers before an update, and goes away if the install fails', async () => {
+		await show();
+		vi.useFakeTimers();
+		act(() =>
+			emitTauriEvent('app-quit-progress', {
+				forUpdate: true,
+				stopping: ['C:\\servers\\survival'],
+				finishing: [],
+			}),
+		);
+		const dialog = screen.getByRole('alertdialog');
+		expect(dialog).toHaveTextContent('Installing the update');
+		act(() => vi.advanceTimersByTime(1500));
+		fireEvent.click(screen.getByRole('button', { name: 'Force stop now' }));
+		expect(invoked()).toEqual(['force_quit']);
+
+		act(() => emitTauriEvent('app-quit-progress', { forUpdate: true, stopping: [], finishing: [] }));
+		expect(dialog).toHaveTextContent('Your servers have stopped.');
+		expect(screen.queryByRole('button')).not.toBeInTheDocument();
+
+		act(() => emitTauriEvent('app-quit-cancelled', null));
+		expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
 	});
 
 	it('opens in a window reopened while the app is closing', async () => {

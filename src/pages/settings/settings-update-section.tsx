@@ -29,7 +29,7 @@ type SettingsUpdateSectionProps = {
 	availableUpdateNotes: string | null;
 	onCheckForUpdates: () => Promise<void> | void;
 	onInstallUpdate: () => Promise<void> | void;
-	/** Servers whose process is running: installing on Windows closes mserve and kills them. */
+	/** Servers whose process is running: installing on Windows closes mserve, so they stop first. */
 	liveServerNames: string[];
 };
 
@@ -83,17 +83,17 @@ const SettingsUpdateSection: React.FC<SettingsUpdateSectionProps> = ({
 							</AlertDialogTrigger>
 							<AlertDialogContent>
 								<AlertDialogHeader>
-									<AlertDialogTitle>Stop your servers first?</AlertDialogTitle>
+									<AlertDialogTitle>Stop your servers and install?</AlertDialogTitle>
 									<AlertDialogDescription>
-										Installing the update closes MSERVE, which force shuts down{' '}
-										{serversToWarnAbout.join(', ')}. Anything not saved yet may be lost. Stop them
-										first to shut them down safely.
+										Installing the update closes MSERVE. It first stops{' '}
+										{serversToWarnAbout.join(', ')} so the world and player data are saved. Players
+										will be disconnected.
 									</AlertDialogDescription>
 								</AlertDialogHeader>
 								<AlertDialogFooter>
 									<AlertDialogCancel>Cancel</AlertDialogCancel>
-									<AlertDialogAction variant='destructive' onClick={() => void onInstallUpdate()}>
-										Install anyway
+									<AlertDialogAction onClick={() => void onInstallUpdate()}>
+										Stop servers and install
 									</AlertDialogAction>
 								</AlertDialogFooter>
 							</AlertDialogContent>

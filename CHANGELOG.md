@@ -28,6 +28,7 @@ updating, so write what a server owner notices, in plain words.
 ### Fixed
 
 - Quitting MSERVE lets running servers save and stop first, instead of cutting them off.
+- Installing an update on Windows stops running servers safely before it installs.
 - Stopping, restarting or sleeping a large server waits up to 5 minutes for it to save, instead of cutting it off after 10 seconds.
 - Backups include a world kept in a subfolder, such as a level-name of maps/survival.
 - Restoring a backup first saves everything it replaces, and uploaded worlds and datapacks land in the right folder.

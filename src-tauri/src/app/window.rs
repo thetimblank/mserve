@@ -2,7 +2,7 @@
 
 use super::commands::{FORCE_BACKSTOP, QuitProgress, begin_quit, owned_running_server_directories};
 use super::runtime_types::RuntimeState;
-use super::support::{is_quitting, request_force_quit};
+use super::support::{is_quitting, is_stopping_for_update, request_force_quit};
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::menu::MenuItem;
@@ -34,6 +34,12 @@ pub(super) fn confirm_close(app: tauri::AppHandle) {
 /// Stops waiting: kills whatever is still running and exits.
 #[tauri::command]
 pub(super) fn force_quit(app: tauri::AppHandle) {
+    let processes = app.state::<RuntimeState>().processes.clone();
+    // Stopping for an update: kill what is left and go on to install it.
+    if is_stopping_for_update(&processes) {
+        request_force_quit(&processes);
+        return;
+    }
     // Whatever the quit is stuck on, the user gets out. Exiting takes the
     // servers along (job object, process groups).
     std::thread::spawn(|| {
@@ -41,7 +47,7 @@ pub(super) fn force_quit(app: tauri::AppHandle) {
         std::process::exit(0);
     });
     begin_quit(&app);
-    request_force_quit(&app.state::<RuntimeState>().processes);
+    request_force_quit(&processes);
 }
 
 /// Tells the window (if there is one) and the tray what a quit is waiting for.
@@ -50,7 +56,9 @@ pub(in crate::app) fn show_quit_progress(app: &tauri::AppHandle, progress: &Quit
 
     // The tray item forces the quit from now on, also when the window can't.
     let stopping = progress.stopping.len();
+    let installing = progress.for_update && stopping == 0 && progress.finishing.is_empty();
     let waiting_for = match stopping {
+        0 if installing => "installing an update".to_string(),
         0 => "finishing backups".to_string(),
         1 => "stopping 1 server".to_string(),
         count => format!("stopping {count} servers"),
@@ -68,6 +76,21 @@ pub(in crate::app) fn show_quit_progress(app: &tauri::AppHandle, progress: &Quit
     // Linux trays have no tooltip: the menu text is what shows there.
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_tooltip(Some(format!("MSERVE is closing: {waiting_for}")));
+    }
+}
+
+/// An update that didn't install: takes the quit back off the window and tray.
+pub(in crate::app) fn clear_quit_progress(app: &tauri::AppHandle) {
+    let _ = app.emit("app-quit-cancelled", ());
+    let Ok(mut shown) = TRAY_QUIT_TEXT.lock() else {
+        return;
+    };
+    shown.clear();
+    if let Some(item) = app.try_state::<TrayQuitItem>() {
+        let _ = item.0.set_text(QUIT_LABEL);
+    }
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_tooltip(Some("MSERVE"));
     }
 }
 
