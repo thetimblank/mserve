@@ -11,6 +11,7 @@ import {
 	getToyboxSectionActions,
 	getToyboxSectionUrl,
 	getVisibleToyboxSections,
+	groupToyboxCards,
 	isToyboxActionSupported,
 	type ToyboxAction,
 	type ToyboxSection,
@@ -124,26 +125,30 @@ const ServerToyboxTab: React.FC<Props> = ({ server, isBusy }) => {
 	const nobodyOnline = data?.players.length === 0;
 
 	const renderCards = (actions: ToyboxAction[], target: OnlinePlayer | null, needsTarget: boolean) => (
-		<div className='grid gap-3 @lg:grid-cols-2'>
-			{actions.map((action) => (
-				<ToyboxActionCard
-					key={action.id}
-					action={action}
-					context={{ player: target, live, players: playerNames }}
-					players={players}
-					disabled={
-						unavailable || (action.needsPlayersOnline === true && nobodyOnline) || (needsTarget && !target)
-					}
-					sending={runner.isSending}
-					rulesRead={rulesRead}
-					unavailableReason={resolveToyboxUnavailableReason(action, version, target)}
-					pinned={pins.has(action.id)}
-					pinsLoading={loadedPins === null}
-					onPinnedChange={(pinned) => setPinned(action.id, pinned)}
-					onRun={runner.run}
-					onSetToggle={runner.setToggle}
-					onSetNumber={runner.setNumber}
-				/>
+		<div className='flex flex-col gap-3'>
+			{groupToyboxCards(actions).map((group) => (
+				<div key={group[0].id} className='grid gap-3 @lg:grid-cols-2'>
+					{group.map((action) => (
+						<ToyboxActionCard
+							key={action.id}
+							action={action}
+							context={{ player: target, live, players: playerNames }}
+							players={players}
+							disabled={
+								unavailable || (action.needsPlayersOnline === true && nobodyOnline) || (needsTarget && !target)
+							}
+							sending={runner.isSending}
+							rulesRead={rulesRead}
+							unavailableReason={resolveToyboxUnavailableReason(action, version, target)}
+							pinned={pins.has(action.id)}
+							pinsLoading={loadedPins === null}
+							onPinnedChange={(pinned) => setPinned(action.id, pinned)}
+							onRun={runner.run}
+							onSetToggle={runner.setToggle}
+							onSetNumber={runner.setNumber}
+						/>
+					))}
+				</div>
 			))}
 		</div>
 	);

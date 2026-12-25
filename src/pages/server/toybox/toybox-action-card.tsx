@@ -123,7 +123,8 @@ const CardFrame: React.FC<FrameProps> = ({
 					className='absolute -inset-0.5 cursor-pointer rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/60 disabled:cursor-not-allowed'
 				/>
 			)}
-			<div className={cn('flex gap-3', action.description ? 'items-start' : 'items-center')}>
+			{/* The title, On/Off and the pin share a first line as tall as the icon, so they always line up. */}
+			<div className='flex items-start gap-3'>
 				<span
 					className={cn(
 						'flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground [&_svg]:size-4',
@@ -136,11 +137,14 @@ const CardFrame: React.FC<FrameProps> = ({
 				<div className={cn('min-w-0 flex-1', dimmed && 'opacity-50')}>
 					<h3
 						id={titleId}
-						className={cn('text-sm font-semibold', action.destructive && 'text-destructive dark:text-red-400')}>
+						className={cn(
+							'py-1.5 text-sm leading-5 font-semibold',
+							action.destructive && 'text-destructive dark:text-red-400',
+						)}>
 						{action.label}
 					</h3>
 					{action.description && (
-						<p id={descriptionId} className='text-xs text-muted-foreground'>
+						<p id={descriptionId} className='-mt-1 text-xs text-muted-foreground'>
 							{action.description}
 						</p>
 					)}
@@ -150,21 +154,24 @@ const CardFrame: React.FC<FrameProps> = ({
 					<span
 						aria-hidden
 						className={cn(
-							'self-center text-xs font-semibold',
+							'flex h-8 w-6 shrink-0 items-center justify-end text-xs font-semibold',
 							!isOn && 'text-muted-foreground',
 							dimmed && 'opacity-50',
 						)}>
 						{isOn ? 'On' : 'Off'}
 					</span>
 				)}
-				{action.pinnable && (
+				{action.pinnable ? (
 					<ToyboxPinButton
 						label={action.label}
 						pinned={pinned}
 						disabled={pinsLoading}
 						onPinnedChange={onPinnedChange}
-						className='relative z-10 -my-1 -mr-1'
+						className='relative z-10 -mr-1'
 					/>
+				) : (
+					// Keeps On/Off where it is on the cards that have a pin.
+					isSwitch && <span className='-mr-1 size-8 shrink-0' />
 				)}
 			</div>
 			{children}
