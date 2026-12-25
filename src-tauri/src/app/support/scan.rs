@@ -1,8 +1,8 @@
-use super::super::{ScannedDatapack, ScannedPlugin, ScannedWorld};
+use super::super::{ScannedDatapack, ScannedPlugin, ScannedWorld, UnbackedWorlds};
 use super::content_meta::read_content_meta;
 use super::world_folders::{
-    level_directory, level_name, nested_level_folders, server_world_container, without_dots,
-    worlds_directory,
+    SubfolderWorlds, level_directory, level_name, nested_level_folders, subfolder_worlds,
+    without_dots, worlds_directory,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -289,22 +289,82 @@ pub(in crate::app) fn nested_level_worlds(
         .collect()
 }
 
-/// The nested level folders the Worlds tab lists, by the name it lists them
-/// under (`maps/survival`) with their path. None when the worlds are kept
-/// outside the server folder, whose worlds the tab doesn't show.
-pub(in crate::app) fn listed_nested_worlds(directory: &Path) -> Vec<(String, PathBuf)> {
-    let base = server_world_container(directory, |file| directory.join(file))
-        .unwrap_or_else(|| directory.to_path_buf());
+/// A world in a subfolder, as the Worlds tab lists it.
+pub(in crate::app) struct ListedNestedWorld {
+    /// Its path below the world folder (`maps/survival`).
+    pub(in crate::app) name: String,
+    pub(in crate::app) path: PathBuf,
+    /// One of the level's own folders (`level-name=maps/survival`).
+    pub(in crate::app) is_level: bool,
+    pub(in crate::app) backed_up: bool,
+}
+
+/// The worlds in subfolders the Worlds tab lists: the level's folders, then the
+/// others (`subfolder_worlds`). None when the worlds are kept outside the server
+/// folder, whose worlds the tab doesn't show.
+pub(in crate::app) fn listed_nested_worlds(
+    directory: &Path,
+    found: &SubfolderWorlds,
+) -> Vec<ListedNestedWorld> {
+    let base = &found.base;
     if !base.starts_with(without_dots(directory)) {
         return vec![];
     }
-    nested_level_worlds(directory, &base)
+    let listed = |relative: &Path, path: PathBuf, is_level: bool, backed_up: bool| {
+        ListedNestedWorld {
+            name: slashed(relative),
+            path,
+            is_level,
+            backed_up,
+        }
+    };
+    let level = nested_level_worlds(directory, base)
         .into_iter()
-        .map(|(relative, path)| (relative.to_string_lossy().replace('\\', "/"), path))
-        .collect()
+        .map(|(relative, path)| listed(&relative, path, true, true));
+    let live = found
+        .live
+        .iter()
+        .map(|relative| listed(relative, base.join(relative), false, true));
+    let unprotected = found
+        .unprotected
+        .iter()
+        .map(|relative| listed(relative, base.join(relative), false, false));
+    level.chain(live).chain(unprotected).collect()
+}
+
+fn slashed(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// What a backup of the worlds leaves out, for the Backups tab to say.
+pub(in crate::app) fn unbacked_worlds(found: &SubfolderWorlds) -> UnbackedWorlds {
+    let mut folders = found
+        .unprotected
+        .iter()
+        .map(|world| slashed(world))
+        .chain(
+            found
+                .copies
+                .iter()
+                .map(|folder| format!("{}/", slashed(folder))),
+        )
+        .collect::<Vec<_>>();
+    folders.sort();
+    UnbackedWorlds {
+        folders,
+        incomplete: found.gave_up,
+    }
 }
 
 pub(in crate::app) fn list_worlds(directory: &Path) -> Vec<ScannedWorld> {
+    list_worlds_with(directory, &subfolder_worlds(directory))
+}
+
+/// `list_worlds` for a caller that has already searched the subfolders.
+pub(in crate::app) fn list_worlds_with(
+    directory: &Path,
+    found: &SubfolderWorlds,
+) -> Vec<ScannedWorld> {
     let mut worlds = vec![];
     let read =
         |dir: PathBuf, activated: bool, use_detection: bool, into: &mut Vec<ScannedWorld>| {
@@ -322,6 +382,7 @@ pub(in crate::app) fn list_worlds(directory: &Path) -> Vec<ScannedWorld> {
                     size: Some(path_size_bytes(path)),
                     activated,
                     added_at: fs::metadata(path).ok().as_ref().and_then(added_at_millis),
+                    not_backed_up: false,
                 })
             });
         };
@@ -334,15 +395,19 @@ pub(in crate::app) fn list_worlds(directory: &Path) -> Vec<ScannedWorld> {
         &mut worlds,
     );
     worlds.extend(
-        listed_nested_worlds(directory)
+        listed_nested_worlds(directory, found)
             .into_iter()
-            .map(|(file, path)| ScannedWorld {
-                name: Some(file.clone()),
-                file,
-                size: Some(path_size_bytes(&path)),
-                added_at: fs::metadata(&path).ok().as_ref().and_then(added_at_millis),
-                path: path.to_string_lossy().into_owned(),
+            .map(|world| ScannedWorld {
+                name: Some(world.name.clone()),
+                file: world.name,
+                size: Some(path_size_bytes(&world.path)),
+                added_at: fs::metadata(&world.path)
+                    .ok()
+                    .as_ref()
+                    .and_then(added_at_millis),
+                path: world.path.to_string_lossy().into_owned(),
                 activated: true,
+                not_backed_up: !world.backed_up,
             }),
     );
 

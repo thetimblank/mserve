@@ -6,7 +6,7 @@ use super::{has_zip_extension, remove_path};
 use crate::app::commands::run_blocking;
 use crate::app::support::{
     copy_dir_filtered, extract_zip_to_directory, forget_content_meta, is_simple_relative_name,
-    item_roots, level_name, nested_level_folders,
+    item_roots, level_name, nested_level_folders, subfolder_worlds,
 };
 use crate::app::{UploadItemPayload, UploadPreview};
 use std::collections::BTreeSet;
@@ -87,7 +87,7 @@ fn upload_plan(upload: &UploadTarget) -> Result<Vec<(PathBuf, String)>, String> 
 }
 
 /// A world upload lands directly in the folder worlds are kept in, so it can't
-/// replace a level in a subfolder. Refused rather than adding a world under its
+/// replace a world in a subfolder. Refused rather than adding a world under its
 /// name that the server never loads.
 fn refuse_nested_level(
     upload: &UploadTarget,
@@ -97,17 +97,30 @@ fn refuse_nested_level(
     if item_type != "world" {
         return Ok(());
     }
+    let named = |folder: &Path| {
+        let leaf = folder.file_name()?.to_str()?;
+        names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(leaf))
+            .then(|| folder.to_string_lossy().replace('\\', "/"))
+    };
     let level = level_name(&upload.server_directory, &upload.server_directory);
-    for folder in nested_level_folders(&level) {
-        let Some(leaf) = folder.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        if names.iter().any(|name| name.eq_ignore_ascii_case(leaf)) {
-            let folder = folder.to_string_lossy().replace('\\', "/");
-            return Err(format!(
-                "This server loads its world from \"{folder}\" (level-name), a subfolder mserve can't upload into. Copy the world into that folder by hand."
-            ));
-        }
+    if let Some(folder) = nested_level_folders(&level)
+        .iter()
+        .find_map(|folder| named(folder))
+    {
+        return Err(format!(
+            "This server loads its world from \"{folder}\" (level-name), a subfolder mserve can't upload into. Copy the world into that folder by hand."
+        ));
+    }
+    if let Some(folder) = subfolder_worlds(&upload.server_directory)
+        .live
+        .iter()
+        .find_map(|folder| named(folder))
+    {
+        return Err(format!(
+            "This server has a world at \"{folder}\", a subfolder mserve can't upload into. Copy the world into that folder by hand, or rename the upload."
+        ));
     }
     Ok(())
 }
