@@ -2,15 +2,20 @@
 //! its worlds in a world container instead of the server folder, so a backup
 //! holds two sets: the folders from the server folder at its top level, and the
 //! ones from the container in `CONTAINER_DIR`.
+//!
+//! A `level-name` with subfolders (`maps/survival`) keeps the level and its
+//! dimension folders below that level. They are copied to the same relative path
+//! and recorded in the backup's metadata (`level_worlds`), since a backup's
+//! other subfolders aren't worlds.
 
 use super::detect_backup_contents;
 use super::metadata::read_backup_metadata;
 use super::sources::{CONFIG_SCOPE_DIR, canonicalized_path};
 use crate::app::SkippedWorlds;
 use crate::app::support::world_folders::{
-    is_same_folder, launch_level_name, server_world_container,
+    is_nested_world_path, is_same_folder, level_name, server_world_container, without_dots,
 };
-use crate::app::support::{read_property, world_folders_in};
+use crate::app::support::{nested_level_worlds, world_folders_in};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -43,15 +48,71 @@ fn world_container_after_restore(directory: &Path, backup: &Path) -> Option<Path
 }
 
 /// The world folders a backup copies: the ones in the server folder and the
-/// ones in the world container.
+/// ones in the world container, plus the level's own folders when its name has
+/// subfolders.
 pub(super) fn server_world_folders(directory: &Path) -> Vec<PathBuf> {
     let mut worlds = world_folders_in(directory);
     if let Some(container) = current_world_container(directory) {
         worlds.extend(world_folders_in(&container));
     }
+    worlds.extend(
+        nested_sources(directory)
+            .into_iter()
+            .map(|level| level.source),
+    );
     // A container above the server folder must not copy the server into itself.
     worlds.retain(|world| !holds_server_folder(directory, world));
     worlds
+}
+
+/// A level folder in a subfolder, with the path it has inside a backup.
+pub(super) struct NestedSource {
+    pub(super) source: PathBuf,
+    pub(super) in_backup: PathBuf,
+}
+
+/// Where a level folder at `relative` below `base` goes inside a backup.
+fn nested_path_in_backup(directory: &Path, base: &Path, relative: &Path) -> PathBuf {
+    if base == directory {
+        relative.to_path_buf()
+    } else {
+        Path::new(CONTAINER_DIR).join(relative)
+    }
+}
+
+/// The level folders the server has in subfolders now.
+pub(super) fn nested_sources(directory: &Path) -> Vec<NestedSource> {
+    let base = current_world_container(directory).unwrap_or_else(|| directory.to_path_buf());
+    nested_level_worlds(directory, &base)
+        .into_iter()
+        .map(|(relative, source)| NestedSource {
+            in_backup: nested_path_in_backup(directory, &base, &relative),
+            source,
+        })
+        .collect()
+}
+
+/// Fails when the level holds a world that no backup source covers (an absolute
+/// `level-name`, or one that climbs out with `..`), so a backup never succeeds
+/// without the main world.
+pub(super) fn ensure_level_is_covered(directory: &Path) -> Result<(), String> {
+    let base = current_world_container(directory).unwrap_or_else(|| directory.to_path_buf());
+    let level = level_name(directory, directory);
+    let folder = without_dots(&base.join(&level));
+    if !folder.join("level.dat").exists() {
+        return Ok(());
+    }
+    let covered = canonicalized_path(&folder).is_some_and(|folder| {
+        server_world_folders(directory)
+            .iter()
+            .any(|world| canonicalized_path(world).is_some_and(|world| folder.starts_with(world)))
+    });
+    if covered {
+        return Ok(());
+    }
+    Err(format!(
+        "mserve can't back up this server's main world (level-name is \"{level}\"): it isn't in a folder mserve copies. Set level-name to a folder inside the server's world folder, or take worlds out of the backup contents."
+    ))
 }
 
 fn holds_server_folder(directory: &Path, folder: &Path) -> bool {
@@ -61,8 +122,16 @@ fn holds_server_folder(directory: &Path, folder: &Path) -> bool {
 }
 
 /// Where a source goes inside a backup. Everything comes from directly inside
-/// the server folder, except the worlds of the world container.
-pub(super) fn path_in_backup(directory: &Path, source: &Path) -> Option<PathBuf> {
+/// the server folder, except the worlds of the world container and the `nested`
+/// level folders.
+pub(super) fn path_in_backup(
+    directory: &Path,
+    source: &Path,
+    nested: &[NestedSource],
+) -> Option<PathBuf> {
+    if let Some(level) = nested.iter().find(|level| level.source == source) {
+        return Some(level.in_backup.clone());
+    }
     let name = source.file_name()?;
     Some(if source.parent() == Some(directory) {
         PathBuf::from(name)
@@ -71,10 +140,53 @@ pub(super) fn path_in_backup(directory: &Path, source: &Path) -> Option<PathBuf>
     })
 }
 
+/// A world folder inside a backup, with its path relative to the folder worlds
+/// are kept in.
+struct BackupWorld {
+    path: PathBuf,
+    relative: PathBuf,
+}
+
+/// The worlds a backup took from the server folder, and from the container.
+fn backup_worlds(backup: &Path) -> (Vec<BackupWorld>, Vec<BackupWorld>) {
+    let direct = |root: &Path| {
+        world_folders_in(root)
+            .into_iter()
+            .filter_map(|path| {
+                let relative = PathBuf::from(path.file_name()?);
+                Some(BackupWorld { path, relative })
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut at_top = direct(backup);
+    let mut contained = direct(&backup.join(CONTAINER_DIR));
+    let recorded = read_backup_metadata(backup).map_or_else(Vec::new, |value| value.level_worlds);
+    for entry in recorded {
+        // The metadata is a file on disk: only a safe path counts.
+        let entry = Path::new(&entry);
+        let (worlds, relative) = match entry.strip_prefix(CONTAINER_DIR) {
+            Ok(relative) => (&mut contained, relative),
+            Err(_) => (&mut at_top, entry),
+        };
+        if !is_nested_world_path(relative) {
+            continue;
+        }
+        let path = backup.join(entry);
+        // One inside a world listed already is restored with that world.
+        if path.is_dir() && !worlds.iter().any(|world| path.starts_with(&world.path)) {
+            worlds.push(BackupWorld {
+                path,
+                relative: relative.to_path_buf(),
+            });
+        }
+    }
+    (at_top, contained)
+}
+
 /// Whether a backup folder holds any worlds.
 pub(super) fn backup_holds_worlds(backup: &Path) -> bool {
-    !world_folders_in(backup).is_empty()
-        || !world_folders_in(&backup.join(CONTAINER_DIR)).is_empty()
+    let (at_top, contained) = backup_worlds(backup);
+    !at_top.is_empty() || !contained.is_empty()
 }
 
 /// Fails when the world container can't be read, so worlds are never silently
@@ -118,38 +230,64 @@ fn level_name_after_restore(directory: &Path, backup: &Path) -> String {
     } else {
         directory
     };
-    launch_level_name(directory)
-        .or_else(|| read_property(properties, "level-name"))
-        .unwrap_or_else(|| "world".to_string())
+    level_name(directory, properties)
 }
 
-/// Whether the folder `world` is the level or one of the two dimension folders
-/// Bukkit puts beside it. A level name that is a path matches nothing.
-fn is_own_world(level: &str, world: &Path) -> bool {
-    let mut parts = Path::new(level)
+/// Whether the world at `relative` is the level or one of the two dimension
+/// folders Bukkit puts beside it. A level name that is absolute or uses `..`
+/// matches nothing.
+fn is_own_world(level: &str, relative: &Path) -> bool {
+    let level = Path::new(level)
         .components()
-        .filter(|part| *part != Component::CurDir);
-    let (Some(Component::Normal(level)), None) = (parts.next(), parts.next()) else {
+        .filter(|part| *part != Component::CurDir)
+        .collect::<Vec<_>>();
+    let world = relative.components().collect::<Vec<_>>();
+    if level.len() != world.len()
+        || !level
+            .iter()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
         return false;
+    }
+    let same = |first: &str, second: &str| {
+        if cfg!(windows) {
+            first.eq_ignore_ascii_case(second)
+        } else {
+            first == second
+        }
     };
-    let (Some(level), Some(world)) = (level.to_str(), world.file_name().and_then(|n| n.to_str()))
+    let (Some((level_last, level_above)), Some((world_last, world_above))) =
+        (level.split_last(), world.split_last())
     else {
         return false;
     };
-    ["", "_nether", "_the_end"].iter().any(|dimension| {
-        let own = format!("{level}{dimension}");
-        if cfg!(windows) {
-            own.eq_ignore_ascii_case(world)
-        } else {
-            own == world
-        }
-    })
+    let text = |part: &Component<'_>| part.as_os_str().to_string_lossy().into_owned();
+    level_above
+        .iter()
+        .zip(world_above)
+        .all(|(first, second)| same(&text(first), &text(second)))
+        && ["", "_nether", "_the_end"].iter().any(|dimension| {
+            same(
+                &format!("{}{dimension}", text(level_last)),
+                &text(world_last),
+            )
+        })
+}
+
+/// One world folder a restore writes.
+pub(super) struct WorldWrite {
+    /// The folder in the backup.
+    pub(super) source: PathBuf,
+    pub(super) destination: PathBuf,
+    /// For a level folder in a subfolder: the path the safety snapshot gives
+    /// what the write replaces.
+    pub(super) safety_path: Option<PathBuf>,
 }
 
 /// What restoring a backup does with its worlds.
 pub(super) struct WorldRestorePlan {
-    /// (folder in the backup, destination), in the order to write them.
-    pub(super) writes: Vec<(PathBuf, PathBuf)>,
+    /// In the order to write them.
+    pub(super) writes: Vec<WorldWrite>,
     pub(super) skipped: Option<SkippedWorlds>,
 }
 
@@ -161,18 +299,19 @@ pub(super) fn world_restore_plan(
     directory: &Path,
     backup: &Path,
 ) -> Result<WorldRestorePlan, String> {
-    let at_top = world_folders_in(backup);
-    let contained = world_folders_in(&backup.join(CONTAINER_DIR));
+    let (at_top, contained) = backup_worlds(backup);
     let used_container = read_backup_metadata(backup).and_then(|value| value.used_world_container);
-    // (worlds the server was using, worlds that go back to the server folder)
-    let (in_use, beside) = match used_container {
-        Some(true) => (contained, at_top),
+    let container_root = backup.join(CONTAINER_DIR);
+    // (worlds the server was using, where the backup keeps them, worlds that go
+    // back to the server folder)
+    let (in_use, in_use_root, beside) = match used_container {
+        Some(true) => (contained, container_root.as_path(), at_top),
         // Anything in CONTAINER_DIR here is a safety copy of a folder another
         // restore replaced. It stays in the backup.
-        Some(false) => (at_top, vec![]),
-        None if !contained.is_empty() => (contained, at_top),
+        Some(false) => (at_top, backup, vec![]),
+        None if !contained.is_empty() => (contained, container_root.as_path(), at_top),
         // Older backups only ever copied from the server folder.
-        None => (vec![], at_top),
+        None => (vec![], backup, at_top),
     };
 
     let after = world_container_after_restore(directory, backup);
@@ -200,10 +339,10 @@ pub(super) fn world_restore_plan(
         let level = level_name_after_restore(directory, backup);
         let (own, others): (Vec<_>, Vec<_>) = in_use
             .into_iter()
-            .partition(|world| is_own_world(&level, world));
+            .partition(|world| is_own_world(&level, &world.relative));
         in_use = own;
-        if let Some(folder) = others.first().and_then(|world| world.parent()) {
-            let folder = folder.to_string_lossy().into_owned();
+        if !others.is_empty() {
+            let folder = in_use_root.to_string_lossy().into_owned();
             if in_use.is_empty()
                 && detect_backup_contents(backup, None)
                     .iter()
@@ -215,8 +354,7 @@ pub(super) fn world_restore_plan(
             }
             let mut names = others
                 .iter()
-                .filter_map(|world| world.file_name())
-                .map(|name| name.to_string_lossy().into_owned())
+                .map(|world| world.relative.to_string_lossy().replace('\\', "/"))
                 .collect::<Vec<_>>();
             names.sort();
             skipped = Some(SkippedWorlds { names, folder });
@@ -229,14 +367,16 @@ pub(super) fn world_restore_plan(
         .into_iter()
         .map(|world| (world, directory))
         .chain(in_use.into_iter().map(|world| (world, target)))
-        .filter_map(|(world, base)| {
-            let destination = base.join(world.file_name()?);
-            Some((world, destination))
+        .map(|(world, base)| WorldWrite {
+            destination: base.join(&world.relative),
+            safety_path: (world.relative.components().count() > 1)
+                .then(|| nested_path_in_backup(directory, base, &world.relative)),
+            source: world.path,
         })
         .collect::<Vec<_>>();
     if writes
         .iter()
-        .any(|(_, destination)| holds_server_folder(directory, destination))
+        .any(|write| holds_server_folder(directory, &write.destination))
     {
         return Err(
             "Restoring would replace the server folder with a world from this backup. Check the world container setting."

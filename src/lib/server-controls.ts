@@ -169,16 +169,19 @@ export const waitForServerReady = async (
 	return false;
 };
 
+/** A minute past the backend's stop limit. */
+const STOP_WAIT_MS = 6 * 60_000;
+
 /**
  * Resolve once a server's process is actually gone (`offline` or `crashed`), or
- * `false` after `timeoutMs`. The backend escalates a graceful stop to a kill
- * after ~10s, so the default leaves room for that.
+ * `false` after `timeoutMs`. The backend gives a stop 5 minutes to save before it
+ * force kills the server, so the default outlasts that.
  */
 export const waitForServerStopped = async (
 	server: Pick<Server, 'directory'>,
 	options?: { timeoutMs?: number; pollMs?: number },
 ): Promise<boolean> => {
-	const timeoutMs = options?.timeoutMs ?? 30_000;
+	const timeoutMs = options?.timeoutMs ?? STOP_WAIT_MS;
 	const pollMs = options?.pollMs ?? 500;
 	const startedAt = Date.now();
 

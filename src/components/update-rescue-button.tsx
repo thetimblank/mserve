@@ -18,7 +18,7 @@ export const UpdateRescueButton: React.FC = () => {
 
 	if (!isUpdaterAvailable()) return null;
 
-	const busy = snapshot.status === 'checking' || snapshot.status === 'downloading';
+	const busy = ['checking', 'downloading', 'installing'].includes(snapshot.status);
 	const handleClick = async () => {
 		const update = snapshot.available ?? (await checkForAppUpdate());
 		setChecked(true);
@@ -28,6 +28,7 @@ export const UpdateRescueButton: React.FC = () => {
 	let note: string | null = null;
 	if (snapshot.error) note = snapshot.error;
 	else if (snapshot.status === 'downloading') note = 'Downloading the update...';
+	else if (snapshot.status === 'installing') note = 'Stopping any running servers, then installing...';
 	else if (snapshot.status === 'installed') note = 'Update installed. Close MSERVE and open it again.';
 	else if (checked && !snapshot.available) note = 'No newer version yet. Try again later.';
 

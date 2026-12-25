@@ -48,7 +48,7 @@ const SettingsBehaviorSection: React.FC = () => {
 			<SettingsRow
 				title='Skip close warning when servers are running'
 				htmlFor='settings-suppress-close-warning'
-				description='When enabled, closing MSERVE with active servers will force shut them down immediately without prompting. This may cause data loss.'
+				description='When enabled, closing MSERVE with running servers stops them and closes without asking first. Players are disconnected.'
 				control={
 					<Checkbox
 						id='settings-suppress-close-warning'

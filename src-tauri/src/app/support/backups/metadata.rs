@@ -6,6 +6,54 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(super) const BACKUP_METADATA_FILE_NAME: &str = ".mserve-backup.json";
+/// In a backup folder from before the first file is copied until the backup is
+/// whole. One that still has it was cut off (a force quit, a crash, a power
+/// cut): it is never listed or restored, and the next backup removes it.
+pub(super) const INCOMPLETE_MARKER: &str = ".mserve-backup-incomplete";
+
+/// Whether this backup folder was cut off while it was being made.
+pub(in crate::app) fn is_incomplete_backup(backup_directory: &Path) -> bool {
+    backup_directory.join(INCOMPLETE_MARKER).exists()
+}
+
+/// Removes the cut-off backups under `backup_root`. Only call while holding the
+/// server's backup slot or restore claim, so none of them is still being made.
+pub(super) fn remove_incomplete_backups(backup_root: &Path) {
+    let Ok(entries) = fs::read_dir(backup_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if is_folder && is_incomplete_backup(&entry.path()) {
+            remove_unfinished_backup(&entry.path());
+        }
+    }
+}
+
+/// Removes a cut-off or failed backup folder, its marker last: one that can only
+/// partly be removed (a locked file, a force quit) still reads as incomplete.
+pub(super) fn remove_unfinished_backup(backup_directory: &Path) {
+    let Ok(entries) = fs::read_dir(backup_directory) else {
+        return;
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return;
+        };
+        if entry.file_name() == INCOMPLETE_MARKER {
+            continue;
+        }
+        let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            fs::remove_dir_all(entry.path())
+        } else {
+            fs::remove_file(entry.path())
+        };
+        if removed.is_err() {
+            return;
+        }
+    }
+    let _ = fs::remove_dir_all(backup_directory);
+}
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct BackupSnapshotMetadata {
@@ -23,6 +71,10 @@ pub(super) struct BackupSnapshotMetadata {
     /// was taken. Unset for backups made before mserve copied containers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) used_world_container: Option<bool>,
+    /// The level folders that lie in a subfolder (`level-name=maps/survival`),
+    /// as paths inside the backup.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) level_worlds: Vec<String>,
 }
 
 fn backup_metadata_path(backup_directory: &Path) -> PathBuf {

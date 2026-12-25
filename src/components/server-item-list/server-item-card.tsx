@@ -39,6 +39,12 @@ const getItemPath = (serverDirectory: string, itemType: ItemType, item: Item) =>
 	return item.activated ? join('world', 'datapacks', item.file) : join('inactive', 'datapacks', item.file);
 };
 
+/**
+ * A world in a subfolder (`level-name=maps/survival`) is listed by that path.
+ * Moving it aside would lose where it belongs, so it can't be deactivated.
+ */
+const isNestedWorld = (type: ItemType, item: Item) => type === 'world' && item.file.includes('/');
+
 type ServerItemCardProps = {
 	type: ItemType;
 	item: Item;
@@ -101,6 +107,7 @@ export const ServerItemCard: React.FC<ServerItemCardProps> = ({
 						{item.url}
 					</div>
 				)}
+				{isNestedWorld(type, item) && <p>In a subfolder (level-name), so it can't be deactivated.</p>}
 			</CardDescription>
 		</CardHeader>
 		<CardContent className='flex gap-2'>
@@ -117,7 +124,7 @@ export const ServerItemCard: React.FC<ServerItemCardProps> = ({
 					Export to {exportFolderName}
 				</Button>
 			)}
-			{item.activated ? (
+			{isNestedWorld(type, item) ? null : item.activated ? (
 				<AlertDialog>
 					<AlertDialogTrigger asChild>
 						<Button variant='secondary' disabled={disabled || isBusy}>

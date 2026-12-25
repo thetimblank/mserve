@@ -1,7 +1,8 @@
 //! The storage limit and retention policy.
 
 use super::metadata::{
-    BackupSnapshotMetadata, backup_created_at, parse_created_at_millis, read_backup_metadata,
+    BackupSnapshotMetadata, backup_created_at, is_incomplete_backup, parse_created_at_millis,
+    read_backup_metadata,
 };
 use super::sources::{backup_source_paths, canonicalized_path, sources_size_bytes};
 use crate::app::support::{
@@ -114,7 +115,7 @@ pub(super) fn scan_backup_dirs(directory: &Path) -> Vec<ScannedBackupDir> {
     dir_entries
         .flatten()
         .map(|entry| entry.path())
-        .filter(|path| path.is_dir())
+        .filter(|path| path.is_dir() && !is_incomplete_backup(path))
         .map(|path| {
             let metadata = read_backup_metadata(&path);
             let created_at = backup_created_at(&path, metadata.as_ref());
