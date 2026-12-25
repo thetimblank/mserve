@@ -5,6 +5,7 @@ import { useUser } from '../data/user';
 import { useTheme } from '@/components/theme-provider';
 import { HelpButton } from '@/components/help/help-button';
 import { LegalDocument } from '@/components/legal-document';
+import { ThirdPartyLicenses } from '@/components/third-party-licenses';
 import { type SettingsGroup, type SettingsSection, SettingsLayout } from '@/components/settings/settings-layout';
 import { PRIVACY_POLICY, TERMS_OF_SERVICE } from '@/lib/legal-documents';
 import { clearAppStorage } from '@/lib/local-storage';
@@ -181,6 +182,14 @@ const Settings: React.FC = () => {
 			description: 'The rules for using mserve, and what you and the developer are responsible for.',
 			keywords: ['legal', 'tos', 'license', 'eula', 'mojang', 'minecraft', 'warranty', 'liability'],
 			render: () => <LegalDocument markdown={TERMS_OF_SERVICE} />,
+		},
+		{
+			id: 'licenses',
+			group: 'legal',
+			title: 'Third-party licenses',
+			description: 'The libraries, fonts and other work by others that mserve is built with. Thank you to everyone who made them.',
+			keywords: ['legal', 'open source', 'license', 'libraries', 'credits', 'attribution', 'notices', 'copyright'],
+			render: () => <ThirdPartyLicenses />,
 		},
 	];
 
