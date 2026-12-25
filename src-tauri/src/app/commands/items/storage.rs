@@ -26,13 +26,18 @@ fn server_storage(directory: String) -> ServerStorageInfo {
         };
     }
 
-    let total_bytes = path_size_bytes(&directory_path);
-    let worlds_bytes = list_worlds(&directory_path)
-        .iter()
-        .filter(|world| world.activated)
-        .fold(0_u64, |total, world| {
-            total.saturating_add(world.size.unwrap_or(0))
-        });
+    let mut total_bytes = path_size_bytes(&directory_path);
+    let mut worlds_bytes = 0_u64;
+    for world in list_worlds(&directory_path) {
+        let size = world.size.unwrap_or(0);
+        // A world container can lie outside the server folder.
+        if !Path::new(&world.path).starts_with(&directory_path) {
+            total_bytes = total_bytes.saturating_add(size);
+        }
+        if world.activated {
+            worlds_bytes = worlds_bytes.saturating_add(size);
+        }
+    }
     let backups_bytes = list_backups(&directory_path)
         .iter()
         .fold(0_u64, |total, backup| total.saturating_add(backup.size));

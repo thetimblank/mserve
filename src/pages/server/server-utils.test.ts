@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { buildServerRunCommandPreview, isStopCommand } from './server-utils';
+import { buildServerRunCommandPreview, isStopCommand, parseCustomFlagsInput } from './server-utils';
 import { formatRamUsage } from './stats/stats-utils';
+
+describe('parseCustomFlagsInput', () => {
+	it.each([
+		['--universe\nworlds\n--world\nworlds', ['--universe', 'worlds', '--world', 'worlds']],
+		['--add-opens\na=b\n--add-opens\nc=d', ['--add-opens', 'a=b', '--add-opens', 'c=d']],
+		['--world\nlobby\n--nogui\n--world\nlobby', ['--world', 'lobby', '--nogui']],
+		['-XX:+UseG1GC\nnogui\n-XX:+UseG1GC\nnogui', ['-XX:+UseG1GC', 'nogui']],
+		[' --nogui \r\n\r\n--port\n25570\n--nogui', ['--nogui', '--port', '25570']],
+		['--world-dir worlds/main\n--world-dir worlds/main', ['--world-dir worlds/main']],
+	])('drops repeats but keeps a value two flags share: %j (BUG-096)', (input, flags) => {
+		expect(parseCustomFlagsInput(input)).toEqual(flags);
+	});
+});
 
 describe('isStopCommand', () => {
 	it('treats only a bare stop as a game-server shutdown', () => {
