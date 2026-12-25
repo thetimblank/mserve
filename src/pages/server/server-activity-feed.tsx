@@ -169,7 +169,7 @@ const ServerActivityFeed: React.FC<Props> = ({
 							description='Players joining, chat, and anything that needs your attention show up here.'
 						/>
 					) : (
-						<ul className='max-h-185 divide-y overflow-y-auto app-scroll-area'>
+						<ul className='max-h-185 divide-y-2 overflow-y-auto app-scroll-area'>
 							{events.map((event) => (
 								<ActivityRow
 									key={event.id}

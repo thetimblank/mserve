@@ -68,7 +68,7 @@ export const ToyboxColorSelect: React.FC<{
 				<SelectItem key={color.value} value={color.value}>
 					<span
 						aria-hidden
-						className='size-3 shrink-0 rounded-full border'
+						className='size-3 shrink-0 rounded-full border-2'
 						style={{ backgroundColor: TEXT_COLOR_HEX[color.value] }}
 					/>
 					{color.label}

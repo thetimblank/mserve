@@ -193,7 +193,7 @@ function FilterBarChip({ filter }: { filter: FilterBarFilter }) {
 			data-active={isActive}
 			className={cn(
 				'inline-flex h-9 items-center rounded-md bg-secondary text-secondary-foreground',
-				isActive && 'bg-primary/15 text-foreground ring-1 ring-primary/40 ring-inset',
+				isActive && 'bg-primary/15 text-foreground ring-2 ring-primary/40 ring-inset',
 			)}>
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild disabled={filter.disabled}>

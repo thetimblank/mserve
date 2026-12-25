@@ -47,7 +47,7 @@ export const NetworkSettingsSection: React.FC<{ server: Server }> = ({ server })
 				<TunnelSettingsSection server={server} account={account} tunnel={tunnel} />
 			</NetworkSubsection>
 
-			<div role='separator' className='h-px bg-border' />
+			<div role='separator' className='h-0.5 bg-border' />
 
 			<NetworkSubsection
 				title='Router forwarding'

@@ -296,7 +296,7 @@ const ModrinthBrowser: React.FC<ModrinthBrowserProps> = ({
 										key={hit.projectId}
 										type='button'
 										onClick={() => setSelectedHit(hit)}
-										className='flex w-full items-start gap-4 border-b p-4 text-left transition-colors hover:bg-secondary/50 cursor-pointer'>
+										className='flex w-full items-start gap-4 border-b-2 p-4 text-left transition-colors hover:bg-secondary/50 cursor-pointer'>
 										<ModrinthProjectIcon
 											iconUrl={hit.iconUrl}
 											title={hit.title}

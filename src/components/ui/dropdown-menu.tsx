@@ -139,7 +139,7 @@ function DropdownMenuSeparator({
 	return (
 		<DropdownMenuPrimitive.Separator
 			data-slot='dropdown-menu-separator'
-			className={cn('bg-border -mx-1 my-1 h-px', className)}
+			className={cn('bg-border -mx-1 my-1 h-0.5', className)}
 			{...props}
 		/>
 	);
