@@ -66,6 +66,7 @@ fn set_backup_locked_keeps_existing_metadata() {
             reason: Some("manual".to_string()),
             locked: false,
             contents: vec!["configs".to_string()],
+            used_world_container: Some(true),
         },
     )
     .unwrap();
@@ -78,6 +79,7 @@ fn set_backup_locked_keeps_existing_metadata() {
     assert_eq!(metadata.name.as_deref(), Some("keep me"));
     assert_eq!(metadata.reason.as_deref(), Some("manual"));
     assert_eq!(metadata.contents, vec!["configs".to_string()]);
+    assert_eq!(metadata.used_world_container, Some(true));
 
     set_backup_locked(&backup, false).unwrap();
     assert!(!read_backup_metadata(&backup).unwrap().locked);
@@ -151,28 +153,6 @@ fn source_paths_follow_scope_order_and_skip_empty_items() {
         .collect();
     worlds.sort();
     assert_eq!(worlds, vec!["world", "world_nether"]);
-}
-
-#[test]
-fn a_world_container_does_not_change_which_worlds_are_backed_up() {
-    // Backups copy the root's worlds and restores put them back there. Worlds
-    // in a container are not covered, which the scan reports (`backed_up`).
-    let dir = tempfile::tempdir().unwrap();
-    crate::app::support::testkit::write_server(
-        dir.path(),
-        "paper",
-        "1.21.4",
-        &["--universe", "worlds"],
-    );
-    make_world(dir.path(), "old", "o");
-    make_world(&dir.path().join("worlds"), "survival", "s");
-
-    let groups = backup_source_paths(dir.path(), &["worlds".to_string()]);
-
-    assert_eq!(
-        groups,
-        [("worlds".to_string(), vec![dir.path().join("old")])]
-    );
 }
 
 #[test]
