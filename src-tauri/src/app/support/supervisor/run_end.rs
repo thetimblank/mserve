@@ -164,8 +164,10 @@ pub(super) fn read_runtime(
                     })
                 }
             } else {
-                // Escalate a graceful stop that has overstayed its grace.
+                // Escalate a graceful stop that has overstayed its grace. A
+                // quit waits longer and kills by its own limit.
                 if runtime.stop_requested
+                    && !runtime.quit_stop
                     && runtime
                         .stop_requested_at
                         .is_some_and(|at| at.elapsed() >= STOP_GRACE)
@@ -405,6 +407,48 @@ mod tests {
         session.command("tps").unwrap();
         runtime.rcon = Some(session.clone());
         (runtime, session)
+    }
+
+    #[test]
+    fn a_quit_waits_longer_than_the_stop_grace() {
+        for quit_stop in [false, true] {
+            let mut runtime = new_runtime(
+                "C:/servers/a".to_string(),
+                "a",
+                &RuntimeServerConfig::default(),
+                "127.0.0.1".to_string(),
+                25565,
+                7,
+                LifecycleState::Stopping,
+            );
+            #[cfg(windows)]
+            let mut command = std::process::Command::new("ping");
+            #[cfg(windows)]
+            command.args(["-n", "60", "127.0.0.1"]);
+            #[cfg(not(windows))]
+            let mut command = std::process::Command::new("sleep");
+            #[cfg(not(windows))]
+            command.arg("60");
+            command.stdout(std::process::Stdio::null());
+            crate::app::support::isolate_in_own_process_group(&mut command);
+            runtime.child = Some(command.spawn().expect("spawn a long-lived process"));
+            runtime.stop_requested = true;
+            runtime.stop_requested_at = std::time::Instant::now().checked_sub(STOP_GRACE);
+            runtime.quit_stop = quit_stop;
+            let mut runtimes = HashMap::from([("a".to_string(), runtime)]);
+
+            read_runtime(&mut runtimes, "a", 7);
+
+            let runtime = runtimes.get_mut("a").unwrap();
+            assert_eq!(runtime.force_killed, !quit_stop);
+            let child = runtime.child.as_mut().unwrap();
+            if quit_stop {
+                assert!(child.try_wait().unwrap().is_none());
+                crate::app::support::kill_child_process_group(child);
+                let _ = child.kill();
+            }
+            let _ = child.wait();
+        }
     }
 
     #[test]

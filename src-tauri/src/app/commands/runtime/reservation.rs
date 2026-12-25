@@ -49,6 +49,7 @@ pub(in crate::app) fn new_runtime(
         generation,
         stop_requested: false,
         stop_requested_at: None,
+        quit_stop: false,
         playit_stop: None,
         tunnel_address: None,
         java_executable: None,

@@ -1,9 +1,12 @@
 //! The main window, the tray icon and the close flow.
 
-use super::commands::{force_kill_all_servers, owned_running_server_directories};
+use super::commands::{FORCE_BACKSTOP, QuitProgress, begin_quit, owned_running_server_directories};
 use super::runtime_types::RuntimeState;
+use super::support::{is_quitting, request_force_quit};
 use serde::Serialize;
-use tauri::{Emitter, Manager};
+use std::sync::Mutex;
+use tauri::menu::MenuItem;
+use tauri::{Emitter, Manager, Wry};
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -11,11 +14,61 @@ struct AppCloseRequestedPayload {
     running_server_directories: Vec<String>,
 }
 
+const TRAY_ID: &str = "main-tray";
+const QUIT_LABEL: &str = "Quit MSERVE";
+const FORCE_QUIT_LABEL: &str = "Force quit (unsaved progress is lost)";
+
+/// The tray's quit item, renamed while quitting.
+struct TrayQuitItem(MenuItem<Wry>);
+
+/// What the tray last showed about a quit, so it's only changed when it differs.
+static TRAY_QUIT_TEXT: Mutex<String> = Mutex::new(String::new());
+
+/// The go-ahead to close: stops the owned servers, waits for them and exits
+/// (see `commands/runtime/quit.rs`). Exits at once when nothing is running.
 #[tauri::command]
-pub(super) fn confirm_close(_app: tauri::AppHandle) {
-    // std::process::exit avoids the "Failed to unregister class Chrome_WidgetWin_0"
-    // error that occurs when Tauri's webview cleanup races with window destruction.
-    std::process::exit(0);
+pub(super) fn confirm_close(app: tauri::AppHandle) {
+    begin_quit(&app);
+}
+
+/// Stops waiting: kills whatever is still running and exits.
+#[tauri::command]
+pub(super) fn force_quit(app: tauri::AppHandle) {
+    // Whatever the quit is stuck on, the user gets out. Exiting takes the
+    // servers along (job object, process groups).
+    std::thread::spawn(|| {
+        std::thread::sleep(FORCE_BACKSTOP);
+        std::process::exit(0);
+    });
+    begin_quit(&app);
+    request_force_quit(&app.state::<RuntimeState>().processes);
+}
+
+/// Tells the window (if there is one) and the tray what a quit is waiting for.
+pub(in crate::app) fn show_quit_progress(app: &tauri::AppHandle, progress: &QuitProgress) {
+    let _ = app.emit("app-quit-progress", progress);
+
+    // The tray item forces the quit from now on, also when the window can't.
+    let stopping = progress.stopping.len();
+    let waiting_for = match stopping {
+        0 => "finishing backups".to_string(),
+        1 => "stopping 1 server".to_string(),
+        count => format!("stopping {count} servers"),
+    };
+    let Ok(mut shown) = TRAY_QUIT_TEXT.lock() else {
+        return;
+    };
+    if *shown == waiting_for {
+        return;
+    }
+    shown.clone_from(&waiting_for);
+    if let Some(item) = app.try_state::<TrayQuitItem>() {
+        let _ = item.0.set_text(FORCE_QUIT_LABEL);
+    }
+    // Linux trays have no tooltip: the menu text is what shows there.
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_tooltip(Some(format!("MSERVE is closing: {waiting_for}")));
+    }
 }
 
 /// Set once the frontend has finished booting and swapped the splash for the
@@ -48,7 +101,7 @@ fn running_server_directories(app: &tauri::AppHandle) -> Vec<String> {
 }
 
 /// Emit `app-close-requested` so the frontend can prompt before shutdown. The
-/// frontend confirms via `confirm_close` (or force-kills first if servers run).
+/// frontend confirms via `confirm_close`.
 fn emit_close_requested(app: &tauri::AppHandle) {
     let _ = app.emit(
         "app-close-requested",
@@ -68,7 +121,10 @@ pub(super) fn on_main_window_event(window: &tauri::Window, event: &tauri::Window
         && let tauri::WindowEvent::CloseRequested { api, .. } = event
     {
         api.prevent_close();
-        emit_close_requested(window.app_handle());
+        // Already quitting: its dialog is up.
+        if !is_quitting(&window.state::<RuntimeState>().processes) {
+            emit_close_requested(window.app_handle());
+        }
     }
 }
 
@@ -94,21 +150,24 @@ fn show_main_window(app: &tauri::AppHandle) {
             .build();
 }
 
-/// Tray "Quit" handler. If the UI is open, route through the normal close flow so
-/// the running-servers warning can intervene. If we're backgrounded (no window to
-/// host the dialog), force-kill servers and exit directly.
+/// Tray "Quit" handler. With the UI open, route through the normal close flow so
+/// the running-servers warning can intervene. Backgrounded (no window to host the
+/// dialog), stop the servers and exit. While quitting the item reads "Force
+/// quit" and does that. Runs on the event thread, so nothing here waits.
 fn quit_app(app: &tauri::AppHandle) {
-    if app.get_webview_window("main").is_some() {
+    if is_quitting(&app.state::<RuntimeState>().processes) {
+        force_quit(app.clone());
+        return;
+    }
+    // A frontend that never booted can't answer the close request.
+    let has_window = app.get_webview_window("main").is_some();
+    if has_window && STARTUP_COMPLETED.load(std::sync::atomic::Ordering::Relaxed) {
         emit_close_requested(app);
         show_main_window(app);
         return;
     }
 
-    let state: tauri::State<'_, RuntimeState> = app.state();
-    let _ = force_kill_all_servers(state);
-    // Give the OS a moment to actually terminate the processes before exit.
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    std::process::exit(0);
+    begin_quit(app);
 }
 
 /// Build the system tray icon shown while the app runs in the background (and
@@ -119,12 +178,13 @@ pub(super) fn setup_tray(app: &tauri::AppHandle) -> Result<(), Box<dyn std::erro
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
     let open_item = MenuItemBuilder::with_id("open", "Open MSERVE").build(app)?;
-    let quit_item = MenuItemBuilder::with_id("quit", "Quit MSERVE").build(app)?;
+    let quit_item = MenuItemBuilder::with_id("quit", QUIT_LABEL).build(app)?;
     let menu = MenuBuilder::new(app)
         .items(&[&open_item, &quit_item])
         .build()?;
+    app.manage(TrayQuitItem(quit_item));
 
-    let mut tray_builder = TrayIconBuilder::with_id("main-tray")
+    let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("MSERVE")
         .menu(&menu)
         .show_menu_on_left_click(false)

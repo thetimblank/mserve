@@ -223,6 +223,7 @@ fn create_snapshot_from_sources(
 
     let backup_root = directory.join(".backups");
     fs::create_dir_all(&backup_root).map_err(|err| err.to_string())?;
+    remove_incomplete_backups(&backup_root);
 
     let now = chrono::Local::now();
     let timestamp = now.format("%Y-%m-%d_%H.%M.%S").to_string();
@@ -242,8 +243,13 @@ fn create_snapshot_from_sources(
         }
     }
 
-    // A half-copied snapshot must never be listed (or restored) as a backup.
-    if let Err(err) = copy_backup_sources(directory, sources, &backup_dir) {
+    // A half-copied snapshot must never be listed (or restored) as a backup,
+    // also when mserve ends in the middle of the copy.
+    let marker = backup_dir.join(INCOMPLETE_MARKER);
+    if let Err(err) = fs::write(&marker, b"")
+        .map_err(|err| err.to_string())
+        .and_then(|()| copy_backup_sources(directory, sources, &backup_dir))
+    {
         let _ = fs::remove_dir_all(&backup_dir);
         return Err(err);
     }
@@ -273,7 +279,9 @@ fn create_snapshot_from_sources(
         contents: contents.clone(),
         used_world_container: Some(current_world_container(directory).is_some()),
     };
-    if let Err(err) = write_backup_metadata(&backup_dir, &metadata) {
+    if let Err(err) = write_backup_metadata(&backup_dir, &metadata)
+        .and_then(|()| fs::remove_file(&marker).map_err(|err| err.to_string()))
+    {
         let _ = fs::remove_dir_all(&backup_dir);
         return Err(err);
     }
@@ -323,6 +331,36 @@ mod characterization_tests;
 mod tests {
     use super::test_support::write_mserve_json;
     use super::*;
+
+    /// A force quit, a crash or a power cut during the copy leaves the folder
+    /// with its marker and without metadata, which used to read as an old backup.
+    #[test]
+    fn a_cut_off_backup_is_not_listed_and_the_next_one_removes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        write_mserve_json(
+            dir.path(),
+            serde_json::json!({ "backup_scope": ["configs"], "backup_max_count": 1 }),
+        );
+        fs::write(dir.path().join("server.properties"), "motd=x\n").unwrap();
+        let cut_off = dir.path().join(".backups").join("2026-12-01_10.00.00");
+        fs::create_dir_all(cut_off.join("world")).unwrap();
+        fs::write(cut_off.join("world").join("level.dat"), b"half").unwrap();
+        fs::write(cut_off.join(INCOMPLETE_MARKER), b"").unwrap();
+
+        assert!(list_backups(dir.path()).is_empty());
+        // Retention doesn't count it either: nothing of it is kept or deleted.
+        assert_eq!(enforce_backup_retention(dir.path(), &[]).unwrap(), 0);
+        assert!(cut_off.exists());
+
+        let backup = create_backup_snapshot(dir.path(), None, "manual").unwrap();
+        assert!(!cut_off.exists());
+        assert!(
+            !Path::new(&backup.directory)
+                .join(INCOMPLETE_MARKER)
+                .exists()
+        );
+        assert_eq!(list_backups(dir.path()).len(), 1);
+    }
 
     #[test]
     fn same_second_backups_get_distinct_directories() {

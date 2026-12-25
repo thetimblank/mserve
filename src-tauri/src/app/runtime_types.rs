@@ -171,6 +171,9 @@ pub(super) struct ServerRuntime {
     pub(super) generation: u64,
     pub(super) stop_requested: bool,
     pub(super) stop_requested_at: Option<Instant>,
+    /// A quit asked for this stop and decides how long to wait, so the
+    /// supervisor's short stop grace doesn't apply.
+    pub(super) quit_stop: bool,
     /// Stop handle for this server's in-process playit agent (when tunneling is
     /// enabled): cancel it to shut the agent down. `None` until the tunnel has
     /// finished coming up (it is provisioned asynchronously after start).

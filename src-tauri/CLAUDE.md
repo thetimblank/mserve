@@ -29,10 +29,11 @@ src/app/
 ├── content_types.rs  # scanned content, backups, uploads
 ├── provider_types.rs # provider versions, Java runtimes
 ├── runtime_types.rs  # LifecycleState, ServerRuntime, RuntimeState, telemetry + event payloads
-├── window.rs         # main window, tray, close handling (app-close-requested)
+├── window.rs         # main window, tray, close handling (app-close-requested, quit progress)
 ├── commands/         # #[tauri::command] IPC handlers — the frontend-facing API
 │   ├── runtime.rs        background mode, delete_server, shared helpers; runtime/ has start.rs,
-│   │                     stop.rs (stop/sleep/restart), force_kill.rs, console.rs (send
+│   │                     stop.rs (stop/sleep/restart), force_kill.rs, quit.rs (stops
+│   │                     every owned server and waits before mserve exits), console.rs (send
 │   │                     command, get_online_players for the players panel,
 │   │                     get_gamerules for the Toybox), ip_bans.rs
 │   │                     (the panel's ban_player_ip / pardon_player_ip), snapshot.rs,
@@ -83,6 +84,8 @@ src/app/
 │   └── navigation.rs     open_server_folder, open_server_path
 └── support/          # subsystems & helpers (not directly exposed to the frontend)
     ├── supervisor.rs      per-server lifecycle owner (see below)
+    ├── quit_state.rs      whether mserve is quitting (nothing starts then) and which run ends
+    │                      a quit still waits for
     ├── telemetry.rs       live sample collection; telemetry/ has one file per source
     │                      (SLP, RCON TPS, sysinfo)
     ├── telemetry_store.rs  SQLite time-series (append + bucket-averaged range query)
@@ -227,7 +230,7 @@ struct RuntimeState { processes: Arc<Mutex<HashMap<String, ServerRuntime>>> }
   Owns lifecycle — watches the child for exit, probes the TCP port to flip
   `starting → online`, drives telemetry sampling cadence (~1s starting, ~5s online),
   and emits `server-runtime-state` + `server-telemetry`. Graceful stop waits ~10s
-  before force-kill. It also triggers the automatic backups: on start (starting →
+  before force-kill (a quit keeps its own, longer limit). It also triggers the automatic backups: on start (starting →
   online), on close (after a graceful stop, crash or sleep, never a force-kill)
   and on an interval while online, reading the modes from mserve.json each time.
   Once a run is online it starts the run's Toybox scheduler (`toybox_scheduler.rs`).

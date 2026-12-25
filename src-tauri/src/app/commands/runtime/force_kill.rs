@@ -1,7 +1,7 @@
-//! Force-killing one server or all of them.
+//! Force-killing one server, or all of them when a quit gives up on waiting.
 
 use super::Processes;
-use super::reservation::is_start_reservation;
+use super::reservation::{is_adopted, is_start_reservation};
 use super::stop::{emit_offline, mark_stopping, release_sleeping, stop_sleep_listener};
 use crate::app::commands::run_blocking;
 use crate::app::support::{
@@ -97,20 +97,22 @@ pub(in crate::app) async fn force_kill_server(
     run_blocking(move || force_kill_server_blocking(&directory, &processes, &app)).await
 }
 
-#[tauri::command]
-pub(in crate::app) fn force_kill_all_servers(state: State<'_, RuntimeState>) -> Result<(), String> {
-    let mut guard = state.processes.lock().map_err(|_| "Runtime lock failed.")?;
+/// Kills every server mserve owns without letting it save, and lets go of the
+/// ports and public access mserve holds for them. Adopted servers are left alone.
+pub(super) fn kill_owned_servers(processes: &Processes) {
+    let Ok(mut guard) = processes.lock() else {
+        return;
+    };
     for runtime in guard.values_mut() {
+        if is_adopted(runtime) {
+            continue;
+        }
         mark_stopping(runtime);
         // Release any wake listener so its port is freed on shutdown.
         stop_sleep_listener(runtime);
         runtime.stop_public_access();
-        if let Some(child) = runtime.child.as_mut() {
-            kill_child_process_group(child);
-            let _ = child.kill();
-        }
+        force_kill_child(runtime);
     }
-    Ok(())
 }
 
 #[cfg(test)]

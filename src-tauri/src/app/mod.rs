@@ -172,7 +172,6 @@ pub fn run() {
             sleep_server,
             restart_server,
             force_kill_server,
-            force_kill_all_servers,
             run_in_background,
             send_server_command,
             get_online_players,
@@ -208,7 +207,8 @@ pub fn run() {
             set_server_whitelist_join_prompt,
             check_upnp,
             complete_startup,
-            confirm_close
+            confirm_close,
+            force_quit
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -216,8 +216,8 @@ pub fn run() {
             // When the main window is destroyed for background mode, the last
             // window closing would normally end the app. Veto that exit so the
             // Rust process (and every running server) stays alive behind the tray
-            // icon. A real quit goes through `confirm_close` / the tray "Quit"
-            // item, which call `std::process::exit` and bypass this guard.
+            // icon. A real quit goes through `commands/runtime/quit.rs`, which
+            // calls `std::process::exit` and bypasses this guard.
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
                 api.prevent_exit();
             }

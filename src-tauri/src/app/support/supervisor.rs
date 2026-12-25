@@ -21,6 +21,7 @@ use super::super::{
     LifecycleState, ServerRuntime, ServerRuntimeStateEvent, ServerTelemetryEvent, TelemetrySample,
 };
 use super::auto_backup::{AutoBackupReason, AutoBackupSettings, spawn_auto_backup};
+use super::quit_state::track_run_end;
 use super::runtime_io::{emit_system_line, stop_request};
 use super::sleep_listener::SleepSettings;
 use super::telemetry::{
@@ -81,12 +82,21 @@ pub(in crate::app) fn spawn_supervisor(
 
         loop {
             // Phase 1: brief lock — read a snapshot and detect process exit.
-            let phase1 = {
+            let (phase1, _run_end) = {
                 let Ok(mut guard) = processes.lock() else {
                     return;
                 };
 
-                read_runtime(&mut guard, &key, generation)
+                let phase = read_runtime(&mut guard, &key, generation);
+                // On record until this thread is done with the run, so a quit
+                // waits for what follows (the on-close backup among it).
+                let directory = match &phase {
+                    Phase1::Terminal(outcome) => Some(&outcome.event.directory),
+                    Phase1::Sleep(sleep) => Some(&sleep.event.directory),
+                    _ => None,
+                };
+                let run_end = directory.map(|directory| track_run_end(&processes, directory));
+                (phase, run_end)
             };
 
             let snapshot = match phase1 {
