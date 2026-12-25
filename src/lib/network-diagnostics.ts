@@ -62,11 +62,11 @@ export const diagnoseNetwork = (
 			kind: 'config',
 			message: 'The assigned proxy server no longer exists.',
 		});
-	} else if (!isVelocityProxy(proxy)) {
+	} else if (resolveProviderKind(proxy.provider) !== 'proxy') {
 		diagnostics.push({
 			level: 'error',
 			kind: 'config',
-			message: `${proxy.name} is not a Velocity proxy and cannot route a network (BungeeCord networks aren't supported yet).`,
+			message: `${proxy.name} is not a proxy and cannot route a network.`,
 			serverId: proxy.id,
 		});
 	} else if (!isStoppedStatus(proxy.status)) {

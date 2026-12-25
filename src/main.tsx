@@ -1,7 +1,7 @@
 ﻿import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './index.css';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { invoke } from '@tauri-apps/api/core';
 import Nav from './components/nav';
 import Animations from './lib/animations/lazy';
@@ -12,6 +12,7 @@ import { ServersProvider } from './data/servers';
 import { ServerUpdatesProvider } from './data/server-updates';
 import { ServerRuntimeMonitor } from './components/server-runtime-monitor';
 import { NetworksProvider } from './data/networks';
+import { NetworkSyncProvider } from './data/network-sync';
 import { UserProvider } from './data/user';
 import { JavaRuntimesProvider } from './data/java-runtimes';
 import { JavaDownloadProvider } from './data/java-download';
@@ -34,6 +35,7 @@ import { CreateServerProvider } from './pages/create-server/CreateServerContext'
 import Feedback from './pages/Feedback';
 import { initSentry, reportError } from './lib/sentry';
 import { clearAppStorage, THEME_STORAGE_KEY } from './lib/local-storage';
+import { SERVER_NETWORKS_PAGE_ENABLED } from './lib/features';
 
 
 class AppErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {
@@ -109,30 +111,41 @@ const RootLayout: React.FC = () => {
 								<ServersProvider>
 									<ServerUpdatesProvider>
 										<NetworksProvider>
-											<CreateServerProvider>
-												<JavaDownloadProvider>
-													<ServerRuntimeMonitor />
-													<MserveRepairDialog />
-													<CloseWarningDialog />
-													<AppUpdateNotifier />
-													<Nav />
-													<AppSidebar />
-													<OnboardingOverlay />
-													<SidebarInset className='h-full min-h-0 overflow-hidden'>
-														<Routes>
-															<Route path='/' element={<Home />} />
-															<Route path='/servers' element={<AllServers />} />
-															<Route path='/setup' element={<Setup />} />
-															<Route path='/java-guide' element={<JavaGuide />} />
-															<Route path='/network' element={<NetworkPage />} />
-															<Route path='/servers/new' element={<CreateServerPage />} />
-															<Route path='/servers/:serverId/:tab?' element={<Server />} />
-															<Route path='/feedback' element={<Feedback />} />
-															<Route path='/settings' element={<Settings />} />
-														</Routes>
-													</SidebarInset>
-												</JavaDownloadProvider>
-											</CreateServerProvider>
+											<NetworkSyncProvider>
+												<CreateServerProvider>
+													<JavaDownloadProvider>
+														<ServerRuntimeMonitor />
+														<MserveRepairDialog />
+														<CloseWarningDialog />
+														<AppUpdateNotifier />
+														<Nav />
+														<AppSidebar />
+														<OnboardingOverlay />
+														<SidebarInset className='h-full min-h-0 overflow-hidden'>
+															<Routes>
+																<Route path='/' element={<Home />} />
+																<Route path='/servers' element={<AllServers />} />
+																<Route path='/setup' element={<Setup />} />
+																<Route path='/java-guide' element={<JavaGuide />} />
+																<Route
+																	path='/network'
+																	element={
+																		SERVER_NETWORKS_PAGE_ENABLED ? (
+																			<NetworkPage />
+																		) : (
+																			<Navigate to='/servers' replace />
+																		)
+																	}
+																/>
+																<Route path='/servers/new' element={<CreateServerPage />} />
+																<Route path='/servers/:serverId/:tab?' element={<Server />} />
+																<Route path='/feedback' element={<Feedback />} />
+																<Route path='/settings' element={<Settings />} />
+															</Routes>
+														</SidebarInset>
+													</JavaDownloadProvider>
+												</CreateServerProvider>
+											</NetworkSyncProvider>
 										</NetworksProvider>
 									</ServerUpdatesProvider>
 								</ServersProvider>

@@ -115,14 +115,17 @@ const Server: React.FC = () => {
 		[setErrorMessage],
 	);
 
+	// A network to start along with: one with a proxy that exists and servers behind it.
 	const serverNetwork = React.useMemo(
 		() =>
 			networks.find(
 				(n) =>
-					n.proxyServerId === server?.id ||
-					n.members.some((m) => m.serverId === server?.id),
+					!n.deleting &&
+					n.members.length > 0 &&
+					servers.some((candidate) => candidate.id === n.proxyServerId) &&
+					(n.proxyServerId === server?.id || n.members.some((m) => m.serverId === server?.id)),
 			) ?? null,
-		[networks, server?.id],
+		[networks, servers, server?.id],
 	);
 
 	const [showNetworkDialog, setShowNetworkDialog] = React.useState(false);

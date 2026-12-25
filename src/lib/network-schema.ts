@@ -1,8 +1,8 @@
 /**
- * Schema + helpers for server "networks": a proxy (Velocity) plus the backend
- * servers wired behind it. A network is the source of truth the app uses to
- * automatically assign backend ports and write Velocity modern-forwarding config
- * across the proxy and each backend. See {@link file://./network-config-engine.ts}.
+ * Schema + helpers for server "networks": a proxy (Velocity or BungeeCord) plus
+ * the backend servers wired behind it. A network is the source of truth the app
+ * uses to assign backend ports and write forwarding config across the proxy and
+ * each backend. See {@link file://./network/plan.ts}.
  */
 
 type NetworkForwardingMode = 'modern';
@@ -11,6 +11,13 @@ interface NetworkForwarding {
 	mode: NetworkForwardingMode;
 	/** Shared Velocity modern-forwarding secret synced proxy <-> backends. */
 	secret: string;
+}
+
+/** A backend's own settings from before it joined, put back when it leaves. */
+export interface BackendOriginal {
+	onlineMode: boolean;
+	serverIp: string;
+	port: number | null;
 }
 
 export interface NetworkMember {
@@ -24,6 +31,22 @@ export interface NetworkMember {
 	inTry: boolean;
 	/** Ordering within the `try` list (lower = tried first). */
 	tryIndex: number;
+	/** The backend's name in the proxy's config, kept once written. */
+	alias?: string;
+	/** `null` (or unset) when unknown: leaving then restores safe defaults. */
+	original?: BackendOriginal | null;
+}
+
+/** A backend that left the network and whose config changes aren't all written yet. */
+export interface RemovedMember {
+	serverId: string;
+	/** Its name in the proxy's config, or `null` to find it by address. */
+	alias: string | null;
+	host: string;
+	port: number;
+	original: BackendOriginal | null;
+	/** Only the proxy's entry is dropped: the server was already gone. */
+	proxyOnly?: boolean;
 }
 
 export interface NetworkNodePosition {
@@ -48,6 +71,9 @@ export interface ManagedNetwork {
 	basePort: number;
 	/** React Flow node positions, keyed by Server id (proxy + members). */
 	layout: Record<string, NetworkNodePosition>;
+	removed?: RemovedMember[];
+	/** The network is being deleted: its record goes once its backends are restored. */
+	deleting?: boolean;
 }
 
 const DEFAULT_NETWORK_BASE_PORT = 25565;
@@ -94,11 +120,14 @@ const sanitizeNetworkAlias = (value: string): string => {
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, '-')
 		.replace(/^-+|-+$/g, '');
-	return slug || 'server';
+	if (!slug) return 'server';
+	// Names a config reads as something else: velocity.toml's `try` list, or a
+	// YAML number or boolean in BungeeCord's config.yml.
+	return /^(try|y|n|yes|no|on|off|true|false|null|\d+)$/.test(slug) ? `server-${slug}` : slug;
 };
 
 /** Ensure an alias is unique within a set of already-used aliases. */
-const uniqueNetworkAlias = (base: string, used: Set<string>): string => {
+export const uniqueNetworkAlias = (base: string, used: Set<string>): string => {
 	const sanitized = sanitizeNetworkAlias(base);
 	if (!used.has(sanitized)) return sanitized;
 	for (let index = 2; index < 1000; index += 1) {
@@ -135,6 +164,32 @@ const normalizePort = (value: unknown, fallback: number): number => {
 	return parsed;
 };
 
+const normalizeOriginal = (value: unknown): BackendOriginal | null => {
+	if (!value || typeof value !== 'object') return null;
+	const original = value as Partial<BackendOriginal>;
+	if (typeof original.onlineMode !== 'boolean') return null;
+	return {
+		onlineMode: original.onlineMode,
+		serverIp: typeof original.serverIp === 'string' ? original.serverIp : '',
+		port: original.port == null ? null : normalizePort(original.port, 0) || null,
+	};
+};
+
+const normalizeRemoved = (value: unknown): RemovedMember[] =>
+	(Array.isArray(value) ? (value as Partial<RemovedMember>[]) : []).flatMap((entry) => {
+		if (!entry || typeof entry.serverId !== 'string' || !entry.serverId) return [];
+		return [
+			{
+				serverId: entry.serverId,
+				alias: typeof entry.alias === 'string' && entry.alias ? entry.alias : null,
+				host: typeof entry.host === 'string' && entry.host ? entry.host : DEFAULT_BACKEND_HOST,
+				port: normalizePort(entry.port, DEFAULT_NETWORK_BASE_PORT),
+				original: normalizeOriginal(entry.original),
+				...(entry.proxyOnly ? { proxyOnly: true } : {}),
+			},
+		];
+	});
+
 const normalizeMember = (member: Partial<NetworkMember>, index: number): NetworkMember | null => {
 	const serverId = typeof member.serverId === 'string' ? member.serverId.trim() : '';
 	if (!serverId) return null;
@@ -144,23 +199,28 @@ const normalizeMember = (member: Partial<NetworkMember>, index: number): Network
 		port: normalizePort(member.port, DEFAULT_NETWORK_BASE_PORT + index + 1),
 		inTry: member.inTry ?? true,
 		tryIndex: Number.isInteger(member.tryIndex) ? Number(member.tryIndex) : index,
+		...(typeof member.alias === 'string' && member.alias ? { alias: member.alias } : {}),
+		...(member.original ? { original: normalizeOriginal(member.original) } : {}),
 	};
 };
 
 /**
- * Derive a unique, Velocity-safe alias per member from its server name. Aliases
- * are not stored or user-editable: they are computed deterministically at
- * config-generation and display time. Members are processed in `tryIndex` order
- * so the same topology always yields the same aliases.
+ * Each member's name in the proxy's config: the stored one, else a unique,
+ * config-safe one from its server name. Members are processed in `tryIndex`
+ * order so the same topology always yields the same aliases.
  */
 export const buildNetworkAliasMap = (
 	members: NetworkMember[],
 	byId: Map<string, { name: string }>,
 ): Map<string, string> => {
-	const used = new Set<string>();
+	const used = new Set<string>(members.flatMap((member) => (member.alias ? [member.alias] : [])));
 	const result = new Map<string, string>();
 	const ordered = [...members].sort((left, right) => left.tryIndex - right.tryIndex);
 	for (const member of ordered) {
+		if (member.alias) {
+			result.set(member.serverId, member.alias);
+			continue;
+		}
 		const server = byId.get(member.serverId);
 		const alias = uniqueNetworkAlias(server?.name ?? member.serverId, used);
 		used.add(alias);
@@ -241,6 +301,8 @@ export const normalizeNetwork = (network: Partial<ManagedNetwork>): ManagedNetwo
 			? network.forwarding.secret.trim()
 			: generateForwardingSecret();
 
+	const removed = normalizeRemoved(network.removed);
+
 	return {
 		id: typeof network.id === 'string' && network.id.trim() ? network.id.trim() : generateNetworkId(),
 		name: typeof network.name === 'string' && network.name.trim() ? network.name.trim() : 'New Network',
@@ -254,6 +316,8 @@ export const normalizeNetwork = (network: Partial<ManagedNetwork>): ManagedNetwo
 		forwarding: { mode: 'modern', secret },
 		basePort,
 		layout: normalizeLayout(network.layout),
+		...(removed.length > 0 ? { removed } : {}),
+		...(network.deleting ? { deleting: true } : {}),
 	};
 };
 
