@@ -67,7 +67,7 @@ export const ToyboxActionSwatch: React.FC<{ action: ToyboxAction }> = ({ action 
 		<span
 			aria-hidden
 			data-testid='toybox-action-swatch'
-			className='size-2.5 shrink-0 rounded-full border'
+			className='size-2.5 shrink-0 rounded-full border-2'
 			style={{ backgroundColor: TEXT_COLOR_HEX[action.color] }}
 		/>
 	) : null;

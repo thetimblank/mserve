@@ -192,7 +192,7 @@ export function SettingsLayout({
 										{group.title}
 									</p>
 								) : (
-									index > 0 && <div role='separator' className='mx-2.5 mb-3 h-px bg-border' />
+									index > 0 && <div role='separator' className='mx-2.5 mb-3 h-0.5 bg-border' />
 								)}
 
 								<AnimatePresence initial={false}>

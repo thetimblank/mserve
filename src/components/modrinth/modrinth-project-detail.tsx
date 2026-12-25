@@ -272,7 +272,7 @@ const ModrinthProjectDetail: React.FC<ModrinthProjectDetailProps> = ({
 												version.fileName.toLowerCase(),
 											);
 											return (
-												<tr key={version.versionId} className='border-t'>
+												<tr key={version.versionId} className='border-t-2'>
 													<td className='px-3 py-2'>
 														<p className='font-medium'>{version.versionNumber}</p>
 														<p className='text-xs text-muted-foreground'>
