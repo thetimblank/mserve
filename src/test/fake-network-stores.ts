@@ -14,6 +14,7 @@ const state = {
 	networksReady: true,
 };
 const listeners = new Set<() => void>();
+const deletedIds = new Set<string>();
 let version = 0;
 
 export const setFakeStores = (next: Partial<typeof state>) => {
@@ -24,8 +25,10 @@ export const setFakeStores = (next: Partial<typeof state>) => {
 
 export const fakeStores = state;
 
-export const resetFakeStores = () =>
+export const resetFakeStores = () => {
+	deletedIds.clear();
 	setFakeStores({ servers: [], networks: [], serversReady: true, networksReady: true });
+};
 
 const useStore = () =>
 	React.useSyncExternalStore(
@@ -38,6 +41,12 @@ const useStore = () =>
 
 const updateServer = (id: string, patch: Partial<Server>) =>
 	setFakeStores({ servers: state.servers.map((server) => (server.id === id ? { ...server, ...patch } : server)) });
+/** As the app does it: `folderDeleted` for "Delete server", nothing for "Remove from mserve". */
+export const removeFakeServer = (id: string, options?: { folderDeleted?: boolean }) => {
+	if (options?.folderDeleted) deletedIds.add(id);
+	setFakeStores({ servers: state.servers.filter((server) => server.id !== id) });
+};
+const wasServerDeleted = (id: string) => deletedIds.has(id);
 const addNetwork = (network: ManagedNetwork) => {
 	setFakeStores({ networks: [...state.networks, network] });
 	return network.id;
@@ -54,6 +63,8 @@ export const useFakeServers = () => {
 		servers: state.servers,
 		isReady: state.serversReady,
 		updateServer,
+		removeServer: removeFakeServer,
+		wasServerDeleted,
 		setServerStatus: noop,
 		updateServerStats: noop,
 	};

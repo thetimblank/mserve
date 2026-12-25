@@ -9,6 +9,7 @@ import {
 	type BackendOriginal,
 	type ManagedNetwork,
 	type NetworkMember,
+	type RememberedMember,
 } from '@/lib/network-schema';
 import { toRemovedMember } from './plan';
 import { isPlaceholderEntry, parseHostPort, type ProxyConfig, type ProxyKind } from './proxy-config';
@@ -62,12 +63,17 @@ export type NewMember = {
 	inTry?: boolean;
 };
 
-/** Appends a backend. One added back before it was restored keeps the values from before it first joined. */
+/**
+ * Appends a backend. One coming back to a network that still knows it keeps its
+ * name there and the values from before it first joined.
+ */
 export const addMember = (network: ManagedNetwork, member: NewMember): ManagedNetwork => {
-	const returning = network.removed?.find((entry) => entry.serverId === member.serverId);
+	const isIt = (entry: { serverId: string }) => entry.serverId === member.serverId;
+	const returning = network.removed?.find(isIt) ?? network.remembered?.find(isIt);
 	return {
 		...network,
-		removed: network.removed?.filter((entry) => entry.serverId !== member.serverId),
+		removed: network.removed?.filter((entry) => !isIt(entry)),
+		remembered: network.remembered?.filter((entry) => !isIt(entry)),
 		members: [
 			...network.members.filter((existing) => existing.serverId !== member.serverId),
 			{
@@ -81,6 +87,28 @@ export const addMember = (network: ManagedNetwork, member: NewMember): ManagedNe
 			},
 		],
 	};
+};
+
+/**
+ * The values from before a joining server was first put behind a proxy, from a
+ * record that still has them (`null`: it was known, but its values weren't), or
+ * `undefined` when no record does. What its files say now may be a proxy's.
+ */
+export const findKeptOriginal = (
+	networks: ManagedNetwork[],
+	servers: Server[],
+	serverId: string,
+): BackendOriginal | null | undefined => {
+	const isIt = (entry: { serverId: string }) => entry.serverId === serverId;
+	for (const network of networks) {
+		const orphaned = !servers.some((server) => server.id === network.proxyServerId);
+		const entry =
+			network.remembered?.find(isIt) ??
+			network.removed?.find(isIt) ??
+			(orphaned ? network.members.find(isIt) : undefined);
+		if (entry) return entry.original ?? null;
+	}
+	return undefined;
 };
 
 /** Takes backends out; the next plan drops their entries and restores them. */
@@ -216,47 +244,86 @@ export const getPublicPortProblem = (
 export type PrunedNetwork = {
 	/** `null` removes the record. */
 	next: ManagedNetwork | null;
-	/** Config files need writing: a server went away while the app ran. */
+	/** Config files need writing: a server's folder was deleted. */
 	sync: boolean;
 };
 
+const remember = (
+	remembered: RememberedMember[] | undefined,
+	left: { serverId: string; alias?: string | null; port: number; original?: BackendOriginal | null }[],
+): RememberedMember[] | undefined => {
+	if (left.length === 0) return remembered;
+	const ids = new Set(left.map((entry) => entry.serverId));
+	return [
+		...(remembered ?? []).filter((entry) => !ids.has(entry.serverId)),
+		...left.map(({ serverId, alias, port, original }) => ({
+			serverId,
+			alias: alias ?? null,
+			port,
+			original: original ?? null,
+		})),
+	];
+};
+
 /**
- * Drops references to servers that no longer exist, or `null` when there are
- * none. A server deleted while the app runs (`deletedNow`) also has the config
- * cleaned up: its proxy entry dropped, or, for a deleted proxy, its backends
- * restored. One already missing at launch only leaves the record.
+ * Drops references to servers that are no longer in mserve, or `null` when
+ * there are none. Only a server whose folder was deleted (`wasDeleted`) has
+ * config cleaned up: its proxy entry dropped, or, for a deleted proxy, its
+ * backends restored. One that only left mserve (or is gone for a reason nobody
+ * said) leaves the record and nothing is written, since its folder may still be
+ * there and running.
  */
 export const pruneNetwork = (
 	network: ManagedNetwork,
 	exists: (serverId: string) => boolean,
-	deletedNow: ReadonlySet<string>,
+	wasDeleted: (serverId: string) => boolean,
 ): PrunedNetwork | null => {
 	const { proxyServerId } = network;
 	const proxyGone = proxyServerId !== null && !exists(proxyServerId);
-	const missing = network.members.filter((member) => !exists(member.serverId)).map((member) => member.serverId);
+	const missing = network.members.filter((member) => !exists(member.serverId));
 	const unrestorable = network.removed?.filter((entry) => !entry.proxyOnly && !exists(entry.serverId)) ?? [];
 	if (!proxyGone && missing.length === 0 && unrestorable.length === 0) return null;
 
+	const deleted = missing.map((member) => member.serverId).filter(wasDeleted);
+	const remembered = remember(
+		network.remembered,
+		[...missing, ...unrestorable].filter((entry) => !wasDeleted(entry.serverId)),
+	);
 	const removed = network.removed?.map((entry) => (exists(entry.serverId) ? entry : { ...entry, proxyOnly: true }));
-	const present = { ...network, removed, members: network.members.filter((member) => exists(member.serverId)) };
+	const present = {
+		...network,
+		removed,
+		remembered,
+		members: network.members.filter((member) => exists(member.serverId)),
+	};
 
 	if (proxyGone) {
-		if (!deletedNow.has(proxyServerId)) {
-			return { next: { ...present, proxyServerId: null }, sync: false };
-		}
+		// Members and their old values stay, for setting the network up again.
+		if (!wasDeleted(proxyServerId)) return { next: { ...present, proxyServerId: null }, sync: false };
+
 		const emptied = removeMembers(present, present.members.map((member) => member.serverId));
 		const restore = (emptied.removed ?? []).filter((entry) => !entry.proxyOnly);
-		return restore.length === 0
-			? { next: null, sync: false }
-			: { next: { ...emptied, proxyServerId: null, removed: restore, deleting: true }, sync: true };
+		if (restore.length > 0) {
+			return { next: { ...emptied, proxyServerId: null, removed: restore, deleting: true }, sync: true };
+		}
+		return {
+			next: remembered?.length ? { ...emptied, proxyServerId: null, removed: undefined } : null,
+			sync: false,
+		};
 	}
 
-	const left = removeMembers({ ...network, removed }, missing);
+	// A deleted backend still has its entry to drop from the proxy.
+	const left = removeMembers(
+		{ ...present, members: network.members.filter((m) => exists(m.serverId) || deleted.includes(m.serverId)) },
+		deleted,
+	);
 	const next = {
 		...left,
 		removed: left.removed?.map((entry) => (exists(entry.serverId) ? entry : { ...entry, proxyOnly: true })),
 	};
 	// With no proxy there is no entry to drop.
-	if (proxyServerId === null) return { next: { ...next, removed: undefined }, sync: false };
-	return { next, sync: missing.some((serverId) => deletedNow.has(serverId)) };
+	if (proxyServerId === null) {
+		return { next: { ...next, removed: next.removed?.filter((entry) => !entry.proxyOnly) }, sync: false };
+	}
+	return { next, sync: deleted.length > 0 };
 };

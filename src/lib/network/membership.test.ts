@@ -135,31 +135,52 @@ describe('getPublicPortProblem', () => {
 
 describe('pruneNetwork', () => {
 	const existing = (...ids: string[]) => (id: string) => ids.includes(id);
+	const deleted = existing;
+	const nothingDeleted = () => false;
 	const net = network([member('lobby', 0), member('sky', 1)]);
 
 	it('leaves a network whose servers all exist', () => {
-		expect(pruneNetwork(net, existing('proxy', 'lobby', 'sky'), new Set())).toBeNull();
+		expect(pruneNetwork(net, existing('proxy', 'lobby', 'sky'), nothingDeleted)).toBeNull();
 	});
 
 	it('takes a deleted backend out of the proxy config', () => {
-		const pruned = pruneNetwork(net, existing('proxy', 'lobby'), new Set(['sky']));
+		const pruned = pruneNetwork(net, existing('proxy', 'lobby'), deleted('sky'));
 		expect(pruned?.sync).toBe(true);
 		expect(pruned?.next?.members.map((entry) => entry.serverId)).toEqual(['lobby']);
 		expect(pruned?.next?.removed).toMatchObject([{ serverId: 'sky', proxyOnly: true }]);
+		expect(pruned?.next?.remembered).toBeUndefined();
 	});
 
-	it('restores the backends of a proxy deleted while the app runs', () => {
-		const pruned = pruneNetwork(net, existing('lobby', 'sky'), new Set(['proxy']));
+	it('only takes a backend that left mserve out of the record, and remembers it', () => {
+		const pruned = pruneNetwork(net, existing('proxy', 'lobby'), nothingDeleted);
+		expect(pruned?.sync).toBe(false);
+		expect(pruned?.next?.members.map((entry) => entry.serverId)).toEqual(['lobby']);
+		expect(pruned?.next?.removed).toBeUndefined();
+		expect(pruned?.next?.remembered).toEqual([
+			{ serverId: 'sky', alias: 'sky', port: 25567, original: net.members[1].original },
+		]);
+	});
+
+	it('restores the backends of a deleted proxy', () => {
+		const pruned = pruneNetwork(net, existing('lobby', 'sky'), deleted('proxy'));
 		expect(pruned?.sync).toBe(true);
 		expect(pruned?.next).toMatchObject({ proxyServerId: null, deleting: true, members: [] });
 		expect(pruned?.next?.removed?.map((entry) => entry.serverId)).toEqual(['lobby', 'sky']);
 	});
 
-	it('only drops references for servers already missing at launch', () => {
-		const pruned = pruneNetwork(net, existing('lobby'), new Set());
+	it('keeps the members and their old values when the proxy only left mserve', () => {
+		const pruned = pruneNetwork(net, existing('lobby'), nothingDeleted);
 		expect(pruned?.sync).toBe(false);
 		expect(pruned?.next).toMatchObject({ proxyServerId: null });
-		expect(pruned?.next?.members.map((entry) => entry.serverId)).toEqual(['lobby']);
+		expect(pruned?.next?.members).toEqual([net.members[0]]);
+		expect(pruned?.next?.remembered?.map((entry) => entry.serverId)).toEqual(['sky']);
 		expect(pruned?.next?.deleting).toBeUndefined();
+	});
+
+	it('gives a backend that returns its name and old values back', () => {
+		const pruned = pruneNetwork(net, existing('proxy', 'lobby'), nothingDeleted)?.next as ManagedNetwork;
+		const back = addMember(pruned, { serverId: 'sky', alias: 'sky-2', port: 25567, original: null });
+		expect(back.members[1]).toMatchObject({ alias: 'sky', original: net.members[1].original });
+		expect(back.remembered).toEqual([]);
 	});
 });

@@ -106,6 +106,8 @@ export const collectTakenPorts = (
 	for (const network of networks) {
 		if (servers.some((server) => server.id === network.proxyServerId)) taken.add(network.basePort);
 		for (const member of network.members) behind.set(member.serverId, member.port);
+		// A server that left mserve still has its proxy entry, and may be running.
+		for (const entry of network.remembered ?? []) if (entry.serverId !== serverId) taken.add(entry.port);
 	}
 	for (const server of servers) {
 		if (server.id === serverId) continue;

@@ -175,7 +175,7 @@ export const HELP_TOPICS: Record<HelpTopicId, HelpTopic> = {
 				bullets: [
 					'Start all brings up the backends first, then the proxy.',
 					'Stopping goes in reverse.',
-					'Removing a server puts its own settings back.',
+					'Taking a server out of the network puts its own settings back.',
 				],
 			},
 		],
