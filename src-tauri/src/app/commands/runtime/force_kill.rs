@@ -107,7 +107,11 @@ pub(super) fn kill_owned_servers(processes: &Processes) {
         if is_adopted(runtime) {
             continue;
         }
-        mark_stopping(runtime);
+        // Nothing runs behind a sleeping server: marked as stopping it would
+        // read as a start to cancel.
+        if runtime.state != LifecycleState::Sleeping {
+            mark_stopping(runtime);
+        }
         // Release any wake listener so its port is freed on shutdown.
         stop_sleep_listener(runtime);
         runtime.stop_public_access();
@@ -121,6 +125,8 @@ mod tests {
     use super::*;
     use crate::app::support::isolate_in_own_process_group;
     use std::process::Stdio;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn force_kill_leaves_an_already_exited_child_to_its_supervisor() {
@@ -162,5 +168,26 @@ mod tests {
 
         runtime.child = None;
         assert!(force_kill_child(&mut runtime).is_none());
+    }
+
+    #[test]
+    fn killing_owned_servers_leaves_a_sleeping_one_asleep() {
+        let mut runtime = runtime_with_exited_child();
+        runtime.child = None;
+        runtime.pid = None;
+        runtime.state = LifecycleState::Sleeping;
+        let listener = Arc::new(AtomicBool::new(false));
+        runtime.sleep_stop = Some(listener.clone());
+        let processes: Processes = Arc::new(Mutex::new(
+            [("a".to_string(), runtime)].into_iter().collect(),
+        ));
+
+        kill_owned_servers(&processes);
+
+        assert!(listener.load(Ordering::Relaxed));
+        assert_eq!(
+            processes.lock().unwrap()["a"].state,
+            LifecycleState::Sleeping
+        );
     }
 }

@@ -264,7 +264,7 @@ fn create_snapshot_from_sources(
         .map_err(|err| err.to_string())
         .and_then(|()| copy_backup_sources(directory, sources, nested, &backup_dir))
     {
-        let _ = fs::remove_dir_all(&backup_dir);
+        remove_unfinished_backup(&backup_dir);
         return Err(err);
     }
     // Copied during a seamless-wake run, the configs hold the relay's internal
@@ -306,7 +306,7 @@ fn create_snapshot_from_sources(
     if let Err(err) = write_backup_metadata(&backup_dir, &metadata)
         .and_then(|()| fs::remove_file(&marker).map_err(|err| err.to_string()))
     {
-        let _ = fs::remove_dir_all(&backup_dir);
+        remove_unfinished_backup(&backup_dir);
         return Err(err);
     }
 
@@ -412,5 +412,30 @@ mod tests {
 
         let contents = detect_backup_contents(&backup, None);
         assert_eq!(contents, vec!["worlds".to_string(), "plugins".to_string()]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_cut_off_backup_that_cannot_be_fully_removed_keeps_its_marker() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cut_off = dir.path().join("cut-off");
+        fs::create_dir_all(cut_off.join("world")).unwrap();
+        fs::write(cut_off.join(INCOMPLETE_MARKER), b"").unwrap();
+        fs::write(cut_off.join("world").join("level.dat"), b"x").unwrap();
+        // Shared with no one, so it can't be deleted while open.
+        let locked = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(cut_off.join("world").join("level.dat"))
+            .unwrap();
+
+        remove_incomplete_backups(dir.path());
+
+        assert!(is_incomplete_backup(&cut_off));
+        drop(locked);
+        remove_incomplete_backups(dir.path());
+        assert!(!cut_off.exists());
     }
 }
