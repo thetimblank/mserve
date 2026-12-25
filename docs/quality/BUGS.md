@@ -916,7 +916,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a multi-world plugin that stores worlds in subfolders.
 - How to confirm: follows from the code; not run.
 - Suggested test: a server folder with `world/level.dat` and `maps/arena/level.dat` lists and backs up both.
-- Status: open
+- Status: fixed in fix/subfolder-worlds (#216). Worlds inside one or two folders (`a/b/world`) are listed and backed up; deeper ones are not found. Ones that look like copies are only named in the Backups tab. Not run with a real server.
 
 ## BUG-114 [medium] [likely] The Datapacks tab ignores the `--world` and `--level-name` launch flags
 - Where: src-tauri/src/app/support/world_folders.rs (level_directory)
@@ -924,7 +924,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: add `--world other` to the launch flags and open the Datapacks tab.
 - How to confirm: follows from the code; not run.
 - Suggested test: `level_directory` with the flag set returns the flag's world.
-- Status: open
+- Status: fixed in fix/subfolder-worlds (#216; test: "datapack_roots_follow_the_level_a_launch_flag_names").
 
 ## BUG-115 [medium] [likely] Worlds in a container outside the server folder aren't listed, and uploads go to the wrong folder
 - Where: src-tauri/src/app/commands/items.rs, support/scan.rs
