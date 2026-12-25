@@ -25,9 +25,34 @@ pub(super) fn remove_incomplete_backups(backup_root: &Path) {
     for entry in entries.flatten() {
         let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
         if is_folder && is_incomplete_backup(&entry.path()) {
-            let _ = fs::remove_dir_all(entry.path());
+            remove_unfinished_backup(&entry.path());
         }
     }
+}
+
+/// Removes a cut-off or failed backup folder, its marker last: one that can only
+/// partly be removed (a locked file, a force quit) still reads as incomplete.
+pub(super) fn remove_unfinished_backup(backup_directory: &Path) {
+    let Ok(entries) = fs::read_dir(backup_directory) else {
+        return;
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return;
+        };
+        if entry.file_name() == INCOMPLETE_MARKER {
+            continue;
+        }
+        let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            fs::remove_dir_all(entry.path())
+        } else {
+            fs::remove_file(entry.path())
+        };
+        if removed.is_err() {
+            return;
+        }
+    }
+    let _ = fs::remove_dir_all(backup_directory);
 }
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]

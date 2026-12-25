@@ -96,6 +96,9 @@ impl AutoBackupSettings {
 /// restores are refused.
 static IN_FLIGHT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Server keys of the backups waiting for a taken slot.
+static WAITING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 /// How often waiters re-check [`IN_FLIGHT`].
 const IN_FLIGHT_POLL: Duration = Duration::from_millis(250);
 /// The longest a start waits for its server's backup slot.
@@ -115,15 +118,26 @@ impl InFlight {
 
     /// Waits until the server's backup slot is free, then claims it.
     fn claim_after_running(key: String) -> Option<Self> {
-        loop {
+        if let Some(claim) = Self::claim(key.clone()) {
+            return Some(claim);
+        }
+        WAITING.lock().ok()?.push(key.clone());
+        let claim = loop {
+            std::thread::sleep(IN_FLIGHT_POLL);
             if let Some(claim) = Self::claim(key.clone()) {
-                return Some(claim);
+                break Some(claim);
             }
             if IN_FLIGHT.lock().is_err() {
-                return None;
+                break None;
             }
-            std::thread::sleep(IN_FLIGHT_POLL);
+        };
+        // Only now that the slot is taken, so a quit never sees neither.
+        if let Ok(mut waiting) = WAITING.lock()
+            && let Some(index) = waiting.iter().position(|waiter| *waiter == key)
+        {
+            waiting.swap_remove(index);
         }
+        claim
     }
 }
 
@@ -135,12 +149,17 @@ pub(in crate::app) fn is_backup_slot_taken(key: &str) -> bool {
         .is_ok_and(|in_flight| in_flight.iter().any(|running| running == key))
 }
 
-/// The keys of the servers whose backup slot is taken.
+/// The keys of the servers with a backup task running or queued.
 pub(in crate::app) fn servers_with_backup_tasks() -> Vec<String> {
-    IN_FLIGHT
+    // The waiting ones first: one that claims in between shows up in the second.
+    let mut keys = WAITING
         .lock()
-        .map(|in_flight| in_flight.clone())
-        .unwrap_or_default()
+        .map(|waiting| waiting.clone())
+        .unwrap_or_default();
+    if let Ok(in_flight) = IN_FLIGHT.lock() {
+        keys.extend(in_flight.iter().cloned());
+    }
+    keys
 }
 
 /// Blocks a start until the server's backup slot is free, so a new JVM never
@@ -288,5 +307,36 @@ mod tests {
         assert!(InFlight::claim("test-auto-backup-key".to_string()).is_none());
         drop(first);
         assert!(InFlight::claim("test-auto-backup-key".to_string()).is_some());
+    }
+
+    #[test]
+    fn a_queued_backup_counts_as_a_backup_task() {
+        let key = "c:/servers/queued-backup".to_string();
+        let listed = || {
+            servers_with_backup_tasks()
+                .iter()
+                .filter(|server| **server == key)
+                .count()
+        };
+        let running = InFlight::claim(key.clone()).unwrap();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let queued = std::thread::spawn({
+            let key = key.clone();
+            move || {
+                let _claim = InFlight::claim_after_running(key);
+                released.recv().unwrap();
+            }
+        });
+        while listed() < 2 {
+            std::thread::yield_now();
+        }
+
+        // The running one ends before the queued one has looked again.
+        drop(running);
+        assert!(listed() >= 1);
+
+        release.send(()).unwrap();
+        queued.join().unwrap();
+        assert_eq!(listed(), 0);
     }
 }
