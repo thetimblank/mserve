@@ -416,6 +416,7 @@ pub(in crate::app) fn start_server_internal(
                 exit_code: None,
                 stderr_tail: Vec::new(),
                 server_port: Some(server_port),
+                stop_requested: false,
             },
         );
         Ok(server_port)
