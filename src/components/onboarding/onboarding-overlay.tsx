@@ -41,7 +41,8 @@ export const ONBOARDING_GOAL_DESTINATIONS: Record<OnboardingGoal, GoalDestinatio
 	survival: { to: '/servers/new', state: { provider: 'vanilla' } },
 	modded: { to: '/servers/new', state: { provider: 'fabric' } },
 	plugins: { to: '/servers/new', state: { provider: 'paper' } },
-	network: { to: '/network' },
+	// A network starts with its proxy; its Network tab takes it from there.
+	network: { to: '/servers/new', state: { provider: 'velocity' } },
 	explore: { to: '/' },
 };
 

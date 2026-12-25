@@ -17,6 +17,7 @@ import {
 import { useServers } from '@/data/servers';
 import { getAvailableServerContentTabs, getServerContentTabUrl } from '@/pages/server/server-content-tabs';
 import { getServerProviderCapabilities } from '@/lib/server-provider-capabilities';
+import { SERVER_NETWORKS_PAGE_ENABLED } from '@/lib/features';
 
 const main = [
 	{
@@ -30,11 +31,8 @@ const main = [
 		icon: LayoutGrid,
 	},
 
-	{
-		title: 'Server Network',
-		url: '/network',
-		icon: Network,
-	},
+	// Hidden while it is reworked; see SERVER_NETWORKS_PAGE_ENABLED.
+	...(SERVER_NETWORKS_PAGE_ENABLED ? [{ title: 'Server Network', url: '/network', icon: Network }] : []),
 	{
 		title: 'Feedback',
 		url: '/feedback',

@@ -97,12 +97,24 @@ describe('patchTomlText', () => {
 		);
 	});
 
+	it('adds a new table of plain values at the end of the file', () => {
+		const patched = patchTomlText(
+			VELOCITY_TOML,
+			edit((root) => {
+				root.query = { enabled: false };
+			}),
+		) as string;
+
+		expect(patched.startsWith(VELOCITY_TOML.trimEnd())).toBe(true);
+		expect(patched).toContain('[query]\nenabled = false\n');
+	});
+
 	it('gives up on edits it cannot place, so the caller rewrites the file', () => {
 		expect(
 			patchTomlText(
 				VELOCITY_TOML,
 				edit((root) => {
-					root.query = { enabled: false };
+					root.query = { nested: { enabled: false } };
 				}),
 			),
 		).toBeNull();

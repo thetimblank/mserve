@@ -83,7 +83,7 @@ const NetworkRunMenu: React.FC<{
 );
 
 const NetworkPage: React.FC = () => {
-	const { servers, isReady: serversReady } = useServers();
+	const { servers } = useServers();
 	const { networks, isReady: networksReady, createNetwork, updateNetwork, removeNetwork } = useNetworks();
 
 	// A dashboard network shortcut passes the target network id via router state.
@@ -112,22 +112,6 @@ const NetworkPage: React.FC = () => {
 			setActiveNetworkId(networks[0].id);
 		}
 	}, [networks, activeNetworkId]);
-
-	// Reconcile network references against the live server list (prune deleted servers).
-	React.useEffect(() => {
-		if (!serversReady || !networksReady) return;
-		const ids = new Set(servers.map((server) => server.id));
-		for (const network of networks) {
-			const validMembers = network.members.filter((member) => ids.has(member.serverId));
-			const proxyValid = network.proxyServerId ? ids.has(network.proxyServerId) : true;
-			if (validMembers.length !== network.members.length || !proxyValid) {
-				updateNetwork(network.id, {
-					members: validMembers,
-					proxyServerId: proxyValid ? network.proxyServerId : null,
-				});
-			}
-		}
-	}, [servers, networks, serversReady, networksReady, updateNetwork]);
 
 	const activeNetwork = React.useMemo(
 		() => networks.find((network) => network.id === activeNetworkId) ?? null,

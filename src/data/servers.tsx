@@ -45,7 +45,10 @@ interface ServersContextValue {
 	upsertServer: (server: Server) => string;
 	resetServers: () => void;
 	updateServer: (id: string, update: ServerUpdate) => void;
-	removeServer: (id: string) => void;
+	/** Takes a server out of the list. Say `folderDeleted` only when its files are gone too. */
+	removeServer: (id: string, options?: { folderDeleted?: boolean }) => void;
+	/** Whether this session deleted the server's folder, rather than only forgetting it. */
+	wasServerDeleted: (id: string) => boolean;
 	setServerStatus: (id: string, status: ServerStatus) => void;
 	updateServerStats: (id: string, stats: Partial<Server['stats']>) => void;
 	getServerById: (id: string) => Server | undefined;
@@ -208,9 +211,13 @@ export const ServersProvider: React.FC<{ children: React.ReactNode }> = ({ child
 		};
 	}, [isReady]);
 
+	/** Ids whose folder this session deleted. */
+	const deletedIdsRef = React.useRef(new Set<string>());
+
 	const addServer = React.useCallback((server: Server) => {
 		const normalized = normalizeServer(server);
 		const id = normalized.id;
+		deletedIdsRef.current.delete(id);
 		setServers((prev) => {
 			if (prev.some((item) => item.id === id)) {
 				return prev;
@@ -223,6 +230,7 @@ export const ServersProvider: React.FC<{ children: React.ReactNode }> = ({ child
 	const upsertServer = React.useCallback((server: Server) => {
 		const normalized = normalizeServer(server);
 		const id = normalized.id;
+		deletedIdsRef.current.delete(id);
 		setServers((prev) => {
 			const existing = prev.findIndex((item) => item.id === id);
 			if (existing === -1) return [...prev, normalized];
@@ -250,9 +258,12 @@ export const ServersProvider: React.FC<{ children: React.ReactNode }> = ({ child
 		);
 	}, []);
 
-	const removeServer = React.useCallback((id: string) => {
+	const removeServer = React.useCallback((id: string, options?: { folderDeleted?: boolean }) => {
+		if (options?.folderDeleted) deletedIdsRef.current.add(id);
+		else deletedIdsRef.current.delete(id);
 		setServers((prev) => prev.filter((server) => server.id !== id));
 	}, []);
+	const wasServerDeleted = React.useCallback((id: string) => deletedIdsRef.current.has(id), []);
 
 	const setServerStatus = React.useCallback((id: string, status: ServerStatus) => {
 		setServers((prev) => {
@@ -320,6 +331,7 @@ export const ServersProvider: React.FC<{ children: React.ReactNode }> = ({ child
 		resetServers,
 		updateServer,
 		removeServer,
+		wasServerDeleted,
 		setServerStatus,
 		updateServerStats,
 		getServerById,
