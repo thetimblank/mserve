@@ -6,6 +6,7 @@ mod contents;
 mod file_ops;
 mod restore;
 mod retention;
+mod world_container;
 
 use super::*;
 use std::io::Read;

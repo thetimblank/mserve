@@ -36,6 +36,11 @@ export type RestoreServerBackupResult = {
 	deletedBackupsCount: number;
 	/** False when nothing the restore replaces held any data, so no safety snapshot was taken. */
 	snapshotCreated: boolean;
+	/**
+	 * Worlds the restore left alone because their folder is outside the server folder and they
+	 * may be another server's. `folder` is where the backup keeps them.
+	 */
+	skippedWorlds: { names: string[]; folder: string } | null;
 };
 
 export type ScanServerContentsResult = {

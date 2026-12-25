@@ -5,9 +5,10 @@ mod retention;
 mod sources;
 #[cfg(test)]
 mod test_support;
+mod worlds;
 
-use super::super::ScannedBackup;
-use super::{get_runtime_config, path_size_bytes, world_folders_in};
+use super::super::{ScannedBackup, SkippedWorlds};
+use super::{get_runtime_config, path_size_bytes};
 use std::fs;
 use std::io::{self};
 use std::path::{Path, PathBuf};
@@ -19,6 +20,10 @@ pub(in crate::app) use retention::*;
 use sources::{
     CONFIG_SCOPE_DIR, CONFIG_SCOPE_FILES, backup_source_paths, holds_only_empty_folders,
     pre_restore_source_paths, sources_size_bytes,
+};
+use worlds::{
+    backup_holds_worlds, current_world_container, ensure_container_reachable, path_in_backup,
+    world_restore_plan,
 };
 
 /// Backups are pointless for proxy servers (no worlds, no meaningful state),
@@ -67,7 +72,17 @@ pub(in crate::app) fn snapshot_before_restore(
     selected_backup: &Path,
 ) -> Result<(Option<ScannedBackup>, usize), String> {
     let config = resolve_backup_config(server_directory)?;
-    let sources = pre_restore_source_paths(server_directory, &config.scope, selected_backup);
+    let world_destinations = world_restore_plan(server_directory, selected_backup)?
+        .writes
+        .into_iter()
+        .map(|(_, destination)| destination)
+        .collect::<Vec<PathBuf>>();
+    let sources = pre_restore_source_paths(
+        server_directory,
+        &config.scope,
+        selected_backup,
+        &world_destinations,
+    );
     if holds_only_empty_folders(&sources) {
         return Ok((None, 0));
     }
@@ -83,6 +98,15 @@ pub(in crate::app) fn snapshot_before_restore(
     let backup = create_snapshot_from_sources(server_directory, &sources, None, "pre_restore")?;
     let (backup, deleted) = retain_after_snapshot(server_directory, backup, &extra_protected)?;
     Ok((Some(backup), deleted))
+}
+
+/// The worlds a restore of `backup` would leave out, to tell the user about.
+/// Ask before restoring: the answer depends on the settings it replaces.
+pub(in crate::app) fn skipped_restore_worlds(
+    server_directory: &Path,
+    backup: &Path,
+) -> Result<Option<SkippedWorlds>, String> {
+    Ok(world_restore_plan(server_directory, backup)?.skipped)
 }
 
 /// Applies retention with the just-created `backup` protected, rolling it back
@@ -116,7 +140,7 @@ fn detect_backup_contents(
     }
 
     let mut contents = vec![];
-    if !world_folders_in(backup_directory).is_empty() {
+    if backup_holds_worlds(backup_directory) {
         contents.push("worlds".to_string());
     }
     for dir in ["plugins", "mods"] {
@@ -168,8 +192,20 @@ pub(in crate::app) fn create_backup_snapshot(
     reason: &str,
 ) -> Result<ScannedBackup, String> {
     let config = resolve_backup_config(directory)?;
+    ensure_worlds_reachable(directory, &config.scope)?;
     let sources = backup_source_paths(directory, &config.scope);
     create_snapshot_from_sources(directory, &sources, name, reason)
+}
+
+/// A backup of the worlds fails when the folder they are kept in is missing,
+/// rather than succeeding without them.
+fn ensure_worlds_reachable(directory: &Path, scope: &[String]) -> Result<(), String> {
+    match current_world_container(directory) {
+        Some(container) if scope.iter().any(|item| item == "worlds") => {
+            ensure_container_reachable(directory, &container)
+        }
+        _ => Ok(()),
+    }
 }
 
 fn create_snapshot_from_sources(
@@ -207,7 +243,7 @@ fn create_snapshot_from_sources(
     }
 
     // A half-copied snapshot must never be listed (or restored) as a backup.
-    if let Err(err) = copy_backup_sources(sources, &backup_dir) {
+    if let Err(err) = copy_backup_sources(directory, sources, &backup_dir) {
         let _ = fs::remove_dir_all(&backup_dir);
         return Err(err);
     }
@@ -235,6 +271,7 @@ fn create_snapshot_from_sources(
         reason: Some(reason.to_string()),
         locked: false,
         contents: contents.clone(),
+        used_world_container: Some(current_world_container(directory).is_some()),
     };
     if let Err(err) = write_backup_metadata(&backup_dir, &metadata) {
         let _ = fs::remove_dir_all(&backup_dir);
@@ -253,15 +290,16 @@ fn create_snapshot_from_sources(
 }
 
 fn copy_backup_sources(
+    directory: &Path,
     sources: &[(String, Vec<PathBuf>)],
     backup_dir: &Path,
 ) -> Result<(), String> {
     for (_, paths) in sources {
         for source in paths {
-            let Some(entry_name) = source.file_name() else {
+            let Some(path) = path_in_backup(directory, source) else {
                 continue;
             };
-            let destination = backup_dir.join(entry_name);
+            let destination = backup_dir.join(path);
             if source.is_dir() {
                 copy_dir_filtered(source, &destination)?;
             } else {
