@@ -44,8 +44,15 @@ export const toDate = (value?: string | Date): Date => {
 /** The theme provider's key; every other key the app stores starts with `mserve.`. */
 export const THEME_STORAGE_KEY = 'vite-ui-theme';
 
-/** Removes everything the app keeps in localStorage, including stores added later. */
+/** `false` when the user turned automatic error reports off (see `lib/sentry.ts`). */
+export const AUTO_REPORTS_STORAGE_KEY = 'mserve.errorReports.v1';
+
+/**
+ * Removes everything the app keeps in localStorage, including stores added later.
+ * Error reports the user turned off stay off: a reset must not opt them back in.
+ */
 export const clearAppStorage = (): void => {
+	const keepsReportsOff = readStoredJson(AUTO_REPORTS_STORAGE_KEY) === false;
 	try {
 		const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));
 		for (const key of keys) {
@@ -54,4 +61,5 @@ export const clearAppStorage = (): void => {
 	} catch {
 		// Storage unavailable: nothing to clear.
 	}
+	if (keepsReportsOff) writeStoredString(AUTO_REPORTS_STORAGE_KEY, 'false');
 };
