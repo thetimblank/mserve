@@ -83,7 +83,7 @@ pub(crate) struct ManagedConfigFileContent {
     warning: Option<String>,
     /// The server's JVM was running, so the change (or part of it) was staged
     /// for its next start. `content` then has it applied.
-    staged: bool,
+    pub(super) staged: bool,
 }
 
 fn normalize_managed_config_file_name(file_name: &str) -> Result<&'static str, String> {
@@ -253,14 +253,13 @@ fn stage_server_properties_text(
 /// Stages a whole edited file (a YAML, TOML or other JSON config) for the next
 /// start, with the hash of the text the editor loaded: if the server rewrites
 /// the file before then, its version is kept as `<file>.bak` when this applies.
-fn stage_text_file(
-    file_path: &Path,
+pub(super) fn stage_text_file(
+    directory: &Path,
     file_name: &str,
     content: String,
     loaded: Option<&str>,
 ) -> Result<ManagedConfigFileContent, String> {
-    let directory = file_path.parent().unwrap_or(Path::new("."));
-    let current = match fs::read(file_path) {
+    let current = match fs::read(directory.join(file_name)) {
         Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| not_utf8_text_error(file_name))?),
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => return Err(file_read_error(file_name, &err)),
@@ -306,7 +305,12 @@ fn write_managed_server_config_file_blocking(
                         processes,
                     );
                 }
-                return stage_text_file(&file_path, file_name, payload.content, loaded);
+                return stage_text_file(
+                    Path::new(payload.directory.trim()),
+                    file_name,
+                    payload.content,
+                    loaded,
+                );
             }
             PropertiesSave::Write(guard) => {
                 apply_pending_before_save(app, &payload.directory);
