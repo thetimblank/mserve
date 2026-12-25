@@ -268,7 +268,7 @@ pub(in crate::app) fn total_memory_gb() -> Option<f64> {
     let mut system = sysinfo::System::new();
     system.refresh_memory();
     let bytes = system.total_memory();
-    (bytes > 0).then(|| bytes as f64 / GIB)
+    (bytes > 0).then_some(bytes as f64 / GIB)
 }
 
 /// Sum of the max heaps of the servers mserve is running other than
