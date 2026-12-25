@@ -343,6 +343,16 @@ pub(in crate::app) fn is_plain_file_name(name: &str) -> bool {
         && Path::new(name).file_name().is_some_and(|file| file == name)
 }
 
+/// Files below the server directory's top level that may be staged: the paper
+/// config a network writes its forwarding into. An exact list, so a sidecar
+/// edited by hand can't make a start write anywhere else.
+pub(in crate::app) const NESTED_STAGEABLE_FILES: [&str; 1] = ["config/paper-global.yml"];
+
+/// A name the sidecar may stage and a start may write.
+pub(in crate::app) fn is_stageable_file_name(name: &str) -> bool {
+    is_plain_file_name(name) || NESTED_STAGEABLE_FILES.contains(&name)
+}
+
 /// Applies one staged file. Returns how many changes applied, and a line for
 /// the console when the server's own version was kept as `<file>.bak`.
 pub(in crate::app) fn apply_pending_file(
@@ -372,6 +382,10 @@ pub(in crate::app) fn apply_pending_file(
             Ok((applied, None))
         }
         PendingFile::Text { content, base_hash } => {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|err| format!("Could not create the folder for {name}: {err}"))?;
+            }
             let mut note = None;
             if let Some(bytes) = existing.filter(|bytes| content_hash(bytes) != *base_hash) {
                 let backup = format!("{name}.bak");
