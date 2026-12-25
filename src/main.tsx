@@ -28,6 +28,7 @@ import { OnboardingOverlay } from '@/components/onboarding/onboarding-overlay';
 import { CloseWarningDialog } from '@/components/close-warning-dialog';
 import { AppUpdateNotifier } from '@/components/app-update-notifier';
 import { UpdateRescueButton } from '@/components/update-rescue-button';
+import { WhatsNewDialog } from '@/components/whats-new-dialog';
 import { NativeContextMenu } from '@/components/native-context-menu';
 import CreateServerPage from './pages/CreateServer';
 import { CreateServerProvider } from './pages/create-server/CreateServerContext';
@@ -115,6 +116,7 @@ const RootLayout: React.FC = () => {
 													<MserveRepairDialog />
 													<CloseWarningDialog />
 													<AppUpdateNotifier />
+													<WhatsNewDialog />
 													<Nav />
 													<AppSidebar />
 													<OnboardingOverlay />
