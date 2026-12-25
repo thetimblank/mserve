@@ -3,8 +3,8 @@
 use super::types::{InstallModrinthFilePayload, InstallModrinthFileResult};
 use crate::app::commands::run_blocking;
 use crate::app::support::{
-    Checksum, ContentItemMeta, download_to_file, http_client, is_simple_relative_name, item_roots,
-    move_file_with_fallback, record_content_meta, scratch_dir,
+    Checksum, ContentItemMeta, download_to_file, ensure_item_root_reachable, http_client,
+    is_simple_relative_name, item_roots, move_file_with_fallback, record_content_meta, scratch_dir,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -61,6 +61,8 @@ fn install_modrinth_file_blocking(
     if !is_modrinth_cdn_url(&payload.url) {
         return Err("Downloads are only allowed from the Modrinth CDN.".to_string());
     }
+
+    ensure_item_root_reachable(&directory, item_type)?;
 
     // Download into a staging file (verifying the sha512 as it streams), then
     // move it into place so a failed download never touches the server.

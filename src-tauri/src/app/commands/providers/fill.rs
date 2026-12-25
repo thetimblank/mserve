@@ -35,6 +35,24 @@ struct FillChecksums {
     sha256: String,
 }
 
+impl FillBuild {
+    /// PaperMC marks the builds it recommends `RECOMMENDED`, a step above `STABLE`.
+    fn is_stable(&self) -> bool {
+        ["STABLE", "RECOMMENDED"]
+            .iter()
+            .any(|channel| self.channel.eq_ignore_ascii_case(channel))
+    }
+}
+
+/// The newest build matching the requested stability, else the newest build
+/// overall. `builds` are newest-first.
+fn pick_build(builds: &[FillBuild], want_stable: bool) -> Option<&FillBuild> {
+    builds
+        .iter()
+        .find(|build| build.is_stable() == want_stable)
+        .or_else(|| builds.first())
+}
+
 pub(super) fn fill_list_entries(
     client: &reqwest::blocking::Client,
     project: &str,
@@ -101,16 +119,11 @@ pub(super) fn resolve_fill(
         value.eq_ignore_ascii_case("stable") || value.eq_ignore_ascii_case("release")
     });
 
-    // Builds are newest-first. Prefer the newest build matching the requested
-    // stability; fall back to the newest build overall.
-    let chosen = builds
-        .iter()
-        .find(|build| build.channel.eq_ignore_ascii_case("STABLE") == want_stable)
-        .or_else(|| builds.first())
+    let chosen = pick_build(&builds, want_stable)
         .ok_or_else(|| format!("No builds are available for {project} {version}."))?;
 
     let download = pick_download(chosen)?;
-    let stable = chosen.channel.eq_ignore_ascii_case("STABLE");
+    let stable = chosen.is_stable();
 
     let (provider_version, minecraft_version) = if project == "velocity" {
         (format!("{version}-{}", chosen.id), "proxy".to_string())
@@ -146,6 +159,34 @@ mod tests {
         let families: Vec<&str> = parsed.versions.0.iter().map(|(f, _)| f.as_str()).collect();
         assert_eq!(families, vec!["1.21", "1.20"]);
         assert_eq!(parsed.versions.0[0].1, vec!["1.21.1", "1.21"]);
+    }
+
+    #[test]
+    fn a_recommended_build_counts_as_stable() {
+        // BUG-091
+        let builds = |channels: &[&str]| -> Vec<FillBuild> {
+            channels
+                .iter()
+                .enumerate()
+                .map(|(index, channel)| FillBuild {
+                    id: 100 - index as u64,
+                    channel: (*channel).to_string(),
+                    downloads: BTreeMap::new(),
+                })
+                .collect()
+        };
+        let picked = |channels: &[&str], want_stable: bool| {
+            let builds = builds(channels);
+            let build = pick_build(&builds, want_stable).unwrap();
+            (build.id, build.is_stable())
+        };
+
+        assert_eq!(picked(&["RECOMMENDED"], true), (100, true));
+        assert_eq!(picked(&["BETA", "RECOMMENDED", "STABLE"], true), (99, true));
+        assert_eq!(picked(&["STABLE", "RECOMMENDED"], true), (100, true));
+        assert_eq!(picked(&["RECOMMENDED", "BETA"], false), (99, false));
+        // Nothing stable yet: the newest build, marked for what it is.
+        assert_eq!(picked(&["BETA", "ALPHA"], true), (100, false));
     }
 
     #[test]

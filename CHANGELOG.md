@@ -38,8 +38,11 @@ updating, so write what a server owner notices, in plain words.
 - Backups include a world kept in a subfolder, such as a level-name of maps/survival.
 - Backups include the worlds a multi-world plugin keeps in subfolders, such as maps/arena. Folders that look like copies are left out, and the Backups tab names them.
 - The Datapacks tab follows the world set by a launch option such as --world.
+- Worlds kept outside the server folder show in the Worlds tab, and uploads and datapacks go there too.
+- Two launch options can have the same value, such as --universe worlds --world worlds.
 - Restoring a backup first saves everything it replaces, and uploaded worlds and datapacks land in the right folder.
 - Editing server.properties and velocity.toml no longer loses, blanks or invents settings.
 - Starting, stopping, sleeping and port conflicts behave more reliably.
+- Paper, Folia and Velocity builds marked as recommended count as stable.
 - The right Java is picked, and Forge and NeoForge start their newest installed version.
 - Update checks, downloads and firewall setup report problems instead of claiming success.

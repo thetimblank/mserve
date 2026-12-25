@@ -1,27 +1,35 @@
 //! Where a server keeps its worlds. `worlds_directory` is the one answer the
 //! world scan, uploads, toggles and deletes use; `level_directory` builds on it.
-//! Backups use `server_world_container`, which also reaches outside the server
-//! folder. `world_folders/subfolders.rs` finds worlds kept in subfolders.
+//! Backups use `server_world_container`, which tells a container apart from the
+//! server folder. `world_folders/subfolders.rs` finds worlds kept in subfolders.
 
 use super::super::RuntimeServerConfig;
 use super::mserve_config::normalize_provider_name;
 use super::proxy_config::yaml_scalar;
 use super::{get_runtime_config, read_property};
 use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 /// The folder that holds the server's world folders: the server folder itself,
-/// or the world container its launch flags or config set below it.
+/// or the world container its launch flags or config set, which can lie outside
+/// the server folder.
 pub(in crate::app) fn worlds_directory(directory: &Path) -> PathBuf {
-    directory.join(world_container(directory))
+    container_not_below(directory).unwrap_or_else(|| directory.join(world_container(directory)))
 }
 
 /// The folder of the server's main world, where the server loads datapacks
 /// from: the level the server really loads (see `level_name`) inside
 /// `worlds_directory`. `.` and `..` are resolved lexically, and a value that
-/// would leave the server folder (absolute, too many `..`) falls back to
-/// `world`, so item paths always stay under `directory`.
+/// would leave the server folder, or a container outside it, (absolute, too many
+/// `..`) falls back to `world`.
 pub(in crate::app) fn level_directory(directory: &Path) -> PathBuf {
+    if let Some(container) = container_not_below(directory) {
+        let level = path_inside(Path::new(&level_name(directory, directory)))
+            .filter(|level| !level.as_os_str().is_empty())
+            .unwrap_or_else(|| PathBuf::from("world"));
+        return container.join(level);
+    }
     let container = world_container(directory);
     let level = path_inside(&container.join(level_name(directory, directory)))
         .filter(|level| *level != container)
@@ -29,8 +37,15 @@ pub(in crate::app) fn level_directory(directory: &Path) -> PathBuf {
     directory.join(level)
 }
 
+/// The world container when it isn't given as a path below the server folder:
+/// one outside it, or an absolute one.
+fn container_not_below(directory: &Path) -> Option<PathBuf> {
+    server_world_container(directory, |file| directory.join(file))
+        .filter(|_| world_container(directory).as_os_str().is_empty())
+}
+
 /// The world container, relative to the server folder. Empty (the server folder
-/// itself) when none is set or it lies outside the server folder.
+/// itself) when none is set or `container_not_below` has it.
 fn world_container(directory: &Path) -> PathBuf {
     get_runtime_config(directory)
         .ok()
@@ -51,6 +66,32 @@ pub(in crate::app) fn server_world_container(
     let value = configured_container(&config, config_file)?;
     let container = without_dots(&directory.join(value));
     (container.is_absolute() && !is_same_folder(&container, directory)).then_some(container)
+}
+
+/// Fails when the world container can't be read, so worlds are never silently
+/// left out of a backup or restored into a folder that isn't really there. A
+/// container inside the server folder that doesn't exist yet is fine: it holds
+/// nothing, and the server or a restore creates it.
+pub(in crate::app) fn ensure_container_reachable(
+    directory: &Path,
+    container: &Path,
+) -> Result<(), String> {
+    let Err(err) = fs::read_dir(container) else {
+        return Ok(());
+    };
+    // A link whose target is gone (an unplugged drive) is not a new folder.
+    let is_broken_link = container
+        .ancestors()
+        .take_while(|path| *path != directory)
+        .any(|path| path.symlink_metadata().is_ok() && !path.exists());
+    if err.kind() == io::ErrorKind::NotFound && container.starts_with(directory) && !is_broken_link
+    {
+        return Ok(());
+    }
+    Err(format!(
+        "mserve can't open this server's world folder ({}). Reconnect its drive or fix the world container setting, then try again.",
+        container.display()
+    ))
 }
 
 /// The level name a launch flag sets, which overrides `level-name` in
