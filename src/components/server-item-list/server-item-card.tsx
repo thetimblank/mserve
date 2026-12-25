@@ -40,7 +40,7 @@ const getItemPath = (serverDirectory: string, itemType: ItemType, item: Item) =>
 };
 
 /**
- * A world in a subfolder (`level-name=maps/survival`) is listed by that path.
+ * A world in a subfolder (`maps/survival`) is listed by that path.
  * Moving it aside would lose where it belongs, so it can't be deactivated.
  */
 const isNestedWorld = (type: ItemType, item: Item) => type === 'world' && item.file.includes('/');
@@ -107,7 +107,10 @@ export const ServerItemCard: React.FC<ServerItemCardProps> = ({
 						{item.url}
 					</div>
 				)}
-				{isNestedWorld(type, item) && <p>In a subfolder (level-name), so it can't be deactivated.</p>}
+				{isNestedWorld(type, item) && <p>In a subfolder, so it can't be deactivated.</p>}
+				{item.notBackedUp && (
+					<p className='font-bold text-amber-600 dark:text-amber-400'>Not backed up</p>
+				)}
 			</CardDescription>
 		</CardHeader>
 		<CardContent className='flex gap-2'>

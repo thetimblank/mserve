@@ -8,12 +8,15 @@
 //! - its folder name is that of another world (backup plugins keep the name), so
 //!   the original can't be told from the copy: listed, not backed up;
 //! - the server keeps its worlds outside its own folder, where other servers may
-//!   keep theirs and a restore writes only the level: not backed up.
+//!   keep theirs and a restore writes only the level: not backed up. A folder
+//!   holding a server there is another server, and isn't looked into.
 //!
 //! Folders mserve or the server fill themselves, hidden folders, worlds (their
 //! dimensions aren't worlds) and links are never looked into.
 
-use super::{OWNED_FOLDERS, level_name, nested_level_folders, server_world_container, without_dots};
+use super::{
+    OWNED_FOLDERS, level_name, nested_level_folders, server_world_container, without_dots,
+};
 use crate::app::support::is_world_folder;
 use std::collections::HashMap;
 use std::fs;
@@ -55,10 +58,11 @@ pub(in crate::app) struct SubfolderWorlds {
 pub(in crate::app) fn subfolder_worlds(directory: &Path) -> SubfolderWorlds {
     let container = server_world_container(directory, |file| directory.join(file));
     let base = container.unwrap_or_else(|| directory.to_path_buf());
-    let outside = !base.starts_with(without_dots(directory));
+    let outside = !without_dots(&base).starts_with(without_dots(directory));
     let level = level_name(directory, directory);
     let mut search = Search {
         level_folders: nested_level_folders(&level),
+        outside,
         ..Search::default()
     };
     // Names that are taken already: the worlds directly here, and the level.
@@ -167,15 +171,20 @@ fn looks_like_copy(name: &str) -> bool {
     if name.contains("backup") || name.contains("archive") {
         return true;
     }
-    let word = name
-        .split(|c: char| !c.is_alphabetic())
-        .any(|word| {
-            matches!(
-                word,
-                "bak" | "bkp" | "old" | "copy" | "copies" | "trash" | "recycle" | "snapshot"
-                    | "snapshots"
-            )
-        });
+    let word = name.split(|c: char| !c.is_alphabetic()).any(|word| {
+        matches!(
+            word,
+            "bak"
+                | "bkp"
+                | "old"
+                | "copy"
+                | "copies"
+                | "trash"
+                | "recycle"
+                | "snapshot"
+                | "snapshots"
+        )
+    });
     word || holds_date(&name)
 }
 
@@ -206,6 +215,8 @@ fn holds_a_server(folder: &Path) -> bool {
 struct Search {
     /// The level's own folders, which are backed up whatever they are named.
     level_folders: Vec<PathBuf>,
+    /// The world folder lies outside the server folder.
+    outside: bool,
     worlds: Vec<PathBuf>,
     copies: Vec<PathBuf>,
     folders_read: usize,
@@ -220,14 +231,17 @@ impl Search {
             self.gave_up = true;
             return;
         }
+        // Outside the server folder, a folder with a server in it isn't ours.
+        if self.outside && holds_a_server(folder) {
+            return;
+        }
         self.folders_read += 1;
         let name = relative
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let copy = copy.or_else(|| {
-            (looks_like_copy(&name) || holds_a_server(folder)).then_some(relative)
-        });
+        let copy =
+            copy.or_else(|| (looks_like_copy(&name) || holds_a_server(folder)).then_some(relative));
         for entry in folders_in(folder) {
             // One world is enough to name an archive.
             if copy.is_some_and(|copy| self.copies.iter().any(|known| known == copy)) {

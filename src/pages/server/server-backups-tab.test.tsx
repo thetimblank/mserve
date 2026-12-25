@@ -90,3 +90,30 @@ describe('ServerBackupsTab empty state', () => {
 		expect(screen.getByRole('button', { name: 'Backup settings' })).toBeInTheDocument();
 	});
 });
+
+describe('ServerBackupsTab worlds left out', () => {
+	const unbackedWorlds = { folders: ['backups/', 'saves/monday/world'], incomplete: false };
+
+	it('names what a backup of the worlds leaves out', () => {
+		renderTab(makeServer({ backup_scope: ['worlds'], unbackedWorlds }));
+
+		expect(screen.getByText('Some worlds are not backed up')).toBeInTheDocument();
+		expect(screen.getByText('backups/, saves/monday/world')).toBeInTheDocument();
+		expect(screen.queryByText(/too many folders/)).not.toBeInTheDocument();
+	});
+
+	it('shortens a long list and says when the search gave up', () => {
+		const folders = Array.from({ length: 11 }, (_, index) => `copies/${index}`);
+		renderTab(makeServer({ backup_scope: ['worlds'], unbackedWorlds: { folders, incomplete: true } }));
+
+		expect(screen.getByText(/and 3 more$/)).toBeInTheDocument();
+		expect(screen.getByText(/too many folders/)).toBeInTheDocument();
+	});
+
+	it('says nothing when worlds are not backed up at all, or none are left out', () => {
+		renderTab(makeServer({ backup_scope: ['configs'], unbackedWorlds }));
+		renderTab(makeServer({ backup_scope: ['worlds'], unbackedWorlds: { folders: [], incomplete: false } }));
+
+		expect(screen.queryByText('Some worlds are not backed up')).not.toBeInTheDocument();
+	});
+});

@@ -278,6 +278,62 @@ mod tests {
     }
 
     #[test]
+    fn datapack_roots_follow_the_level_a_launch_flag_names() {
+        let root = |provider: &str, flags: &[&str]| {
+            let dir = tempfile::tempdir().unwrap();
+            write_server(dir.path(), provider, "1.21.4", flags);
+            write_level_name(dir.path(), "survival");
+            let datapacks = item_roots(dir.path(), "datapack").unwrap().0;
+            datapacks
+                .strip_prefix(dir.path())
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/")
+        };
+
+        assert_eq!(root("paper", &["--world", "lobby"]), "lobby/datapacks");
+        assert_eq!(root("paper", &["-w", "maps/hub"]), "maps/hub/datapacks");
+        assert_eq!(root("purpur", &["--level-name=hub"]), "hub/datapacks");
+        assert_eq!(root("vanilla", &["--world", "lobby"]), "lobby/datapacks");
+        // Vanilla knows no `-w`, and a flag can't lead out of the server folder.
+        assert_eq!(root("vanilla", &["-w", "lobby"]), "survival/datapacks");
+        assert_eq!(root("paper", &["--world", "../other"]), "world/datapacks");
+        assert_eq!(
+            root("paper", &["--universe", "worlds", "--world", "lobby"]),
+            "worlds/lobby/datapacks"
+        );
+    }
+
+    #[test]
+    fn a_world_in_a_subfolder_is_kept_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["maps/arena", "saves/arena_two", "lobby"] {
+            fs::create_dir_all(dir.path().join(folder)).unwrap();
+            fs::write(dir.path().join(folder).join("level.dat"), "nbt").unwrap();
+        }
+        let toggle = |file: &str| {
+            toggle_item_activation(ToggleItemPayload {
+                directory: dir.path().to_string_lossy().to_string(),
+                item_type: "world".to_string(),
+                file: file.to_string(),
+                activate: false,
+            })
+        };
+
+        let error = toggle("maps/arena").unwrap_err();
+        assert!(error.contains("in a subfolder"), "{error}");
+        assert!(!error.contains("level-name"), "{error}");
+        assert_eq!(
+            nested_world_folder(dir.path(), "world", "maps/arena"),
+            Some(dir.path().join("maps").join("arena"))
+        );
+        // Only worlds the scan lists, never any path the frontend names.
+        for file in ["maps/nothing", "maps/../lobby", "../elsewhere/world"] {
+            assert_eq!(nested_world_folder(dir.path(), "world", file), None);
+        }
+    }
+
+    #[test]
     fn a_level_name_outside_the_server_folder_falls_back_to_world() {
         let dir = tempfile::tempdir().unwrap();
         for value in ["../elsewhere", "survival/../../elsewhere", "/abs/world"] {

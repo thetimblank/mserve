@@ -42,7 +42,12 @@ fn round_trip(root: &Path, base: &Path, prefix: &str) {
     assert!(!base.join("arena").exists());
 
     restore(root, &snapshot);
-    for name in ["world", "maps/arena", "minigames/maps/bedwars", "maps/lobby"] {
+    for name in [
+        "world",
+        "maps/arena",
+        "minigames/maps/bedwars",
+        "maps/lobby",
+    ] {
         assert_eq!(level(&base.join(name)), "now", "{name}");
     }
     assert_eq!(read(&base.join("maps/arena/newer.txt")), "x");

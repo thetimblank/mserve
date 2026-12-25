@@ -33,6 +33,16 @@ export type ServerContentItem = {
 	addedAt?: number;
 	/** Where the item is on disk, sent by the scan for worlds and datapacks (the server's config decides their folder). */
 	path?: string;
+	/** A world in a subfolder that backups leave out. */
+	notBackedUp?: boolean;
+};
+
+/** Worlds in subfolders that a backup of the worlds leaves out. */
+export type UnbackedWorlds = {
+	/** Worlds, and folders ending in `/` that look like copies and hold some. */
+	folders: string[];
+	/** The search gave up early, so there may be more. */
+	incomplete: boolean;
 };
 
 export interface Server extends MserveJsonProps {
@@ -57,6 +67,8 @@ export interface Server extends MserveJsonProps {
 	worlds: Omit<ServerContentItem, 'url' | 'source'>[];
 	plugins: ServerContentItem[];
 	mods: ServerContentItem[];
+	/** From the content scan, like the lists above. */
+	unbackedWorlds?: UnbackedWorlds;
 	stats: MserveStats;
 	/**
 	 * mserve.json `whitelist_join_prompt`: what the players panel does when a
@@ -244,6 +256,7 @@ export const normalizeServer = (server: Server): Server => {
 		worlds: toUniqueToggleFileList(server.worlds),
 		plugins: toUniqueToggleFileList(server.plugins),
 		mods: toUniqueToggleFileList(server.mods),
+		unbackedWorlds: server.unbackedWorlds,
 		// Stats are live, UI-only runtime state — shaped/defaulted here.
 		stats: {
 			online,
