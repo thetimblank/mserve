@@ -352,7 +352,7 @@ export const useServerRuntime = ({
 			// Backend auto-restart (with crash-loop guarding) lives in the Rust
 			// supervisor, so it keeps working with the app window closed. The page
 			// only reflects the resulting state and recovers boot failures.
-			if (state === 'crashed' || hasFlaggedBootFailure(runtimeRef.current.recovery)) {
+			if (state === 'crashed' || hasFlaggedBootFailure(runtimeRef.current.recovery, event.payload)) {
 				void handleCrash(exitCode, stderrTail ?? []);
 				return;
 			}

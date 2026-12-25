@@ -459,3 +459,58 @@ describe('useServerRuntime — boot crash during the startup Java scan', () => {
 		expect(spies.setServerStatus).toHaveBeenLastCalledWith('srv-1', 'starting');
 	});
 });
+
+describe('useServerRuntime — stopping a server that is still starting (BUG-085)', () => {
+	const exitEvent = (state: string, stopRequested: boolean, exitCode: number | null) => ({
+		directory: DIR,
+		state,
+		pid: null,
+		startedAt: null,
+		exitCode,
+		stderrTail: [],
+		stopRequested,
+	});
+
+	/** A start whose jar rejects `--nogui` but keeps running for a moment. */
+	const startWithFlaggedError = async () => {
+		mockInvoke('get_server_start_command', () => 'java -jar server.jar --nogui');
+		mockInvoke('start_server', () => undefined);
+		mockInvoke('stop_server', () => undefined);
+		mockInvoke('force_kill_server', () => 'Server process was force killed.');
+		mockInvoke('set_server_custom_flags', () => undefined);
+		mockInvoke('scan_server_contents', () => ({ plugins: [], worlds: [], datapacks: [], backups: [] }));
+		const view = renderRuntime(makeServer());
+		await waitFor(() => expect(invokeMock).toHaveBeenCalled());
+		await act(async () => {
+			await view.result.current.handleStart();
+		});
+		await act(async () => {
+			emitTauriEvent('server-output', { directory: DIR, stream: 'stderr', line: 'Unrecognized option: --nogui' });
+		});
+		invokeMock.mockClear();
+		return view;
+	};
+
+	it.each(['handleStop', 'handleForceKill'] as const)('%s ends offline with no new start', async (action) => {
+		const { result, spies } = await startWithFlaggedError();
+		await act(async () => {
+			await result.current[action]();
+		});
+		await act(async () => {
+			emitTauriEvent('server-runtime-state', exitEvent('stopping', true, null));
+			emitTauriEvent('server-runtime-state', exitEvent('offline', true, 0));
+		});
+
+		expect(invokeMock).not.toHaveBeenCalledWith('set_server_custom_flags', expect.anything());
+		expect(invokeMock).not.toHaveBeenCalledWith('start_server', expect.anything());
+		expect(spies.setServerStatus).toHaveBeenLastCalledWith('srv-1', 'offline');
+	});
+
+	it('still recovers a boot that failed by itself with exit code 0', async () => {
+		await startWithFlaggedError();
+		await act(async () => {
+			emitTauriEvent('server-runtime-state', exitEvent('offline', false, 0));
+		});
+		await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('start_server', expect.anything()));
+	});
+});

@@ -37,7 +37,7 @@ The twelve backend → frontend events and where they're consumed:
 
 | Event | Payload (camelCase) | Primary consumer |
 | --- | --- | --- |
-| `server-runtime-state` | `{ directory, state, pid, startedAt, exitCode, stderrTail, serverPort }` | `components/server-runtime-monitor.tsx`, `pages/server/hooks/use-server-runtime.ts` |
+| `server-runtime-state` | `{ directory, state, pid, startedAt, exitCode, stderrTail, serverPort, stopRequested }` | `components/server-runtime-monitor.tsx`, `pages/server/hooks/use-server-runtime.ts` |
 | `server-telemetry` | `{ directory, sample }` | `server-runtime-monitor.tsx`, `use-server-runtime-feeds.ts` |
 | `server-output` | `{ directory, stream, line }` (`stream`: `stdout`/`stderr`/`system`) | `server-runtime-monitor.tsx`, `use-server-runtime-feeds.ts` |
 | `java-download-progress` | `{ majorVersion, downloadedBytes, totalBytes, progress, done }` | `data/java-download.tsx` |
