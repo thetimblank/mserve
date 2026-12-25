@@ -50,16 +50,29 @@ jobs:
                 exit 1
               fi
 
+         # The release body is this version's CHANGELOG.md section, and latest.json ships
+         # it as the notes. No section fails here, before anything is created or built.
+         - name: Write the release notes from CHANGELOG.md
+           shell: bash
+           run: node scripts/release/release-notes.mjs '${{ github.ref_name }}' release-notes.md
+
          - name: Create the draft release
            shell: bash
            run: |
               set -euo pipefail
               tag='${{ github.ref_name }}'
-              if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-                echo "Release $tag already exists (a re-run), so its assets will be replaced."
+              if draft=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2> /dev/null); then
+                # Replacing a live release's installers would break updates until the
+                # run finished, or for good if it failed halfway.
+                if [ "$draft" != "true" ]; then
+                  echo "Release $tag is already published. Release a new version instead." >&2
+                  exit 1
+                fi
+                echo "Draft release $tag already exists (a re-run), so its assets will be replaced."
+                gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
               else
                 gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-                  --title "$tag" --generate-notes
+                  --title "$tag" --notes-file release-notes.md
               fi
 
    build:

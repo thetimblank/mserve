@@ -1,0 +1,34 @@
+# Changelog
+
+One section per version, newest first, with simple bullets under New, Improved and
+Fixed. A version's section is its GitHub release notes and what mserve shows after
+updating, so write what a server owner notices, in plain words.
+
+## 3.8.0
+
+### New
+
+- Toybox tab: change the time, weather and game rules, act on players, and set off fun events. Pin your favorites to the Overview.
+- Announcements, countdown timers, scheduled actions and your own custom buttons, which keep running with the server's page closed.
+- Seamless wake (optional, for Paper, Purpur and Folia): a player who joins a sleeping server waits on the loading screen, then lands in the world.
+- Proxies have a Network tab showing the servers behind them.
+- Ban a player's IP address, and get asked to whitelist someone who tried to join.
+- MSERVE checks for updates on its own and shows you what changed.
+
+### Improved
+
+- Settings and config files save as you change them. Changes made while a server runs are saved for its next start.
+- A server list message editor for every server type, with a closer preview, plus its own message while a server sleeps.
+- Add operators, whitelisted and banned players by name.
+- Auto RAM learns how much memory each server really needs.
+- The new server wizard asks how friends will connect, and no longer downloads the same jar twice.
+- Choose where exported worlds go, and turn off MSERVE's use of RCON per server.
+- Smoother status animations, clearer Java choices and a safer RAM slider.
+
+### Fixed
+
+- Restoring a backup first saves everything it replaces, and uploaded worlds and datapacks land in the right folder.
+- Editing server.properties and velocity.toml no longer loses, blanks or invents settings.
+- Starting, stopping, sleeping and port conflicts behave more reliably.
+- The right Java is picked, and Forge and NeoForge start their newest installed version.
+- Update checks, downloads and firewall setup report problems instead of claiming success.
