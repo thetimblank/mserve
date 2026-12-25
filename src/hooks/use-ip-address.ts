@@ -1,7 +1,8 @@
 import * as React from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { PUBLIC_IP_LOOKUP_STORAGE_KEY, readStoredJson, writeStoredString } from '@/lib/local-storage';
 
-/** `null` while loading, `false` when the lookup failed. */
+/** `null` while loading, `false` when the lookup failed or is turned off. */
 export type IpAddressValue = string | null | false;
 
 type IpCommand = 'get_public_ip' | 'get_local_ip' | 'get_default_gateway';
@@ -9,7 +10,18 @@ type IpCommand = 'get_public_ip' | 'get_local_ip' | 'get_default_gateway';
 // One successful lookup per app session; a failure is retried on the next mount.
 const pending = new Map<IpCommand, Promise<string | false>>();
 
-const loadIpAddress = (command: IpCommand) => {
+/** Settings > Data & storage. Off means the lookup's website is never contacted. */
+export const isPublicIpLookupEnabled = (): boolean => readStoredJson(PUBLIC_IP_LOOKUP_STORAGE_KEY) !== false;
+
+export const setPublicIpLookupEnabled = (enabled: boolean): void =>
+	writeStoredString(PUBLIC_IP_LOOKUP_STORAGE_KEY, JSON.stringify(enabled));
+
+/** What to show in place of a public IP that is `false`. */
+export const missingPublicIpText = () => (isPublicIpLookupEnabled() ? 'Unavailable' : 'Turned off in Settings');
+
+const loadIpAddress = (command: IpCommand): Promise<string | false> => {
+	// Checked first, so an address found earlier in the session isn't shown either.
+	if (command === 'get_public_ip' && !isPublicIpLookupEnabled()) return Promise.resolve(false);
 	let lookup = pending.get(command);
 	if (!lookup) {
 		lookup = invoke<string>(command)

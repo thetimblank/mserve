@@ -1,5 +1,6 @@
 import React from 'react';
 import { m } from 'motion/react';
+import { Link } from 'react-router-dom';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { Bug, Check, Copy, Lightbulb, MessageCircle, Send } from 'lucide-react';
 import { toast } from 'sonner';
@@ -238,8 +239,11 @@ const Feedback: React.FC = () => {
 								</div>
 								<p className='text-xs text-muted-foreground'>
 									{isReportingAvailable
-										? `Reports go privately to the developer through Sentry. Attached: what you typed above (your email only if you enter one), your app version (${APP_VERSION}) and your platform (${PLATFORM}). Home folder names in your text are replaced with ~.`
-										: `This build of mserve can't send reports from inside the app. The copied report holds your text, your app version (${APP_VERSION}) and your platform (${PLATFORM}). Other Discord members can read what you post there.`}
+										? `Reports go privately to the developer through Sentry. Attached: what you typed above (your email only if you enter one), your app version (${APP_VERSION}) and your platform (${PLATFORM}). Home folder names mserve recognizes in your text are replaced with ~.`
+										: `This build of mserve can't send reports from inside the app. The copied report holds your text, your app version (${APP_VERSION}) and your platform (${PLATFORM}). Other Discord members can read what you post there.`}{' '}
+									<Link to='/settings#privacy' className='text-foreground underline underline-offset-4'>
+										Privacy Policy
+									</Link>
 								</p>
 							</CardContent>
 						</Card>

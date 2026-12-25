@@ -50,6 +50,13 @@ can't be fixed for people who already have the build. Check it with:
 node scripts/release/release-notes.mjs vX.Y.Z notes.md   # then delete notes.md
 ```
 
+Then bring the third-party license list up to date (Settings shows it), and commit it
+if it changed:
+
+```bash
+npm ci && node scripts/third-party-licenses.mjs
+```
+
 ## 4. Build
 
 ```bash
