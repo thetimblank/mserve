@@ -39,9 +39,13 @@ use tauri::Emitter;
 
 type Processes = Arc<Mutex<HashMap<String, ServerRuntime>>>;
 
-/// Per-connection I/O timeout — a client that stalls mid-handshake shouldn't wedge
-/// the (single-threaded) accept loop.
+/// How long a client gets, in all, to send its handshake and status request, and
+/// then its ping. Also the limit for each write.
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(3);
+/// Most clients served at once; any beyond that are dropped.
+const MAX_CONNECTIONS: usize = 32;
+/// Largest ping we echo (it is 9 bytes).
+const MAX_PING: usize = 64;
 /// Idle sleep between non-blocking accept polls.
 const ACCEPT_POLL: Duration = Duration::from_millis(150);
 /// How often to persist a "sleeping" telemetry sample while the listener holds
@@ -213,52 +217,70 @@ fn run_accept_loop(
     let params = Arc::new(params);
     // Set by the first join. The start it kicks off keeps this listener (and the
     // port) until it is ready to spawn Java; later joins only get the kick.
-    let mut waking = false;
+    let waking = Arc::new(AtomicBool::new(false));
 
-    loop {
-        if shutdown.load(Ordering::Relaxed) {
-            return;
-        }
-        // Exit once nothing can signal us any more (the runtime that held our
-        // flag was removed or replaced without it): belt and braces against a
-        // leaked thread squatting on the port.
-        if listener_orphaned(shutdown) {
-            return;
-        }
-
-        if !waking && last_sample.elapsed() >= SLEEP_SAMPLE_INTERVAL {
-            record_sleeping_sample(&params.server_id);
+    let tick_params = params.clone();
+    let tick_waking = waking.clone();
+    let tick = move || {
+        if !tick_waking.load(Ordering::Relaxed) && last_sample.elapsed() >= SLEEP_SAMPLE_INTERVAL {
+            record_sleeping_sample(&tick_params.server_id);
             last_sample = Instant::now();
         }
+    };
+    accept_clients(listener, shutdown, tick, move |stream, closing| {
+        let status = StatusInfo {
+            motd: &params.motd,
+            favicon: params.favicon.as_deref(),
+        };
+        handle_connection(stream, status, &kick_message, closing, || {
+            if waking.swap(true, Ordering::Relaxed) {
+                return;
+            }
+            // A start the user (or another wake) began already holds our flag
+            // and will let go of the port itself.
+            if still_sleeping(&processes, &params.key, params.generation) {
+                let (processes, app, params) = (processes.clone(), app.clone(), params.clone());
+                std::thread::spawn(move || wake_server(&processes, &app, &params));
+            }
+        });
+    });
+}
 
-        match listener.accept() {
-            Ok((stream, _addr)) => {
-                let status = StatusInfo {
-                    motd: &params.motd,
-                    favicon: params.favicon.as_deref(),
-                };
-                handle_connection(stream, status, &kick_message, shutdown, || {
-                    if waking {
-                        return;
-                    }
-                    waking = true;
-                    // A start the user (or another wake) began already holds our
-                    // flag and will let go of the port itself.
-                    if still_sleeping(&processes, &params.key, params.generation) {
-                        let (processes, app, params) =
-                            (processes.clone(), app.clone(), params.clone());
-                        std::thread::spawn(move || wake_server(&processes, &app, &params));
-                    }
-                })
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(ACCEPT_POLL);
-            }
-            Err(_) => {
-                std::thread::sleep(ACCEPT_POLL);
-            }
+/// Accepts until `shutdown` is set, or nothing can set it any more. Each client
+/// is served on its own thread, so a slow one holds up neither the next client
+/// nor a start that wants the port back. `serve` gets a flag that is set once
+/// accepting has stopped. `tick` runs on every pass.
+fn accept_clients(
+    listener: &TcpListener,
+    shutdown: &Arc<AtomicBool>,
+    mut tick: impl FnMut(),
+    serve: impl Fn(TcpStream, &AtomicBool) + Send + Sync + 'static,
+) {
+    let serve = Arc::new(serve);
+    let closing = Arc::new(AtomicBool::new(false));
+    // Every client's thread holds a clone, so the count is the clients served.
+    let slot = Arc::new(());
+
+    // Exit once nothing can signal us any more (the runtime that held our flag
+    // was removed or replaced without it): belt and braces against a leaked
+    // thread squatting on the port.
+    while !shutdown.load(Ordering::Relaxed) && !listener_orphaned(shutdown) {
+        tick();
+        let Ok((stream, _addr)) = listener.accept() else {
+            std::thread::sleep(ACCEPT_POLL);
+            continue;
+        };
+        if Arc::strong_count(&slot) > MAX_CONNECTIONS {
+            continue;
         }
+        let (serve, closing, slot) = (serve.clone(), closing.clone(), slot.clone());
+        // A thread that can't be spawned drops the client.
+        let _ = std::thread::Builder::new().spawn(move || {
+            serve(stream, &closing);
+            drop(slot);
+        });
     }
+    closing.store(true, Ordering::Relaxed);
 }
 
 /// True when this thread holds the only reference to its shutdown flag, so no
@@ -302,8 +324,7 @@ struct StatusInfo<'a> {
 
 /// Serves one client: a status ping gets the sleeping MOTD (and favicon); a
 /// login (or transfer) attempt calls `on_join`, then gets kicked with
-/// `kick_message`. Once `shutdown` is set, the kick stops waiting for the client
-/// so the listener can free the port.
+/// `kick_message`. Once `shutdown` is set, the kick stops waiting for the client.
 fn handle_connection(
     mut stream: TcpStream,
     status: StatusInfo<'_>,
@@ -312,29 +333,75 @@ fn handle_connection(
     on_join: impl FnOnce(),
 ) {
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(CONNECTION_TIMEOUT));
     let _ = stream.set_write_timeout(Some(CONNECTION_TIMEOUT));
 
-    let Ok(handshake) = read_handshake(&mut stream) else {
+    // A pre-1.7 ping reads as a frame that never completes, so the deadline ends it.
+    let mut reader = Deadline::new(&stream, CONNECTION_TIMEOUT);
+    let Ok(handshake) = read_handshake(&mut reader) else {
         return;
     };
 
     match handshake.next_state {
-        // Status: answer the ping so the server list shows the sleeping MOTD.
-        1 => {
-            let json =
-                build_status_response_json(status.motd, handshake.protocol_version, status.favicon);
-            if stream.write_all(&build_status_packet(&json)).is_ok() {
-                let _ = stream.flush();
-                // Best-effort pong so the client shows a latency instead of "?".
-                echo_ping(&mut stream);
-            }
-        }
+        1 => serve_status(&stream, reader, status, handshake.protocol_version),
         // Login (2) or transfer (3): wake first, so the kick's waits don't delay it.
-        _ => {
+        2 | 3 => {
             on_join();
             kick_gracefully(&mut stream, kick_message, shutdown);
         }
+        _ => {}
+    }
+}
+
+/// Answers the Status Request with one status response, then the Ping with its
+/// own payload so the client shows a latency. A client may leave after the first.
+fn serve_status(
+    mut stream: &TcpStream,
+    mut reader: Deadline<'_>,
+    status: StatusInfo<'_>,
+    protocol_version: i32,
+) {
+    // The status request: [len=1][id=0x00].
+    if !matches!(read_packet(&mut reader, 1), Ok(body) if body == [0x00]) {
+        return;
+    }
+    let json = build_status_response_json(status.motd, protocol_version, status.favicon);
+    if stream.write_all(&build_status_packet(&json)).is_err() {
+        return;
+    }
+    // The ping ([id=0x01][long]) comes back as the pong.
+    let mut reader = Deadline::new(stream, CONNECTION_TIMEOUT);
+    if let Ok(body) = read_packet(&mut reader, MAX_PING)
+        && body.first() == Some(&0x01)
+    {
+        let _ = stream.write_all(&with_packet_length(&body));
+    }
+}
+
+/// Reads that all share one deadline, so a client that trickles bytes can't stay
+/// connected for good (a socket's read timeout restarts with every read).
+struct Deadline<'a> {
+    stream: &'a TcpStream,
+    until: Instant,
+}
+
+impl<'a> Deadline<'a> {
+    fn new(stream: &'a TcpStream, timeout: Duration) -> Self {
+        Self {
+            stream,
+            until: Instant::now() + timeout,
+        }
+    }
+}
+
+impl Read for Deadline<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let remaining = self.until.saturating_duration_since(Instant::now());
+        // A zero read timeout is an error in std, not "return at once".
+        if remaining.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(remaining))?;
+        self.stream.read(buffer)
     }
 }
 
@@ -351,8 +418,10 @@ fn handle_connection(
 /// No linger option is set: our close is the default graceful one on both OSes.
 /// With `shutdown` set the waits are skipped: the FIN goes out at once.
 fn kick_gracefully(stream: &mut TcpStream, message: &str, shutdown: &AtomicBool) {
-    let _ = stream.set_read_timeout(Some(LOGIN_START_TIMEOUT));
-    let _ = skip_packet(stream, MAX_LOGIN_START);
+    let _ = read_packet(
+        &mut Deadline::new(stream, LOGIN_START_TIMEOUT),
+        MAX_LOGIN_START,
+    );
     if stream
         .write_all(&build_login_disconnect_packet(message))
         .is_err()
@@ -367,15 +436,18 @@ fn kick_gracefully(stream: &mut TcpStream, message: &str, shutdown: &AtomicBool)
     wait_for_client_close(stream, AFTER_SHUTDOWN_WAIT, shutdown);
 }
 
-/// Reads one length-prefixed packet of at most `max_len` bytes and drops it.
-fn skip_packet(stream: &mut TcpStream, max_len: usize) -> Result<(), String> {
+/// Reads one length-prefixed packet of at most `max_len` bytes.
+fn read_packet(stream: &mut impl Read, max_len: usize) -> Result<Vec<u8>, String> {
     let length = read_varint_from_stream(stream)?;
     let length = usize::try_from(length).map_err(|_| "Invalid packet length.".to_string())?;
     if length == 0 || length > max_len {
         return Err("Unexpected packet size.".to_string());
     }
     let mut body = vec![0_u8; length];
-    stream.read_exact(&mut body).map_err(|err| err.to_string())
+    stream
+        .read_exact(&mut body)
+        .map_err(|err| err.to_string())?;
+    Ok(body)
 }
 
 /// Reads (and drops) whatever the client still sends until it closes its end.
@@ -416,25 +488,6 @@ fn wait_for_client_close(stream: &mut TcpStream, timeout: Duration, shutdown: &A
                 ) => {}
             Err(_) => return false,
         }
-    }
-}
-
-/// Reads a client Ping packet and echoes it back verbatim as the Pong.
-fn echo_ping(stream: &mut TcpStream) {
-    let Ok(length) = read_varint_from_stream(stream) else {
-        return;
-    };
-    let Ok(length) = usize::try_from(length) else {
-        return;
-    };
-    if length == 0 || length > 64 {
-        return;
-    }
-    let mut body = vec![0_u8; length];
-    if stream.read_exact(&mut body).is_ok() {
-        // Re-frame the same [id=0x01][payload] body as the response.
-        let _ = stream.write_all(&with_packet_length(&body));
-        let _ = stream.flush();
     }
 }
 
@@ -669,6 +722,173 @@ mod tests {
         assert_eq!(params.favicon, None);
         // A config without a MOTD falls back to the default one.
         assert_eq!(params.motd, DEFAULT_SLEEP_MOTD);
+    }
+
+    /// The server list's opening: handshake plus `next_state`, framed.
+    fn handshake(port: u16, next_state: i32) -> Vec<u8> {
+        use crate::app::support::mc_protocol::encode_varint;
+        let mut body = vec![0x00];
+        body.extend(encode_varint(767));
+        body.push(9);
+        body.extend(b"localhost");
+        body.extend(port.to_be_bytes());
+        body.extend(encode_varint(next_state));
+        with_packet_length(&body)
+    }
+
+    /// The next packet's body, or `None` once the server closed cleanly.
+    fn next_packet(stream: &mut TcpStream) -> Option<Vec<u8>> {
+        let mut first = [0_u8; 1];
+        match stream.peek(&mut first) {
+            Ok(0) => return None,
+            Ok(_) => {}
+            Err(err) => panic!("no packet and no clean close: {err}"),
+        }
+        let length = read_varint_from_stream(stream).unwrap() as usize;
+        let mut body = vec![0_u8; length];
+        stream.read_exact(&mut body).unwrap();
+        Some(body)
+    }
+
+    fn client(address: SocketAddr) -> TcpStream {
+        let stream = TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        stream.set_nodelay(true).unwrap();
+        stream
+    }
+
+    /// A Ping packet's body: id 0x01 and an 8-byte payload.
+    fn ping_body() -> Vec<u8> {
+        let mut body = vec![0x01];
+        body.extend(0x0123_4567_89AB_CDEF_i64.to_be_bytes());
+        body
+    }
+
+    /// BUG-105: the Status Request was never read, so it was echoed back as a
+    /// second, empty status response and the Ping went unanswered.
+    #[test]
+    fn a_status_ping_gets_one_response_then_its_own_pong_and_a_clean_close() {
+        let (address, server) = serve_one("kick", false);
+        let mut stream = client(address);
+        let mut opening = handshake(address.port(), 1);
+        opening.extend(with_packet_length(&[0x00]));
+        stream.write_all(&opening).unwrap();
+        let status = next_packet(&mut stream).expect("a status response");
+        assert_eq!(status[0], 0x00);
+        stream.write_all(&with_packet_length(&ping_body())).unwrap();
+        assert_eq!(next_packet(&mut stream), Some(ping_body()));
+        assert_eq!(next_packet(&mut stream), None);
+        assert!(!server.join().unwrap().0);
+    }
+
+    #[test]
+    fn a_status_ping_split_into_single_bytes_is_answered() {
+        let (address, server) = serve_one("kick", false);
+        let mut stream = client(address);
+        let mut opening = handshake(address.port(), 1);
+        opening.extend(with_packet_length(&[0x00]));
+        for byte in opening {
+            stream.write_all(&[byte]).unwrap();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(next_packet(&mut stream).unwrap()[0], 0x00);
+        for byte in with_packet_length(&ping_body()) {
+            stream.write_all(&[byte]).unwrap();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(next_packet(&mut stream), Some(ping_body()));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_client_that_skips_the_ping_gets_the_status_and_is_let_go() {
+        let (address, server) = serve_one("kick", false);
+        let mut stream = client(address);
+        let mut opening = handshake(address.port(), 1);
+        opening.extend(with_packet_length(&[0x00]));
+        stream.write_all(&opening).unwrap();
+        stream.shutdown(Shutdown::Write).unwrap();
+        assert_eq!(next_packet(&mut stream).unwrap()[0], 0x00);
+        assert_eq!(next_packet(&mut stream), None);
+        assert!(server.join().unwrap().1 < CONNECTION_TIMEOUT);
+    }
+
+    #[test]
+    fn only_a_login_or_transfer_wakes_the_server() {
+        // A pre-1.7 ping, an unknown intent and plain junk.
+        let legacy = vec![0xFE, 0x01, 0xFA, 0x00, 0x0B, 0x00, b'M'];
+        for bytes in [
+            legacy,
+            handshake(25565, 7),
+            b"GET / HTTP/1.1\r\n\r\n".to_vec(),
+        ] {
+            let (address, server) = serve_one("kick", false);
+            let mut stream = client(address);
+            stream.write_all(&bytes).unwrap();
+            stream.shutdown(Shutdown::Write).unwrap();
+            let (joined, elapsed) = server.join().unwrap();
+            assert!(!joined, "{bytes:?}");
+            assert!(elapsed < CONNECTION_TIMEOUT, "{bytes:?}: {elapsed:?}");
+        }
+    }
+
+    #[test]
+    fn a_client_trickling_bytes_is_dropped_at_the_deadline() {
+        let (address, server) = serve_one("kick", false);
+        let mut stream = client(address);
+        // A 200 byte handshake at one byte per 200 ms would take 40 s.
+        std::thread::spawn(move || {
+            let mut byte = 200_u8;
+            while stream
+                .write_all(&[byte, 1][..1 + usize::from(byte == 200)])
+                .is_ok()
+            {
+                byte = 0;
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        });
+        let (joined, elapsed) = server.join().unwrap();
+        assert!(!joined);
+        assert!(
+            elapsed < CONNECTION_TIMEOUT + Duration::from_secs(2),
+            "took {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn a_silent_client_holds_up_neither_the_next_ping_nor_the_shutdown() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let flag = shutdown.clone();
+        let accepting = std::thread::spawn(move || {
+            accept_clients(
+                &listener,
+                &flag,
+                || {},
+                |stream, closing| {
+                    let status = StatusInfo {
+                        motd: "Sleeping",
+                        favicon: None,
+                    };
+                    handle_connection(stream, status, "kick", closing, || {});
+                },
+            );
+        });
+
+        let _silent = client(address);
+        let started = Instant::now();
+        let mut stream = client(address);
+        let mut opening = handshake(address.port(), 1);
+        opening.extend(with_packet_length(&[0x00]));
+        stream.write_all(&opening).unwrap();
+        assert_eq!(next_packet(&mut stream).unwrap()[0], 0x00);
+        shutdown.store(true, Ordering::Relaxed);
+        accepting.join().unwrap();
+        assert!(started.elapsed() < CONNECTION_TIMEOUT);
     }
 
     #[test]

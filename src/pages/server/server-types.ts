@@ -93,6 +93,8 @@ export type ServerRuntimeStateEvent = {
 	stderrTail: string[];
 	/** The actual port the server is bound to (authoritative over local config). */
 	serverPort: number | null;
+	/** The run is ending because it was asked to (stop, force kill, restart). */
+	stopRequested: boolean;
 };
 
 /** Payload of the `server-telemetry` event. */

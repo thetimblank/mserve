@@ -266,6 +266,9 @@ pub(super) struct ServerRuntimeStateEvent {
     /// can keep its view of the address current (e.g. when we reassigned a
     /// conflicting port before spawn).
     pub(super) server_port: Option<u16>,
+    /// The run is ending because it was asked to (Stop, Force Kill, Restart or
+    /// a console stop), so it isn't a failed boot to recover from.
+    pub(super) stop_requested: bool,
 }
 
 /// Emitted on each telemetry sample for a running server.
