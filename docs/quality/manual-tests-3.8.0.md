@@ -88,7 +88,20 @@ pack with 50 or more mods. Join with the same pack.
 
 ## 5. Velocity with two Papers
 
-Written once the new Network tab is finished, so the steps match what it shows.
+The Network tab has never been run with a real proxy, so this is the most important list
+after the upgrade. Create a Velocity server, a Paper server called `Lobby` and one called
+`Survival`. Start both Papers once and stop them. Note their ports.
+
+1. [ ] Open Velocity's Network tab and press "Set up network". Add Lobby, then Survival. Each dialog says what will change before you confirm.
+2. [ ] Press "Start all". All three come online. Join the address the tab shows: you land in Lobby with your own name and skin.
+3. [ ] Type `/server survival`. You move there. Type `/server` to see both names.
+4. [ ] Try to join Lobby directly on its own port. You can't get in.
+5. [ ] While everything runs, drag Survival above Lobby. "Pending" appears and you are told what to restart. Restart it and join again: you land in Survival.
+6. [ ] Untick "In try list" for Survival, restart the proxy and join: you land in Lobby. `/server survival` still works.
+7. [ ] Change the public port, then press "Restart all". The proxy shows Online (not stuck on Starting), and you can join on the new port only.
+8. [ ] Stop everything and take Survival out of the network. Start it by itself and join it directly: it works, with your normal name, skin and inventory. In its `server.properties`, `online-mode` is `true`.
+9. [ ] Use "Remove from mserve" on Lobby, then import its folder again. Its config files did not change.
+10. [ ] Quick BungeeCord pass: create a BungeeCord server, set up its network with Survival, start both and join. You keep your name and skin. Then use "Delete this network" and check that Survival can be joined directly again.
 
 ## 6. Backups, crashes and sleep
 
