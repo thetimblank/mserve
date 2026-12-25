@@ -5,6 +5,10 @@ import { UserProvider } from '@/data/user';
 import SettingsDataSection from './settings-data-section';
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(async () => null) }));
+vi.mock('@/lib/sentry', async (importOriginal) => ({
+	...(await importOriginal<typeof import('@/lib/sentry')>()),
+	isReportingAvailable: true,
+}));
 
 const STORAGE_KEY = 'mserve.user.v1';
 
@@ -57,5 +61,18 @@ describe('SettingsDataSection export folder', () => {
 
 		await waitFor(() => expect(storedExportFolder()).toBeNull());
 		expect(screen.getByLabelText('Export folder')).toHaveValue('');
+	});
+});
+
+describe('SettingsDataSection automatic error reports', () => {
+	it('is on by default and saves a change at once', async () => {
+		renderSection();
+		const checkbox = await screen.findByRole('checkbox', { name: 'Send error reports automatically' });
+		expect(checkbox).toBeChecked();
+
+		fireEvent.click(checkbox);
+
+		expect(checkbox).not.toBeChecked();
+		expect(localStorage.getItem('mserve.errorReports.v1')).toBe('false');
 	});
 });

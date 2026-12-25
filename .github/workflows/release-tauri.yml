@@ -118,10 +118,22 @@ jobs:
          - name: Install frontend dependencies
            run: npm ci
 
+         # Without the DSN the build still works, with error reporting off.
+         - name: Warn if error reporting is not configured
+           if: runner.os == 'Linux'
+           shell: bash
+           env:
+              VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
+           run: |
+              if [ -z "$VITE_SENTRY_DSN" ]; then
+                echo "::warning title=Error reporting is off::The VITE_SENTRY_DSN secret is not set, so this release sends no error or bug reports."
+              fi
+
          - name: Build signed Tauri release artifacts
            env:
               TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
               TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+              VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
            run: npm run release:build
 
          # The updater installs .deb and .rpm packages directly, so they need a

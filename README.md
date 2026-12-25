@@ -34,6 +34,26 @@ three files, builds and signs the Windows and Linux installers, uploads them to 
 `latest.json`. Don't upload assets by hand: a release without `latest.json` is
 invisible to the updater.
 
+## Error and bug reports
+
+Reports go to [Sentry](https://sentry.io). The release workflow takes the DSN from the
+`VITE_SENTRY_DSN` repository secret; without it the build still succeeds (the run shows
+a warning) and has reporting off. For local builds, put it in `.env.local` (see
+[.env.example](.env.example)).
+
+- **Automatic reports:** unexpected errors in the interface (not Rust-side ones), with
+  stack trace, app version and recent pages and commands. Users turn them off in
+  Settings > Data & storage. Each distinct error is sent once per run, 20 at most.
+- **Reports sent by hand:** the Feedback page sends the text, an optional email, the app
+  version and the platform, whatever that setting says. A build without a DSN offers
+  "Copy report" and Discord instead.
+- **Privacy:** home folder names are replaced with `~`, and console output and element
+  labels are never attached. See `src/lib/sentry.ts` before adding anything to an event.
+- **Stack traces** name the minified bundle: no source maps are uploaded.
+- **In the Sentry project:** the DSN only allows sending, but anyone can extract it, so
+  keep a rate limit and spike protection on, and set up an alert for new feedback. Leave
+  the localhost inbound filter off: on Linux the app's pages come from `tauri://localhost`.
+
 ## RCON: everything mserve uses it for
 
 mserve provisions RCON on every start of a non-proxy server and uses it for the
@@ -166,22 +186,6 @@ responder (the sleep-mode wake listener), so no real server has to run. Options:
 - UPnP (crate such as `igd-next`): let mserve open the port automatically on routers
   that allow it. It can only see mappings it created itself, and some users disable
   UPnP on purpose, so this would be opt-in.
-
-**Feedback without a GitHub account (Sentry User Feedback).** Sentry is already
-wired in (`src/lib/sentry.ts`, opt-in via `VITE_SENTRY_DSN`). `Sentry.captureFeedback`
-would send a message (plus an optional email) to the Sentry dashboard with email
-alerts, so players without GitHub can report bugs. Security notes:
-
-- The DSN only allows *sending* events. It can't read, change, or delete anything,
-  and Sentry intends it to ship inside client apps. That's why it's safer than a
-  Discord webhook (which lets anyone post into the server).
-- Main risk: someone who extracts the DSN can send junk reports and use up quota.
-  Mitigate with per-key rate limits, spike protection, and inbound filters in the
-  Sentry project settings.
-- Privacy: feedback text is stored by Sentry. Keep `sendDefaultPii: false` and the
-  existing home-directory scrubbing, keep email optional, and tell the user what is
-  sent. Release builds need `VITE_SENTRY_DSN` set as a CI secret; builds without it
-  fall back to the GitHub link.
 
 **IPv6 address for advanced users.** Show the public IPv6 as a secondary address.
 IPv4 stays primary: about half of internet connections still lack IPv6, and Windows
