@@ -1,3 +1,4 @@
+mod copy;
 mod sync;
 
 use super::super::support::{
@@ -5,11 +6,13 @@ use super::super::support::{
     WHITELIST_JOIN_PROMPT_UNTIL_HANDLED, copy_jar_to_server_directory, default_backup_policy,
     default_backup_scope, default_provider_for_file, default_synced_config, default_telemetry_host,
     default_telemetry_port, ensure_default_motd, find_first_jar_file_name, generate_server_id,
-    normalize_auto_backup_modes, normalize_custom_flags, normalize_hosting_choice,
-    normalize_provider, normalize_ram_mode, parse_mserve_top_level_object,
-    sanitize_mserve_value_config, write_eula, write_synced_mserve_json,
+    mark_assumed_proxy_port, normalize_auto_backup_modes, normalize_custom_flags,
+    normalize_hosting_choice, normalize_provider, normalize_ram_mode,
+    parse_mserve_top_level_object, sanitize_mserve_value_config, write_eula,
+    write_synced_mserve_json,
 };
-use super::super::{InitServerPayload, InitServerResult, SyncedMserveConfig};
+use super::super::{InitServerPayload, InitServerResult, ListedServer, SyncedMserveConfig};
+use copy::{is_copy_of_listed_server, separate_copy};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -58,6 +61,7 @@ pub(in crate::app) fn initialize_server(
             file: payload.file,
             directory: payload.directory,
             telemetry_port: None,
+            notice: None,
         });
     }
 
@@ -72,6 +76,7 @@ pub(in crate::app) fn initialize_server(
                 file: payload.file,
                 directory: directory_str.to_string(),
                 telemetry_port: None,
+                notice: None,
             });
         }
 
@@ -93,6 +98,7 @@ pub(in crate::app) fn initialize_server(
             file: payload.file,
             directory: directory_str.to_string(),
             telemetry_port: None,
+            notice: None,
         });
     }
 
@@ -151,6 +157,7 @@ pub(in crate::app) fn initialize_server(
     };
 
     write_synced_mserve_json(&directory, &config)?;
+    mark_assumed_proxy_port(&directory, &config.provider.name)?;
 
     if payload.auto_agree_eula {
         write_eula(&directory)?;
@@ -172,11 +179,15 @@ pub(in crate::app) fn initialize_server(
         file: resolved_file,
         directory: directory_str.to_string(),
         telemetry_port: Some(config.telemetry_port),
+        notice: None,
     })
 }
 
 #[tauri::command]
-pub(in crate::app) fn import_server(directory: String) -> Result<InitServerResult, String> {
+pub(in crate::app) fn import_server(
+    directory: String,
+    listed: Vec<ListedServer>,
+) -> Result<InitServerResult, String> {
     let directory_str = directory.trim();
     if directory_str.is_empty() {
         return Ok(InitServerResult {
@@ -186,6 +197,7 @@ pub(in crate::app) fn import_server(directory: String) -> Result<InitServerResul
             file: String::new(),
             directory: directory.clone(),
             telemetry_port: None,
+            notice: None,
         });
     }
 
@@ -199,6 +211,7 @@ pub(in crate::app) fn import_server(directory: String) -> Result<InitServerResul
             file: String::new(),
             directory: directory_str.to_string(),
             telemetry_port: None,
+            notice: None,
         });
     }
 
@@ -210,14 +223,23 @@ pub(in crate::app) fn import_server(directory: String) -> Result<InitServerResul
             file: String::new(),
             directory: directory_str.to_string(),
             telemetry_port: None,
+            notice: None,
         });
     }
 
+    let mut notice = None;
     let (server_id, jar_file, message) = if let Some(existing) =
         read_existing_config(&directory_path)
     {
+        let id = if is_copy_of_listed_server(&listed, &existing.id, &directory_path) {
+            let (id, note) = separate_copy(&directory_path, &existing)?;
+            notice = note;
+            id
+        } else {
+            existing.id
+        };
         (
-            existing.id,
+            id,
             existing.file,
             "Server already has mserve.json configuration. It will be validated and synced on import.".to_string(),
         )
@@ -240,12 +262,14 @@ pub(in crate::app) fn import_server(directory: String) -> Result<InitServerResul
                 file: String::new(),
                 directory: directory_str.to_string(),
                 telemetry_port: None,
+                notice: None,
             });
         };
 
         // The defaults already target the first jar in the directory.
         let config = default_synced_config(&directory_path);
         write_synced_mserve_json(&directory_path, &config)?;
+        mark_assumed_proxy_port(&directory_path, &config.provider.name)?;
 
         (
             config.id,
@@ -261,6 +285,7 @@ pub(in crate::app) fn import_server(directory: String) -> Result<InitServerResul
         file: jar_file,
         directory: directory_str.to_string(),
         telemetry_port: None,
+        notice,
     })
 }
 
@@ -349,6 +374,125 @@ mod tests {
         let config = crate::app::support::get_runtime_config(&directory).unwrap();
         assert_eq!(result.telemetry_port, Some(25577));
         assert_eq!(config.telemetry_port, Some(25577));
+    }
+
+    fn listed(id: &str, directory: &Path) -> Vec<ListedServer> {
+        vec![ListedServer {
+            id: id.to_string(),
+            directory: directory.to_string_lossy().to_string(),
+        }]
+    }
+
+    fn import(directory: &Path, listed: Vec<ListedServer>) -> InitServerResult {
+        import_server(directory.to_string_lossy().to_string(), listed).unwrap()
+    }
+
+    fn mserve_json(directory: &Path) -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(directory.join("mserve.json")).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn importing_a_copied_folder_gives_it_its_own_identity() {
+        // BUG-081: the copy kept the original's id, so the app dropped it.
+        let root = tempfile::tempdir().unwrap();
+        let original = root.path().join("Survival");
+        let copy = root.path().join("Survival - Copy");
+        fs::create_dir(&original).unwrap();
+        fs::create_dir(&copy).unwrap();
+        let original_id = initialize_server(adopt_payload(&original, "paper-1.21.4-100.jar"))
+            .unwrap()
+            .id;
+        crate::app::support::patch_mserve_json(
+            &original,
+            &[
+                ("tunnel_enabled", serde_json::json!(true)),
+                ("tunnel_id", serde_json::json!("tunnel-1")),
+                ("tunnel_address", serde_json::json!("a.joinmc.link")),
+                ("hosting_choice", serde_json::json!("tunnel")),
+            ],
+        )
+        .unwrap();
+        fs::write(
+            original.join("server.properties"),
+            "rcon.port=25575\nrcon.password=shared\n",
+        )
+        .unwrap();
+        for file in ["mserve.json", "server.properties"] {
+            fs::copy(original.join(file), copy.join(file)).unwrap();
+        }
+        let original_json = fs::read(original.join("mserve.json")).unwrap();
+
+        let result = import(&copy, listed(&original_id, &original));
+
+        assert!(result.ok, "{}", result.message);
+        assert_ne!(result.id, original_id);
+        assert!(result.notice.is_some());
+        let written = mserve_json(&copy);
+        assert_eq!(written["id"], result.id.as_str());
+        assert_eq!(written["tunnel_enabled"], false);
+        assert!(written["tunnel_id"].is_null());
+        assert!(written["tunnel_address"].is_null());
+        assert_eq!(written["hosting_choice"], "local");
+        let properties = fs::read_to_string(copy.join("server.properties")).unwrap();
+        assert!(!properties.contains("rcon.password=shared"), "{properties}");
+        assert_eq!(
+            fs::read(original.join("mserve.json")).unwrap(),
+            original_json
+        );
+        assert_eq!(
+            fs::read_to_string(original.join("server.properties")).unwrap(),
+            "rcon.port=25575\nrcon.password=shared\n"
+        );
+    }
+
+    #[test]
+    fn importing_a_moved_or_removed_server_keeps_its_id() {
+        // BUG-081: only a copy gets a new id.
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Survival");
+        fs::create_dir(&directory).unwrap();
+        let id = initialize_server(adopt_payload(&directory, "paper-1.21.4-100.jar"))
+            .unwrap()
+            .id;
+        let before = fs::read(directory.join("mserve.json")).unwrap();
+
+        for listed in [
+            // Removed from the app, then added again.
+            Vec::new(),
+            // Moved: the folder it was listed at is gone.
+            listed(&id, &root.path().join("Old place")),
+            // The same folder, spelled another way.
+            listed(&id, &directory.join(".")),
+            listed("srv-other", root.path()),
+        ] {
+            let result = import(&directory, listed);
+            assert_eq!(result.id, id);
+            assert_eq!(result.notice, None);
+        }
+        assert_eq!(fs::read(directory.join("mserve.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn a_new_velocity_proxy_follows_the_port_it_generates() {
+        // BUG-084: older versions generate 25577, mserve had assumed 25565.
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("Proxy");
+        fs::create_dir(&directory).unwrap();
+        initialize_server(adopt_payload(&directory, "velocity-3.3.0.jar")).unwrap();
+        // The app syncs mserve.json at launch, which keeps the mark.
+        sync_server_mserve_json(directory.to_string_lossy().to_string(), None).unwrap();
+
+        fs::write(
+            directory.join("velocity.toml"),
+            "bind = \"0.0.0.0:25577\"\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            crate::app::support::follow_generated_proxy_port(&directory),
+            Some(25577)
+        );
+        assert_eq!(mserve_json(&directory)["telemetry_port"], 25577);
     }
 
     #[test]

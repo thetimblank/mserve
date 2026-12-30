@@ -100,6 +100,48 @@ pub(in crate::app) fn default_telemetry_port(directory: &Path, provider_name: &s
     }
 }
 
+/// mserve.json: `true` while a proxy's `telemetry_port` is the one mserve
+/// assumed before the proxy had a config file, not one anyone chose (BUG-084).
+/// Kept as written like any key the synced config doesn't list.
+const PORT_ASSUMED_KEY: &str = "telemetry_port_assumed";
+
+/// Marks a new Velocity proxy's port as assumed until it writes velocity.toml:
+/// older versions generate 25577, newer ones 25565. Call after writing mserve.json.
+pub(in crate::app) fn mark_assumed_proxy_port(
+    directory: &Path,
+    provider_name: &str,
+) -> Result<(), String> {
+    let velocity = ProxyKind::Velocity;
+    if ProxyKind::from_provider_name(provider_name) != Some(velocity)
+        || velocity.read_bind(directory).is_some()
+    {
+        return Ok(());
+    }
+    patch_mserve_json(directory, &[(PORT_ASSUMED_KEY, serde_json::json!(true))])
+}
+
+/// Once Velocity has generated velocity.toml, an assumed port follows its
+/// `bind`. Returns that port the one time it does.
+pub(in crate::app) fn follow_generated_proxy_port(directory: &Path) -> Option<u16> {
+    let raw = fs::read_to_string(directory.join("mserve.json")).ok()?;
+    let object = parse_mserve_top_level_object(&raw).ok()?;
+    if object.get(PORT_ASSUMED_KEY)?.as_bool() != Some(true) {
+        return None;
+    }
+    let bind = ProxyKind::Velocity.read_bind(directory)?;
+    // Another port here was typed into the file by hand: that is a choice.
+    let chosen = object
+        .get("telemetry_port")
+        .and_then(serde_json::Value::as_u64)
+        != Some(u64::from(ProxyKind::Velocity.default_port()));
+    let mut updates = vec![(PORT_ASSUMED_KEY, serde_json::json!(false))];
+    if !chosen {
+        updates.push(("telemetry_port", serde_json::json!(bind.port)));
+    }
+    patch_mserve_json(directory, &updates).ok()?;
+    (!chosen).then_some(bind.port)
+}
+
 pub(in crate::app) fn sanitize_telemetry_host(raw: Option<&serde_json::Value>) -> String {
     raw.and_then(|value| value.as_str())
         .map(str::trim)
@@ -420,6 +462,91 @@ mod tests {
         assert_eq!(port(&object), 25581);
         object["telemetry_port"] = json!(25590);
         assert_eq!(port(&object), 25590);
+    }
+
+    /// A proxy as mserve sets it up, before its first start.
+    fn new_proxy(jar: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(jar), b"").unwrap();
+        let config = default_synced_config(dir.path());
+        write_synced_mserve_json(dir.path(), &config).unwrap();
+        mark_assumed_proxy_port(dir.path(), &config.provider.name).unwrap();
+        dir
+    }
+
+    fn generate_velocity_toml(directory: &Path, port: u16) {
+        fs::write(
+            directory.join("velocity.toml"),
+            format!("bind = \"0.0.0.0:{port}\"\n"),
+        )
+        .unwrap();
+    }
+
+    fn saved_port(directory: &Path) -> Value {
+        let raw = fs::read_to_string(directory.join("mserve.json")).unwrap();
+        serde_json::from_str::<Value>(&raw).unwrap()["telemetry_port"].clone()
+    }
+
+    #[test]
+    fn an_assumed_proxy_port_follows_the_generated_bind_once() {
+        // BUG-084
+        let dir = new_proxy("velocity.jar");
+        assert_eq!(follow_generated_proxy_port(dir.path()), None);
+
+        generate_velocity_toml(dir.path(), 25577);
+        assert_eq!(follow_generated_proxy_port(dir.path()), Some(25577));
+        assert_eq!(saved_port(dir.path()), json!(25577));
+
+        generate_velocity_toml(dir.path(), 25580);
+        assert_eq!(follow_generated_proxy_port(dir.path()), None);
+        assert_eq!(saved_port(dir.path()), json!(25577));
+    }
+
+    #[test]
+    fn a_chosen_proxy_port_does_not_follow_the_bind() {
+        // BUG-084
+        let set_port = |directory: &Path, port: u16| {
+            patch_mserve_json(directory, &[("telemetry_port", json!(port))]).unwrap();
+        };
+        let save_port = |directory: &Path, port: u16| {
+            let mut config = default_synced_config(directory);
+            config.telemetry_port = port;
+            write_synced_mserve_json(directory, &config).unwrap();
+        };
+        let stays = |directory: &Path, port: u16| {
+            generate_velocity_toml(directory, 25577);
+            assert_eq!(follow_generated_proxy_port(directory), None);
+            assert_eq!(saved_port(directory), json!(port));
+        };
+
+        let dir = new_proxy("velocity.jar");
+        set_port(dir.path(), 25570);
+        stays(dir.path(), 25570);
+
+        // Chosen, then set back to the value mserve had assumed.
+        let dir = new_proxy("velocity.jar");
+        set_port(dir.path(), 25570);
+        set_port(dir.path(), 25565);
+        stays(dir.path(), 25565);
+
+        let dir = new_proxy("velocity.jar");
+        save_port(dir.path(), 25570);
+        save_port(dir.path(), 25565);
+        stays(dir.path(), 25565);
+
+        // Typed into mserve.json by hand, so no save saw it change.
+        let dir = new_proxy("velocity.jar");
+        let path = dir.path().join("mserve.json");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("25565", "25570")).unwrap();
+        stays(dir.path(), 25570);
+
+        // Set up before mserve marked assumed ports.
+        let dir = new_proxy("velocity.jar");
+        let config = default_synced_config(dir.path());
+        fs::remove_file(dir.path().join("mserve.json")).unwrap();
+        write_synced_mserve_json(dir.path(), &config).unwrap();
+        stays(dir.path(), 25565);
     }
 
     #[test]

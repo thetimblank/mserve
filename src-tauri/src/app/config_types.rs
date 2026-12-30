@@ -62,6 +62,16 @@ pub(super) struct InitServerResult {
     /// `initialize_server`: an import takes it from the sync that follows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) telemetry_port: Option<u16>,
+    /// What an import changed that the user should hear about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) notice: Option<String>,
+}
+
+/// A server the app already lists, so `import_server` can tell a copied folder.
+#[derive(Debug, Deserialize)]
+pub(super) struct ListedServer {
+    pub(super) id: String,
+    pub(super) directory: String,
 }
 
 #[derive(Debug, Deserialize)]
