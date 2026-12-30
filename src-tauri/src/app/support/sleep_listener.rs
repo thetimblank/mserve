@@ -144,10 +144,7 @@ pub(in crate::app) fn spawn_sleep_listener(
     mut params: SleepListenerParams,
 ) -> Result<Arc<AtomicBool>, String> {
     params.refresh_from_disk();
-    let bind_host = resolve_bind_host(Path::new(&params.directory));
-    let bind_addr = format!("{bind_host}:{}", params.server_port);
-    let listener = TcpListener::bind(&bind_addr)
-        .map_err(|err| format!("Could not bind sleep listener on {bind_addr}: {err}"))?;
+    let listener = bind_sleep_listener(Path::new(&params.directory), params.server_port)?;
     listener
         .set_nonblocking(true)
         .map_err(|err| format!("Could not configure sleep listener: {err}"))?;
@@ -162,6 +159,14 @@ pub(in crate::app) fn spawn_sleep_listener(
         drop(shutdown_thread);
     });
     Ok(shutdown)
+}
+
+fn bind_sleep_listener(directory: &Path, port: u16) -> Result<TcpListener, String> {
+    // An unbracketed IPv6 `server-ip` (`::1:25565`) is fine here: std splits
+    // the string at the last colon.
+    let bind_addr = format!("{}:{port}", resolve_bind_host(directory));
+    TcpListener::bind(&bind_addr)
+        .map_err(|err| format!("Could not bind sleep listener on {bind_addr}: {err}"))
 }
 
 /// Waits (bounded by `timeout`) until the listener behind `shutdown` has closed
@@ -565,7 +570,7 @@ fn wake_server(processes: &Processes, app: &tauri::AppHandle, params: &SleepList
 mod tests {
     use super::*;
     use crate::app::support::testkit::join_like_a_client;
-    use std::net::SocketAddr;
+    use std::net::{IpAddr, Ipv6Addr, SocketAddr};
     use std::thread::JoinHandle;
 
     /// Serves one connection on a loopback port with `handle_connection`. The
@@ -979,5 +984,32 @@ mod tests {
     #[test]
     fn pinned_server_ip_is_probed_on_itself() {
         assert_eq!(probe_host_for_bind("192.168.1.10"), "192.168.1.10");
+    }
+
+    /// BUG-108: an IPv6 `server-ip` can be bound and probed, whether it is
+    /// written plain, with the colons escaped (as the server saves it) or in
+    /// brackets.
+    #[test]
+    fn an_ipv6_server_ip_can_be_bound_and_probed() {
+        // Skipped only on a machine without IPv6 loopback.
+        if TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_err() {
+            return;
+        }
+        for server_ip in ["::1", r"\:\:1", "[::1]"] {
+            let dir = tempfile::tempdir().unwrap();
+            let properties = format!("server-ip={server_ip}\n");
+            std::fs::write(dir.path().join("server.properties"), properties).unwrap();
+
+            let listener = bind_sleep_listener(dir.path(), 0).unwrap();
+            let address = listener.local_addr().unwrap();
+            assert_eq!(address.ip(), IpAddr::V6(Ipv6Addr::LOCALHOST), "{server_ip}");
+            // What `wait_for_port_release` and the readiness check ask.
+            let bind_host = resolve_bind_host(dir.path());
+            let probe_host = probe_host_for_bind(&bind_host);
+            assert!(
+                probe_port(probe_host, address.port(), Duration::from_secs(2)),
+                "{server_ip}"
+            );
+        }
     }
 }
