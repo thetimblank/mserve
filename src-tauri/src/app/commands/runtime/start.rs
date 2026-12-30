@@ -19,11 +19,11 @@ use super::{
 use crate::app::commands::{apply_pending_before_launch, launch_upnp, run_blocking};
 use crate::app::support::refuse_while_quitting;
 use crate::app::support::{
-    AutoRun, GC_LOG_DIR, RconSession, can_bind_port, commit_lesson, emit_output_reader,
-    emit_system_line, ensure_rcon_enabled, estimated_start_secs, forget_auto_run,
-    get_runtime_config, is_restoring, isolate_in_own_process_group, kill_child_process_group,
-    next_generation, no_window_command, patch_mserve_json, plan_server_files,
-    release_child_from_app_lifetime, resolve_bind_host, resolve_listen_ip,
+    AutoRun, GC_LOG_DIR, RconSession, can_bind_port, clean_properties_for_start, commit_lesson,
+    emit_output_reader, emit_system_line, ensure_rcon_enabled, estimated_start_secs,
+    forget_auto_run, get_runtime_config, is_restoring, isolate_in_own_process_group,
+    kill_child_process_group, next_generation, no_window_command, patch_mserve_json,
+    plan_server_files, release_child_from_app_lifetime, resolve_bind_host, resolve_listen_ip,
     resolve_telemetry_target, restore_leftover_server_files, server_key, set_server_port,
     spawn_supervisor, tie_child_to_app_lifetime, wait_for_auto_backup, wait_for_port_release,
     wants_wake_relay,
@@ -189,6 +189,11 @@ pub(in crate::app) fn start_server_internal(
         }
         if let Some(line) = describe_ignored_heap_flags(&split_config_flags(&config).ignored_heap) {
             emit_system_line(&app, &directory, line);
+        }
+
+        // The server has to read the file the way mserve did above.
+        if !is_proxy && let Err(err) = clean_properties_for_start(&directory_path) {
+            emit_system_line(&app, &directory, err);
         }
 
         // Persist a reassigned port so future starts and the frontend stay in sync.

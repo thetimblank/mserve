@@ -127,6 +127,26 @@ describe('useManagedConfigFile', () => {
 		await waitFor(() => expect(applyContent).toHaveBeenLastCalledWith('first and more', 'save'));
 	});
 
+	it('compares an edit made while a save runs with what it sent, not with what the save picked up from disk (BUG-088)', async () => {
+		let finishFirst: (value: unknown) => void = () => {};
+		mockInvoke('write_managed_server_config_file', (args) => {
+			const content = (args as { payload: { content: string } }).payload.content;
+			if (content === 'first') return new Promise((resolve) => (finishFirst = resolve));
+			return { fileName: definition.fileName, content };
+		});
+		const { rerender } = await renderEditorHook();
+
+		rerender({ edited: 'first', isDirty: true, disabled: false });
+		await waitFor(() => expect(writtenPayloads()).toHaveLength(1));
+		rerender({ edited: 'first and more', isDirty: true, disabled: false });
+		finishFirst({ fileName: definition.fileName, content: 'first, with a port from disk' });
+
+		await waitFor(() => expect(writtenPayloads()).toHaveLength(2));
+		expect(writtenPayloads()[1]).toEqual(
+			expect.objectContaining({ content: 'first and more', loadedContent: 'first' }),
+		);
+	});
+
 	it('holds an invalid edit, and says it was not saved when the editor closes with it', async () => {
 		const { result, rerender, unmount } = await renderEditorHook();
 

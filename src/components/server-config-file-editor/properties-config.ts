@@ -22,12 +22,17 @@ const isPropertiesSpace = (char: string | undefined) => char === ' ' || char ===
 /** A line ending in an odd number of backslashes continues on the next one. */
 const continuesOnNextLine = (line: string) => (line.match(/\\+$/)?.[0].length ?? 0) % 2 === 1;
 
+/** Parses `.properties` lines, without the spaces around the values. */
+export const parsePropertiesMap = (content: string) =>
+	new Map(Array.from(parseRawPropertiesMap(content), ([key, value]) => [key, value.trim()] as const));
+
 /**
  * Parses `.properties` lines the way Java's `Properties.load` does (which is how
  * the server reads them): the key ends at the first unescaped `=`, `:` or
  * whitespace, so `key value` and a bare `key` (empty value) are valid too.
+ * Spaces after a value belong to it.
  */
-export const parsePropertiesMap = (content: string) => {
+export const parseRawPropertiesMap = (content: string) => {
 	const values = new Map<string, string>();
 	const physicalLines = content.split(/\r?\n/);
 
@@ -41,6 +46,8 @@ export const parsePropertiesMap = (content: string) => {
 			index += 1;
 			line = line.slice(0, -1) + physicalLines[index].trimStart();
 		}
+		// Nothing left to continue with: Java drops the backslash.
+		if (continuesOnNextLine(line)) line = line.slice(0, -1);
 
 		let keyEnd = 0;
 		while (keyEnd < line.length) {
@@ -61,8 +68,9 @@ export const parsePropertiesMap = (content: string) => {
 		let valueStart = keyEnd;
 		while (isPropertiesSpace(line[valueStart])) valueStart += 1;
 		if (line[valueStart] === '=' || line[valueStart] === ':') valueStart += 1;
+		while (isPropertiesSpace(line[valueStart])) valueStart += 1;
 
-		values.set(key, line.slice(valueStart).trim());
+		values.set(key, line.slice(valueStart));
 	}
 
 	return values;
@@ -85,24 +93,40 @@ export const serializePropertiesMap = (values: Map<string, string>, featuredKeys
 		orderedKeySet.add(key);
 	}
 
-	return `${orderedKeys.map((key) => `${key}=${values.get(key) ?? ''}`).join('\n')}\n`;
+	return `${orderedKeys
+		.map((key) => {
+			const line = `${key}=${values.get(key) ?? ''}`;
+			// A lone backslash at the end would pull the next key into this value.
+			return continuesOnNextLine(line) ? `${line}\\` : line;
+		})
+		.join('\n')}\n`;
+};
+
+/**
+ * The value a featured field shows for the file's. Spaces around a number,
+ * checkbox or option are left out, and pre-1.14 servers write enums as numeric
+ * ids (`gamemode=0`), shown as the named option.
+ */
+const shownPropertyValue = (property: ManagedConfigPropertyDefinition, sourceValue: string) => {
+	if (property.type === 'string') return sourceValue;
+	const value = sourceValue.trim();
+	if (property.type !== 'enum') return value;
+	const option = property.options?.find(
+		(candidate) => candidate.legacyValue !== undefined && candidate.legacyValue === value,
+	);
+	return option?.value ?? value;
 };
 
 export const parseServerPropertiesEditorState = (
 	content: string,
 	properties: ManagedConfigPropertyDefinition[],
 ) => {
-	const sourceValues = parsePropertiesMap(content);
+	const sourceValues = parseRawPropertiesMap(content);
 	const values: PropertyValues = Object.fromEntries(sourceValues.entries());
 
-	// Pre-1.14 servers write enums as numeric ids (`gamemode=0`). Show the named
-	// option; createServerPropertiesContent writes the id back.
 	for (const property of properties) {
-		if (property.type !== 'enum') continue;
-		const option = property.options?.find(
-			(candidate) => candidate.legacyValue !== undefined && candidate.legacyValue === values[property.key],
-		);
-		if (option) values[property.key] = option.value;
+		const sourceValue = sourceValues.get(property.key);
+		if (sourceValue !== undefined) values[property.key] = shownPropertyValue(property, sourceValue);
 	}
 
 	return { sourceValues, values };
@@ -128,6 +152,14 @@ export const createServerPropertiesContent = (
 
 	for (const property of definition.featuredProperties) {
 		const currentValue = values[property.key]?.trim() ?? '';
+		const sourceValue = sourceValues.get(property.key);
+
+		// A field the user didn't touch is kept as the file has it, even when it
+		// isn't valid, so it never blocks saving another one.
+		if (sourceValue !== undefined && values[property.key] === shownPropertyValue(property, sourceValue)) {
+			nextValues.set(property.key, sourceValue);
+			continue;
+		}
 
 		// The editor shows a boolean the file lacks as its default, so that value
 		// means "not set" too.
@@ -166,16 +198,12 @@ export const createServerPropertiesContent = (
 		}
 
 		if (property.type === 'enum') {
-			const sourceValue = sourceValues.get(property.key);
 			const option = property.options?.find((candidate) => candidate.value === currentValue);
 			if (!option) {
-				// A value the user didn't touch is kept as written, so an unknown
-				// option never blocks saving an unrelated field.
-				if (currentValue === sourceValue) continue;
 				throw new Error(`${property.label} must be one of the supported options.`);
 			}
 			const writtenAsLegacyId = property.options?.some(
-				(candidate) => candidate.legacyValue !== undefined && candidate.legacyValue === sourceValue,
+				(candidate) => candidate.legacyValue !== undefined && candidate.legacyValue === sourceValue?.trim(),
 			);
 			nextValues.set(property.key, writtenAsLegacyId ? (option.legacyValue ?? option.value) : option.value);
 			continue;

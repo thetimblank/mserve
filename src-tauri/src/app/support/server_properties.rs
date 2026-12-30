@@ -67,8 +67,10 @@ pub(in crate::app) fn read_raw_property(directory: &Path, key: &str) -> Option<S
 /// The file is edited as raw bytes, not decoded and re-encoded: every line
 /// mserve doesn't change keeps its exact bytes, encoding, comments, order and
 /// line endings, and the lines it writes are plain ASCII, which reads the same
-/// in UTF-8 and ISO-8859-1. A missing file is created, an unchanged file is not
-/// rewritten, and a UTF-16 file is refused untouched.
+/// in UTF-8 and ISO-8859-1. The one exception is a UTF-8 byte order mark, which
+/// is dropped: Java reads it as part of the first key, so the server would miss
+/// that setting. A missing file is created, an unchanged file is not rewritten,
+/// and a UTF-16 file is refused untouched.
 pub(in crate::app) fn apply_properties(
     directory: &Path,
     updates: &[(&str, String)],
@@ -89,25 +91,52 @@ pub(in crate::app) fn apply_properties(
     replace_file(&path, &updated).map_err(|err| file_write_error(PROPERTIES_FILE_NAME, &err))
 }
 
+/// Fixes what Minecraft reads differently from mserve, before a start: a byte
+/// order mark that hides the first key, and spaces after the port, which make
+/// the server fall back to 25565. Every other line keeps its exact bytes. A file
+/// that can't be read, or is in UTF-16, is left alone.
+pub(in crate::app) fn clean_properties_for_start(directory: &Path) -> Result<(), String> {
+    match fs::read(properties_path(directory)) {
+        Ok(bytes) if !is_utf16(&bytes) => {}
+        _ => return Ok(()),
+    }
+    let port = read_raw_property(directory, "server-port").and_then(|value| {
+        let trimmed = value.trim();
+        (trimmed != value && trimmed.parse::<u16>().is_ok()).then(|| trimmed.to_string())
+    });
+    let updates: Vec<(&str, String)> = port.map(|port| ("server-port", port)).into_iter().collect();
+    apply_properties(directory, &updates)
+}
+
 fn apply_updates(existing: &[u8], updates: &[(&str, String)]) -> Vec<u8> {
+    let lines: Vec<(&str, Option<Vec<u8>>)> = updates
+        .iter()
+        .map(|(key, value)| (*key, Some(property_line(key, value).into_bytes())))
+        .collect();
+    apply_lines(existing, &lines)
+}
+
+/// Replaces (or appends) the line of each key, or removes it for `None`. The
+/// lines are given without their ending.
+fn apply_lines(existing: &[u8], updates: &[(&str, Option<Vec<u8>>)]) -> Vec<u8> {
     let newline: &[u8] = if existing.windows(2).any(|pair| pair == b"\r\n") {
         b"\r\n"
     } else {
         b"\n"
     };
-    let (bom, lines) = split_bom(existing);
     let mut out = Vec::with_capacity(existing.len() + 128);
-    out.extend_from_slice(bom);
     let mut written: HashSet<&str> = HashSet::new();
     let mut last_line_continues = false;
 
-    for line in logical_lines(lines) {
+    for line in logical_lines(without_bom(existing)) {
         let update = line
             .entry()
             .and_then(|(key, _)| updates.iter().find(|(update_key, _)| *update_key == key));
-        if let Some((key, value)) = update {
-            out.extend_from_slice(property_line(key, value).as_bytes());
-            out.extend_from_slice(line.ending);
+        if let Some((key, new_line)) = update {
+            if let Some(new_line) = new_line {
+                out.extend_from_slice(new_line);
+                out.extend_from_slice(line.ending);
+            }
             written.insert(key);
             last_line_continues = false;
         } else {
@@ -117,7 +146,10 @@ fn apply_updates(existing: &[u8], updates: &[(&str, String)]) -> Vec<u8> {
         }
     }
 
-    for (key, value) in updates {
+    for (key, new_line) in updates {
+        let Some(new_line) = new_line else {
+            continue;
+        };
         if !written.insert(key) {
             continue;
         }
@@ -129,7 +161,7 @@ fn apply_updates(existing: &[u8], updates: &[(&str, String)]) -> Vec<u8> {
         if std::mem::take(&mut last_line_continues) {
             out.extend_from_slice(newline);
         }
-        out.extend_from_slice(property_line(key, value).as_bytes());
+        out.extend_from_slice(new_line);
         out.extend_from_slice(newline);
     }
     out
@@ -144,12 +176,48 @@ pub(in crate::app) fn with_properties(text: &str, updates: &[(&str, String)]) ->
     String::from_utf8_lossy(&apply_updates(text.as_bytes(), updates)).into_owned()
 }
 
+/// `current` (the decoded file as it is now) with the edits that turned `loaded`,
+/// the text the editor read, into `next`. A key the user didn't change keeps its
+/// line from `current`, since a start or the server may have set it after the
+/// editor loaded. An edited line is written as it was typed.
+pub(in crate::app) fn merge_edited_properties(current: &str, loaded: &str, next: &str) -> String {
+    let next_entries = property_entries(next);
+    let loaded_entries = property_entries(loaded);
+    let mut edits: Vec<(&str, Option<Vec<u8>>)> = Vec::new();
+    for (key, value) in &next_entries {
+        if property_value(loaded, key).as_ref() == Some(value)
+            || property_value(current, key).as_ref() == Some(value)
+        {
+            continue;
+        }
+        edits.push((key, last_line_of(next, key)));
+    }
+    for (key, _) in &loaded_entries {
+        if !next_entries.iter().any(|(next_key, _)| next_key == key) {
+            edits.push((key, None));
+        }
+    }
+    String::from_utf8_lossy(&apply_lines(current.as_bytes(), &edits)).into_owned()
+}
+
+/// The text of the line that sets `key` in `text`, without its ending.
+fn last_line_of(text: &str, key: &str) -> Option<Vec<u8>> {
+    let line = logical_lines(text.as_bytes())
+        .filter(|line| line.entry().is_some_and(|(found, _)| found == key))
+        .last()?;
+    let mut content = line.full.strip_suffix(line.ending).unwrap_or(line.full);
+    // Nothing followed it in `text`, but a line may follow it in the file.
+    if continues_on_next_line(content) {
+        content = &content[..content.len() - 1];
+    }
+    Some(content.to_vec())
+}
+
 /// Every key of decoded `server.properties` content with the value the server
 /// reads for it (the last entry of a repeated key), in file order.
 pub(in crate::app) fn property_entries(text: &str) -> Vec<(String, String)> {
     let mut entries: Vec<(String, String)> = Vec::new();
-    for (key, value) in logical_lines(split_bom(text.as_bytes()).1).filter_map(|line| line.entry())
-    {
+    for (key, value) in logical_lines(text.as_bytes()).filter_map(|line| line.entry()) {
         match entries.iter_mut().find(|(found, _)| *found == key) {
             Some(entry) => entry.1 = value,
             None => entries.push((key, value)),
@@ -285,13 +353,84 @@ mod tests {
     }
 
     #[test]
-    fn a_utf8_bom_is_kept_and_the_first_key_still_matches() {
+    fn a_utf8_bom_is_dropped_so_the_server_sees_the_first_key_too() {
+        // BUG-075: Java reads the mark as part of the first key.
+        for updates in [&[("server-port", "2")][..], &[("motd", "y")], &[]] {
+            let written = apply_to(b"\xEF\xBB\xBFserver-port=1\nmotd=x\n", updates);
+            assert!(written.starts_with(b"server-port="), "{written:?}");
+        }
+    }
+
+    #[test]
+    fn a_start_drops_a_bom_and_keeps_every_other_byte() {
+        // BUG-075. The rest decides the encoding, so it reads the same afterwards.
+        for rest in [
+            &b"server-port=25570\r\n# Caf\xc3\xa9\r\nmotd=\xc2\xa7aHi \r\n"[..],
+            b"server-port=25570\n# note\nmotd=\xa7aCaf\xe9 \n",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = properties_path(dir.path());
+            fs::write(&path, [b"\xEF\xBB\xBF", rest].concat()).unwrap();
+            assert_eq!(read_property(dir.path(), "server-port").unwrap(), "25570");
+            let motd = read_raw_property(dir.path(), "motd");
+
+            clean_properties_for_start(dir.path()).unwrap();
+
+            assert_eq!(fs::read(&path).unwrap(), rest);
+            assert_eq!(read_raw_property(dir.path(), "motd"), motd);
+        }
+    }
+
+    #[test]
+    fn a_start_removes_spaces_after_the_port_and_nothing_else() {
+        // BUG-077: Minecraft doesn't trim, so `25570 ` would make it use 25565.
+        let clean = |content: &[u8]| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = properties_path(dir.path());
+            fs::write(&path, content).unwrap();
+            clean_properties_for_start(dir.path()).unwrap();
+            fs::read(&path).unwrap()
+        };
         assert_eq!(
-            apply_to(
-                b"\xEF\xBB\xBFserver-port=1\nmotd=x\n",
-                &[("server-port", "2")]
-            ),
-            b"\xEF\xBB\xBFserver-port=2\nmotd=x\n"
+            clean(b"# port \r\nmotd=Caf\xe9 \r\nserver-port=25570 \t\r\nlevel-name=w \r\n"),
+            b"# port \r\nmotd=Caf\xe9 \r\nserver-port=25570\r\nlevel-name=w \r\n"
+        );
+        for untouched in [
+            &b"server-port = 25570\nmotd=x \n"[..],
+            b"server-port= \nmotd=x\n",
+            b"server-port=abc \n",
+            b"\xFF\xFEa\0",
+        ] {
+            assert_eq!(clean(untouched), untouched);
+        }
+        // A missing file is left for the server to create.
+        let dir = tempfile::tempdir().unwrap();
+        clean_properties_for_start(dir.path()).unwrap();
+        assert!(!properties_path(dir.path()).exists());
+    }
+
+    #[test]
+    fn a_merge_changes_only_the_lines_the_user_edited() {
+        // BUG-088: the file moved on since the editor loaded it.
+        let loaded = "server-port=25565\nmotd=x \nold=1\npvp=true\n";
+        let current = "# note\r\nserver-port : 25566\r\nmotd=x \r\npvp=true\r\nnew=1\r\n";
+        let merge = |next: &str| merge_edited_properties(current, loaded, next);
+
+        assert_eq!(merge(loaded), current);
+        // Edited, removed and added keys. The text is kept as typed.
+        assert_eq!(
+            merge("extra=1\nmotd=a\\:b\u{e9}\nold=1\nserver-port=25565\n"),
+            "# note\r\nserver-port : 25566\r\nmotd=a\\:b\u{e9}\r\nnew=1\r\nextra=1\r\n"
+        );
+        // The user's own edit wins over a value that changed on disk too.
+        assert!(
+            merge("server-port=25570\nmotd=x \nold=1\npvp=true\n")
+                .contains("\r\nserver-port=25570\r\n")
+        );
+        // A last line cut off in a continuation doesn't swallow the next one.
+        assert_eq!(
+            merge("server-port=25565\nold=1\npvp=true\nmotd=y\\"),
+            current.replace("motd=x ", "motd=y")
         );
     }
 

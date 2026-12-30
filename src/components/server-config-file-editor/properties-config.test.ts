@@ -95,8 +95,8 @@ describe('parsePropertiesMap (characterization)', () => {
 		expect(values.get('next')).toBe('1');
 	});
 
-	it('keeps a trailing continuation backslash on the last line', () => {
-		expect(parsePropertiesMap('motd=end\\').get('motd')).toBe('end\\');
+	it('drops a trailing continuation backslash on the last line, as Java does', () => {
+		expect(parsePropertiesMap('motd=end\\').get('motd')).toBe('end');
 	});
 
 	it('throws on a line with no key', () => {
@@ -125,6 +125,38 @@ describe('serializePropertiesMap (characterization)', () => {
 
 	it('writes a lone newline for an empty map and drops comments', () => {
 		expect(serializePropertiesMap(new Map(), ['motd'])).toBe('\n');
+	});
+});
+
+describe('values the user did not touch', () => {
+	const save = (content: string, patch: Record<string, string>) => {
+		const { sourceValues, values } = parseServerPropertiesEditorState(
+			content,
+			serverProperties().featuredProperties,
+		);
+		return linesOf(createServerPropertiesContent(sourceValues, { ...values, ...patch }, serverProperties()));
+	};
+
+	it('keep their trailing spaces when another one is saved (BUG-076)', () => {
+		const untouched = ['motd=Hi there  ', 'server-port=25570 ', 'gamemode=0 ', 'online-mode=TRUE ', 'level-name=w \t'];
+		const lines = save([...untouched, 'max-players=20'].join('\n'), { 'max-players': '30' });
+		expect(lines).toEqual(expect.arrayContaining([...untouched, 'max-players=30']));
+	});
+
+	it('show trailing spaces in text fields only (BUG-076)', () => {
+		const { values } = parseServerPropertiesEditorState(
+			'motd=Hi  \nserver-port= 25570 \ngamemode=0 ',
+			serverProperties().featuredProperties,
+		);
+		expect(values).toEqual({ motd: 'Hi  ', 'server-port': '25570', gamemode: 'survival' });
+	});
+
+	it('are never pulled into a value that ends in a backslash', () => {
+		expect(save('motd=x\nspawn-protection=16', { motd: 'half typed \\' })).toEqual([
+			'motd=half typed \\\\',
+			'spawn-protection=16',
+			'',
+		]);
 	});
 });
 
