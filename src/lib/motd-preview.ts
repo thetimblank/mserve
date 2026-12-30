@@ -19,7 +19,10 @@ import {
 	stripMotdAlignmentEscape,
 } from './motd-style';
 
-type MiniMessageFrame = { kind: string; style: MotdPreviewStyle; effect?: MotdPreviewEffect };
+/** `<newline>` and `<br>`, which also start a new line in a MiniMessage MOTD. */
+export const MINI_MESSAGE_LINE_TAG = /<\s*(?:newline|br)\s*>/i;
+
+export type MiniMessageFrame = { kind: string; style: MotdPreviewStyle; effect?: MotdPreviewEffect };
 
 const getActiveEffect = (stack: MiniMessageFrame[]) => {
 	for (let index = stack.length - 1; index >= 0; index -= 1) {
@@ -241,6 +244,39 @@ const closeMiniMessageFrame = (stack: MiniMessageFrame[], name: string) => {
 	}
 };
 
+export const createMiniMessageStack = (): MiniMessageFrame[] => [{ kind: 'base', style: baseMotdStyle() }];
+
+/**
+ * Applies one tag (without its angle brackets) to the open tags. `beforeChange`
+ * runs first when the tag changes them.
+ */
+export const applyMiniMessageTag = (stack: MiniMessageFrame[], rawTag: string, beforeChange?: () => void) => {
+	const lower = rawTag.trim().toLowerCase();
+
+	if (lower === 'reset') {
+		beforeChange?.();
+		stack.splice(1);
+		return;
+	}
+
+	if (lower.startsWith('/')) {
+		beforeChange?.();
+		closeMiniMessageFrame(stack, lower.slice(1).split(':')[0].trim());
+		return;
+	}
+
+	const parsed = parseMiniMessageOpeningTag(rawTag);
+	if (!parsed) return;
+
+	beforeChange?.();
+	const { style } = stack[stack.length - 1];
+	if (parsed.kind === 'effect') {
+		stack.push({ kind: 'effect', style: cloneStyle(style), effect: parsed.effect });
+	} else {
+		stack.push({ kind: parsed.kind, style: { ...style, ...parsed.style } });
+	}
+};
+
 // Updates `stack` in place: MiniMessage treats a newline as plain text, so the
 // tags still open at the end of a line also apply to the next one.
 const parseMiniMessagePreviewLine = (line: string, stack: MiniMessageFrame[]): MotdPreviewLine => {
@@ -285,46 +321,11 @@ const parseMiniMessagePreviewLine = (line: string, stack: MiniMessageFrame[]): M
 				continue;
 			}
 
-			if (lower === 'reset') {
-				flush();
-				stack.splice(1);
-				stack[0] = { kind: 'base', style: baseMotdStyle() };
-				index = closeIndex;
-				continue;
-			}
-
 			if (lower === 'newline' || lower === 'br') {
 				buffer += '\n';
-				index = closeIndex;
-				continue;
+			} else {
+				applyMiniMessageTag(stack, rawTag, flush);
 			}
-
-			if (lower.startsWith('/')) {
-				flush();
-				closeMiniMessageFrame(stack, lower.slice(1).split(':')[0].trim());
-				index = closeIndex;
-				continue;
-			}
-
-			const parsed = parseMiniMessageOpeningTag(rawTag);
-			if (parsed) {
-				flush();
-				if (parsed.kind === 'effect') {
-					stack.push({
-						kind: 'effect',
-						style: cloneStyle(stack[stack.length - 1].style),
-						effect: parsed.effect,
-					});
-				} else {
-					stack.push({
-						kind: parsed.kind,
-						style: { ...stack[stack.length - 1].style, ...parsed.style },
-					});
-				}
-				index = closeIndex;
-				continue;
-			}
-
 			index = closeIndex;
 			continue;
 		}
@@ -339,11 +340,13 @@ const parseMiniMessagePreviewLine = (line: string, stack: MiniMessageFrame[]): M
 export const parseMotdPreviewLines = (value: string, format: MotdFormat): MotdPreviewLine[] => {
 	const normalized = format === 'legacy' ? decodeLegacyMotdText(value) : value;
 	const previewValue =
-		format === 'minimessage' ? normalized.replace(/<\s*(?:newline|br)\s*>/gi, '\n') : normalized;
+		format === 'minimessage'
+			? normalized.replace(new RegExp(MINI_MESSAGE_LINE_TAG, 'gi'), '\n')
+			: normalized;
 	const lines = clampMotdLines(previewValue).split('\n');
 
 	if (format === 'minimessage') {
-		const stack: MiniMessageFrame[] = [{ kind: 'base', style: baseMotdStyle() }];
+		const stack = createMiniMessageStack();
 		return lines.map((line) => parseMiniMessagePreviewLine(line, stack));
 	}
 

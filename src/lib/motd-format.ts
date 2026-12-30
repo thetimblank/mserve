@@ -1,4 +1,4 @@
-import { parseMotdPreviewLines } from './motd-preview';
+import { MINI_MESSAGE_LINE_TAG, parseMotdPreviewLines } from './motd-preview';
 import {
 	applyMotdAlignmentEscape,
 	clampMotdLines,
@@ -8,6 +8,7 @@ import {
 	type MotdAlignment,
 	motdCharAdvance,
 	type MotdFormat,
+	MOTD_MAX_LINES,
 	normalizeLineBreaks,
 	stripMotdAlignmentEscape,
 } from './motd-style';
@@ -34,7 +35,13 @@ export {
 	type MotdPreviewStyle,
 	stripMotdAlignmentEscape,
 } from './motd-style';
-export { parseMotdPreviewLines } from './motd-preview';
+export {
+	applyMiniMessageTag,
+	createMiniMessageStack,
+	MINI_MESSAGE_LINE_TAG,
+	type MiniMessageFrame,
+	parseMotdPreviewLines,
+} from './motd-preview';
 
 const isPrintableAscii = (code: number) => code >= 0x20 && code <= 0x7e;
 
@@ -105,7 +112,8 @@ export const getEditableLiteralMotdValue = (value: string) => {
 };
 
 export const getStoredLiteralMotdValue = (value: string) => {
-	const [firstLine = '', ...rest] = clampMotdLines(normalizeLineBreaks(value)).split('\n');
+	// Nothing reading these files decodes `\u00A7`, so store what the preview shows.
+	const [firstLine = '', ...rest] = clampMotdLines(decodeLegacyMotdText(value)).split('\n');
 	return [stripMotdAlignmentEscape(firstLine), ...rest].join('\n');
 };
 
@@ -124,18 +132,25 @@ export const getEditableAmpersandMotdValue = (value: string) =>
 export const getStoredAmpersandMotdValue = (value: string) =>
 	addLineBreakReset(getStoredLiteralMotdValue(value)).replace(SECTION_CODE, '&$1');
 
+// Splits at the capture group, so the separators stay at the odd positions.
+const MINI_MESSAGE_LINE_SEPARATOR = new RegExp(`(\n|${MINI_MESSAGE_LINE_TAG.source})`, 'i');
+
 /**
  * Aligns one line of the MOTD (the first by default) by padding it with spaces.
- * The other line is returned as written.
+ * The other line is returned as written. With `sourceLine`, `activeLine` counts
+ * real line breaks only (the source editor's fields), so every `<newline>` line
+ * in that field is aligned.
  */
 export const applyMotdAlignment = (
 	value: string,
 	format: MotdFormat,
 	alignment: MotdAlignment,
 	activeLine = 0,
+	sourceLine = false,
 ) => {
-	const lines = clampMotdLines(value).split('\n');
-	if (activeLine < 0 || activeLine >= lines.length) return lines.join('\n');
+	const parts = clampMotdLines(value).split(format === 'minimessage' ? MINI_MESSAGE_LINE_SEPARATOR : /(\n)/);
+	const lines = parts.filter((_, index) => index % 2 === 0);
+	const separators = parts.filter((_, index) => index % 2 === 1);
 
 	const trimmedLines = lines.map((line, index) =>
 		(format === 'legacy' && index === 0 ? stripMotdAlignmentEscape(line) : line).replace(/^[ \t]+/, ''),
@@ -144,23 +159,31 @@ export const applyMotdAlignment = (
 	// The space in front of each line shows how wide its padding spaces will be.
 	const previewLines = parseMotdPreviewLines(trimmedLines.map((line) => ` ${line}`).join('\n'), format);
 
+	const alignLine = (index: number) => {
+		const trimmedLine = trimmedLines[index];
+		if (!trimmedLine) return '';
+
+		// Pad with spaces by pixel width, not character count, so short text can be
+		// pushed all the way right (≈66 spaces) and centering stays even.
+		const runs = previewLines[index] ?? [];
+		const spaceAdvance = motdCharAdvance(' ', Boolean(runs[0]?.style.bold));
+		const visibleWidth = measureMotdRunsWidth(runs) - spaceAdvance;
+		const padding = Math.max(0, MOTD_LINE_PIXEL_BUDGET - visibleWidth);
+		const paddingWidth = alignment === 'center' ? padding / 2 : alignment === 'right' ? padding : 0;
+		const spaceCount = Math.floor(paddingWidth / spaceAdvance);
+		const prefixed = `${' '.repeat(spaceCount)}${trimmedLine}`;
+
+		return format === 'legacy' && index === 0 ? applyMotdAlignmentEscape(prefixed) : prefixed;
+	};
+
+	let field = 0;
 	return lines
 		.map((line, index) => {
-			if (index !== activeLine) return line;
-			const trimmedLine = trimmedLines[index];
-			if (!trimmedLine) return '';
-
-			// Pad with spaces by pixel width, not character count, so short text can be
-			// pushed all the way right (≈66 spaces) and centering stays even.
-			const runs = previewLines[index] ?? [];
-			const spaceAdvance = motdCharAdvance(' ', Boolean(runs[0]?.style.bold));
-			const visibleWidth = measureMotdRunsWidth(runs) - spaceAdvance;
-			const padding = Math.max(0, MOTD_LINE_PIXEL_BUDGET - visibleWidth);
-			const paddingWidth = alignment === 'center' ? padding / 2 : alignment === 'right' ? padding : 0;
-			const spaceCount = Math.floor(paddingWidth / spaceAdvance);
-			const prefixed = `${' '.repeat(spaceCount)}${trimmedLine}`;
-
-			return format === 'legacy' && index === 0 ? applyMotdAlignmentEscape(prefixed) : prefixed;
+			const isActive = (sourceLine ? field : index) === activeLine;
+			const separator = separators[index] ?? '';
+			if (separator === '\n') field += 1;
+			// Lines past the second are never shown, so there is nothing to measure.
+			return `${isActive && index < MOTD_MAX_LINES ? alignLine(index) : line}${separator}`;
 		})
-		.join('\n');
+		.join('');
 };

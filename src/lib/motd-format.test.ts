@@ -5,6 +5,7 @@ import {
 	baseMotdStyle,
 	getEditableAmpersandMotdValue,
 	getEditableMotdValue,
+	getStoredLiteralMotdValue,
 	getStoredAmpersandMotdValue,
 	getStoredMotdValue,
 	parseMotdPreviewLines,
@@ -303,5 +304,48 @@ describe('ampersand MOTD store/load (BungeeCord config.yml)', () => {
 
 	it('leaves an & that is not a code alone', () => {
 		expect(getStoredAmpersandMotdValue(getEditableAmpersandMotdValue('Rock & Roll &z'))).toBe('Rock & Roll &z');
+	});
+});
+
+describe('literal MOTD store (sleeping MOTD, config.yml) (BUG-098)', () => {
+	it('stores an escaped section sign as the color the preview shows', () => {
+		expect(getStoredLiteralMotdValue('\\u00A7aHello')).toBe(`${SECTION}aHello`);
+		expect(getStoredAmpersandMotdValue('\\u00A7aHello\nWorld')).toBe('&aHello&r\nWorld');
+	});
+
+	it('leaves the escape in a server.properties value', () => {
+		expect(getStoredMotdValue('\\u00A7aHello', 'legacy')).toBe('\\u00A7aHello');
+	});
+});
+
+describe('aligning MiniMessage lines split by <newline> (BUG-100)', () => {
+	const align = (value: string, alignment: 'left' | 'center' | 'right', line: number) =>
+		applyMotdAlignment(value, 'minimessage', alignment, line);
+	// One glyph (6px) centered: 129 / 4. Bold (7px): 128.5 / 5.
+	const pad = ' '.repeat(32);
+	const boldPad = ' '.repeat(25);
+
+	it.each(['<newline>', '<br>', '< NewLine >', '\n'])('aligns each line and keeps %j', (separator) => {
+		const value = `A${separator}B`;
+		expect(align(value, 'center', 0)).toBe(`${pad}A${separator}B`);
+		expect(align(value, 'center', 1)).toBe(`A${separator}${pad}B`);
+
+		const both = align(align(value, 'center', 0), 'center', 1);
+		expect(both).toBe(`${pad}A${separator}${pad}B`);
+		expect(align(align(both, 'center', 0), 'center', 1)).toBe(both);
+		expect(align(align(both, 'left', 0), 'left', 1)).toBe(value);
+	});
+
+	it('measures the second line with bold carried over <newline>', () => {
+		expect(align('<bold>A<newline>B', 'center', 1)).toBe(`<bold>A<newline>${boldPad}B`);
+	});
+
+	it('aligns every line of the source field that holds the caret', () => {
+		const inField = (value: string, line: number) =>
+			applyMotdAlignment(value, 'minimessage', 'center', line, true);
+		expect(inField('A<newline>B', 0)).toBe(`${pad}A<newline>${pad}B`);
+		expect(inField('A\nB', 1)).toBe(`A\n${pad}B`);
+		// Past the second line nothing is shown, so it is left as written.
+		expect(inField('A<newline>B\nC', 1)).toBe('A<newline>B\nC');
 	});
 });
