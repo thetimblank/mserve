@@ -1,6 +1,7 @@
 //! The server icon (server-icon.png).
 
 use crate::app::commands::run_blocking;
+use crate::app::support::replace_file;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::ipc::Response;
@@ -53,21 +54,15 @@ fn existing_server_directory(directory: &str) -> Result<PathBuf, String> {
 
 /// Writes `server-icon.png` (the icon shown in the multiplayer list). The
 /// frontend crops and scales the picked image; this only accepts a 64×64 PNG.
-/// The file is staged next to the target and renamed over the old icon, so a
-/// failed write never leaves a half-written icon behind.
+/// A failed write leaves the previous icon as it was.
 #[tauri::command]
 pub(in crate::app) fn set_server_icon(directory: String, png_bytes: Vec<u8>) -> Result<(), String> {
     let directory_path = existing_server_directory(&directory)?;
     validate_server_icon(&png_bytes)?;
 
     let target = directory_path.join(SERVER_ICON_FILE_NAME);
-    let staging = directory_path.join(format!("{SERVER_ICON_FILE_NAME}.tmp"));
-    fs::write(&staging, &png_bytes)
-        .map_err(|err| format!("Could not save the server icon: {err}"))?;
-    fs::rename(&staging, &target).map_err(|err| {
-        let _ = fs::remove_file(&staging);
-        format!("Could not save the server icon: {err}")
-    })
+    replace_file(&target, &png_bytes)
+        .map_err(|err| format!("Could not save the server icon: {err}"))
 }
 
 /// The current `server-icon.png` as a `data:image/png;base64,…` URL, or `None`
@@ -156,6 +151,7 @@ pub(in crate::app) async fn read_server_icon_source(path: String) -> Result<Resp
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::support::testkit::assert_a_refused_write_keeps;
 
     #[test]
     fn icon_source_accepts_common_image_types_only() {
@@ -208,7 +204,7 @@ mod tests {
             std::fs::read(dir.path().join("server-icon.png")).unwrap(),
             png
         );
-        assert!(!dir.path().join("server-icon.png.tmp").exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 
         let url = get_server_icon(directory.clone()).unwrap().unwrap();
         assert!(url.starts_with("data:image/png;base64,iVBORw0KGgo"));
@@ -219,6 +215,27 @@ mod tests {
             std::fs::read(dir.path().join("server-icon.png")).unwrap(),
             png
         );
+    }
+
+    #[test]
+    fn saving_the_icon_does_not_use_a_fixed_temp_name() {
+        // (BUG-090) Something else already has the old temp name.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("server-icon.png.tmp")).unwrap();
+
+        set_server_icon(dir.path().to_string_lossy().into(), png_header(64, 64)).unwrap();
+    }
+
+    #[test]
+    fn a_refused_icon_write_keeps_the_file() {
+        // (BUG-090)
+        let dir = tempfile::tempdir().unwrap();
+        let icon = dir.path().join("server-icon.png");
+        std::fs::write(&icon, b"previous icon").unwrap();
+
+        assert_a_refused_write_keeps(&icon, || {
+            set_server_icon(dir.path().to_string_lossy().into(), png_header(64, 64))
+        });
     }
 
     #[test]

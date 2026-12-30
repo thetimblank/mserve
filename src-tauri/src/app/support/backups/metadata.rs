@@ -1,7 +1,7 @@
 //! The metadata file inside each backup.
 
 use super::detect_backup_contents;
-use crate::app::support::path_size_bytes;
+use crate::app::support::{path_size_bytes, replace_file};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -92,7 +92,7 @@ pub(super) fn write_backup_metadata(
     metadata: &BackupSnapshotMetadata,
 ) -> Result<(), String> {
     let raw = serde_json::to_vec_pretty(metadata).map_err(|err| err.to_string())?;
-    fs::write(backup_metadata_path(backup_directory), raw).map_err(|err| err.to_string())
+    replace_file(&backup_metadata_path(backup_directory), &raw).map_err(|err| err.to_string())
 }
 
 /// Flips the retention lock on a backup, preserving the rest of its metadata.
@@ -130,4 +130,37 @@ pub(super) fn backup_created_at(
                 .map(|stamp| chrono::DateTime::<chrono::Local>::from(stamp).to_rfc3339())
         })
         .unwrap_or_else(|| chrono::Local::now().to_rfc3339())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::support::testkit::assert_a_refused_write_keeps;
+
+    #[test]
+    fn locking_a_backup_never_writes_into_the_existing_metadata() {
+        // (BUG-090) A second name for the file shows what an in-place write,
+        // which a crash can cut off, would do to it.
+        let dir = tempfile::tempdir().unwrap();
+        set_backup_locked(dir.path(), false).unwrap();
+        let original = dir.path().join("original");
+        fs::hard_link(backup_metadata_path(dir.path()), &original).unwrap();
+        let before = fs::read(&original).unwrap();
+
+        set_backup_locked(dir.path(), true).unwrap();
+
+        assert!(read_backup_metadata(dir.path()).unwrap().locked);
+        assert_eq!(fs::read(&original).unwrap(), before);
+    }
+
+    #[test]
+    fn a_refused_metadata_write_keeps_the_file() {
+        // (BUG-090)
+        let dir = tempfile::tempdir().unwrap();
+        set_backup_locked(dir.path(), false).unwrap();
+
+        assert_a_refused_write_keeps(&backup_metadata_path(dir.path()), || {
+            set_backup_locked(dir.path(), true)
+        });
+    }
 }
