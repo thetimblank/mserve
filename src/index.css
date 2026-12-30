@@ -56,6 +56,8 @@
 	--color-destructive: var(--destructive);
 	--color-destructive-foreground: var(--destructive-foreground);
 	--color-destructive-active: var(--destructive-active);
+	/* Text only: `text-destructive` reads this, fills and borders keep --destructive. */
+	--text-color-destructive: var(--destructive-text);
 	--color-border: var(--border);
 	--color-input: var(--input);
 	--color-ring: var(--ring);
@@ -99,6 +101,7 @@
 	--warning: oklch(76.9% 0.188 70.08);
 	--warning-foreground: oklch(0.15 0 0);
 	--destructive: oklch(54.276% 0.22206 28.286);
+	--destructive-text: var(--destructive);
 	--destructive-active: oklch(45.737% 0.18769 29.223);
 	--destructive-foreground: oklch(0.985 0 0);
 	--border: oklch(0.922 0 0);
@@ -141,6 +144,8 @@
 	--warning: oklch(85.2% 0.199 91.936);
 	--warning-foreground: oklch(0.985 0 0);
 	--destructive: oklch(44.926% 0.18437 29.223);
+	/* The button red is too dark to read as text here (BUG-121). */
+	--destructive-text: oklch(70.4% 0.191 22.216);
 	--destructive-active: oklch(38.725% 0.15892 29.223);
 	--destructive-foreground: oklch(0.985 0 0);
 	--border: oklch(1 0 0 / 10%);

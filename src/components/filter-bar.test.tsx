@@ -106,6 +106,14 @@ describe('FilterBar search', () => {
 		fireEvent.keyDown(input, { key: 'Escape' });
 		expect(input).toHaveValue('');
 	});
+
+	it('puts the focus back in the input after "Clear search" (BUG-104)', () => {
+		render(<Harness />);
+		const input = screen.getByRole('searchbox', { name: 'Search plugins' });
+		fireEvent.change(input, { target: { value: 'essentials' } });
+		fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+		expect(input).toHaveFocus();
+	});
 });
 
 describe('FilterBar multi filter', () => {
