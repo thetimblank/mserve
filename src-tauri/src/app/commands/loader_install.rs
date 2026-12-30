@@ -113,19 +113,23 @@ fn run_installer_process(
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
-        let tail: String = stdout
-            .lines()
-            .chain(stderr.lines())
-            .rev()
-            .take(5)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect::<Vec<_>>()
-            .join(" | ");
+        // Each stream has its own share: the installer prints the cause last on
+        // stdout, and warnings on stderr must not push it out.
+        let mut lines = last_lines(&stdout, 5);
+        lines.extend(last_lines(&stderr, 3));
+        let tail = lines.join(" | ");
         return Err(format!("The {display_name} installer failed: {tail}"));
     }
     Ok(())
+}
+
+/// The last `count` lines of `text` that aren't blank.
+fn last_lines(text: &str, count: usize) -> Vec<&str> {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    lines[lines.len().saturating_sub(count)..].to_vec()
 }
 
 /// After a Forge/NeoForge install: modern versions launch through an argfile
@@ -347,6 +351,29 @@ mod tests {
             run_installer_process(&mut command, "Forge", Duration::from_secs(60)).unwrap_err();
         assert!(error.starts_with("The Forge installer failed:"), "{error}");
         assert!(error.contains("library download failed"), "{error}");
+    }
+
+    #[test]
+    fn stderr_warnings_do_not_hide_the_installers_error() {
+        // (BUG-068) Only the last 5 lines of both streams together were kept.
+        let script: Vec<String> = std::iter::once("echo library download failed".to_string())
+            .chain((1..=6).map(|n| format!("echo warning {n} 1>&2")))
+            .chain(std::iter::once("exit 3".to_string()))
+            .collect();
+        let mut command = if cfg!(windows) {
+            let mut command = no_window_command("cmd");
+            command.args(["/C", &script.join("& ")]);
+            command
+        } else {
+            let mut command = no_window_command("sh");
+            command.args(["-c", &script.join("; ")]);
+            command
+        };
+        let error =
+            run_installer_process(&mut command, "Forge", Duration::from_secs(60)).unwrap_err();
+        assert!(error.contains("library download failed"), "{error}");
+        assert!(error.contains("warning 6"), "{error}");
+        assert!(!error.contains("warning 3"), "{error}");
     }
 
     #[test]
