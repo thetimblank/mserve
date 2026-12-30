@@ -64,6 +64,9 @@ case unless `MSERVE_E2E_REQUIRE=1`. Run it explicitly or via the
     `cargo clippy --all-targets -- -D warnings`.
   - Rust caches are written only from `main` (PRs restore them) and built without
     debuginfo to keep them small. Editing `ci.yml` itself runs every job.
+  - The Rust version is pinned, so a new release's clippy lints can't fail a PR that
+    changed nothing. To update it, change `dtolnay/rust-toolchain@<version>` in
+    `ci.yml`, `e2e-nightly.yml` and `release-tauri.yml` together, in its own PR.
 - [e2e-nightly.yml](../.github/workflows/e2e-nightly.yml) — schedule + manual: the L4
   matrix. Shares the Windows test cache with `ci.yml`, keeping it warm daily.
 
