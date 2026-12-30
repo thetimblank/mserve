@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: December 25, 2026 (version 1.0)
+Last updated: December 30, 2026 (version 1.0)
 
 ## The short version
 
@@ -33,8 +33,8 @@ On Windows, the app's own data is in the `com.mserve.webapp` folders inside `%AP
 ### How to delete it
 
 - **One server:** delete it in mserve, which moves its folder to the recycle bin or trash. Its statistics age out within about 30 days.
-- **Settings and server list:** use Settings > Data & storage > Clear all data. This does not delete server folders, statistics, downloaded Java versions or the playit.gg key. Automatic error reports and the public IP lookup stay off if you turned them off.
-- **playit.gg key:** disconnect the account in Settings > Tunnel. Your account and tunnels at playit.gg stay until you delete them there.
+- **Settings, server list, statistics and playit.gg key:** use Settings > Data & storage > Clear all data. This does not delete server folders, backups or downloaded Java versions. Automatic error reports and the public IP lookup stay off if you turned them off.
+- **Only the playit.gg key:** disconnect the account in Settings > Tunnel. Whichever way you remove the key, your account and tunnels at playit.gg stay until you delete them there.
 - **Everything else:** uninstalling does not delete your server folders or the firewall rules you had mserve add. The Windows setup program can delete the app's own data if you tick that box while uninstalling. Otherwise, delete the folders named above by hand.
 
 ## Services mserve connects to

@@ -1,6 +1,8 @@
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { invokeMock, mockInvoke } from '@/test/tauri-mock';
 import { ThemeProvider } from '@/components/theme-provider';
 import { NetworksProvider } from '@/data/networks';
 import { ServersProvider } from '@/data/servers';
@@ -31,7 +33,50 @@ const renderSettings = (hash = '') =>
 
 const nav = () => screen.getByRole('navigation', { name: 'Settings sections' });
 
-afterEach(() => localStorage.clear());
+afterEach(() => {
+	localStorage.clear();
+	vi.restoreAllMocks();
+});
+
+describe('Settings Clear all data (BUG-119)', () => {
+	const clearAllData = () => {
+		const success = vi.spyOn(toast, 'success');
+		const error = vi.spyOn(toast, 'error');
+		renderSettings('#data');
+		fireEvent.click(screen.getByRole('button', { name: 'Clear All Data' }));
+		const dialog = screen.getByRole('alertdialog');
+		expect(dialog).toHaveTextContent('disconnects playit.gg');
+		expect(dialog).toHaveTextContent('statistics');
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Clear All Data' }));
+		return { success, error };
+	};
+
+	const commands = () => invokeMock.mock.calls.map(([command]) => command);
+
+	it('also disconnects playit.gg and deletes the statistics', async () => {
+		const { success, error } = clearAllData();
+
+		await waitFor(() => expect(success).toHaveBeenCalled());
+		expect(commands()).toContain('disconnect_playit_account');
+		expect(commands()).toContain('clear_server_statistics');
+		expect(error).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['disconnect_playit_account', 'clear_server_statistics', 'the playit.gg account key (in use)'],
+		['clear_server_statistics', 'disconnect_playit_account', 'server statistics (in use)'],
+	])('says what is left when %s fails, without a success message', async (failing, other, message) => {
+		mockInvoke(failing, () => {
+			throw 'in use';
+		});
+		const { success, error } = clearAllData();
+
+		await waitFor(() => expect(error).toHaveBeenCalled());
+		expect(error.mock.calls[0][1]?.description).toContain(message);
+		expect(commands()).toContain(other);
+		expect(success).not.toHaveBeenCalled();
+	});
+});
 
 describe('Settings legal pages', () => {
 	it.each([

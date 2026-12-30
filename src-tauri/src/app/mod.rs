@@ -186,6 +186,7 @@ pub fn run() {
             pardon_player_ip,
             get_server_runtime,
             get_server_telemetry_history,
+            clear_server_statistics,
             scan_server_contents,
             set_server_item_active,
             delete_server,
