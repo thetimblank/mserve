@@ -165,7 +165,6 @@ export const useServerBackupActions = ({
 					storageLimit,
 					autoBackup: settings.auto_backup,
 					autoBackupInterval: interval,
-					autoRestart: server.auto_restart,
 					backupPolicy: settings.backup_policy,
 					backupMaxCount: maxCount,
 					backupMaxAgeDays: maxAgeDays,

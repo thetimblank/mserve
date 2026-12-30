@@ -49,6 +49,14 @@ pub(super) fn should_sleep(
         && players_online == Some(0)
         && idle_for >= threshold
 }
+
+/// Pure decision: is the port still answered by what held it before the server
+/// launched? The server can only take the port once those let go of it, so any
+/// new listener is the server.
+pub(super) fn answered_by_port_holder(holders: &[u32], listening: &[u32]) -> bool {
+    listening.iter().all(|pid| holders.contains(pid))
+}
+
 /// Consecutive failed probes before an adopted (external) server is declared off.
 pub(super) const EXTERNAL_OFFLINE_STREAK: u32 = 3;
 
@@ -129,6 +137,18 @@ mod tests {
         assert_eq!(d.state, LifecycleState::Online);
         assert_eq!(d.miss_streak, 0);
         assert!(!d.external_terminal);
+    }
+
+    #[test]
+    fn only_a_new_listener_on_a_held_port_is_the_server() {
+        // BUG-074
+        assert!(answered_by_port_holder(&[77], &[77]));
+        assert!(!answered_by_port_holder(&[77], &[4321]));
+        // Both at once: they listen on different addresses.
+        assert!(!answered_by_port_holder(&[77], &[77, 4321]));
+        // Another user's process can't be looked up; the server's can.
+        assert!(answered_by_port_holder(&[], &[]));
+        assert!(!answered_by_port_holder(&[], &[4321]));
     }
 
     #[test]

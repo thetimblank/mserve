@@ -59,8 +59,7 @@ pub(super) fn managed_server_directory(directory: &str) -> Result<PathBuf, Strin
 }
 
 /// Updates only the backup-related fields in mserve.json (`storage_limit`,
-/// `auto_backup`, `auto_backup_interval`, `auto_restart`, retention policy and
-/// scope). Does not require the server to be offline so these settings can be
+/// `auto_backup`, `auto_backup_interval`, retention policy and scope). Does not require the server to be offline so these settings can be
 /// changed while the server is running. The retention fields are optional so
 /// callers can update triggers without touching policy (and vice versa).
 #[tauri::command]
@@ -70,7 +69,6 @@ pub(in crate::app) fn update_server_backup_settings(
     storage_limit: u32,
     auto_backup: Vec<String>,
     auto_backup_interval: u32,
-    auto_restart: bool,
     backup_policy: Option<String>,
     backup_max_count: Option<u32>,
     backup_max_age_days: Option<u32>,
@@ -85,7 +83,6 @@ pub(in crate::app) fn update_server_backup_settings(
             json!(normalize_auto_backup_modes(auto_backup)),
         ),
         ("auto_backup_interval", json!(auto_backup_interval.max(1))),
-        ("auto_restart", json!(auto_restart)),
     ];
     if let Some(policy) = backup_policy {
         updates.push((
@@ -599,6 +596,41 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(dir.path().join("mserve.json")).unwrap())
                 .unwrap();
         assert_eq!(written["whitelist_join_prompt"], json!("auto-hide"));
+    }
+
+    #[test]
+    fn a_backup_settings_save_leaves_auto_restart_to_the_settings_form() {
+        // BUG-106: it wrote the page's copy straight to mserve.json, past the
+        // run in progress and the settings form's pending value.
+        let dir = saved_server();
+        let directory = dir.path().to_string_lossy().to_string();
+        stage_server_settings_blocking(
+            &directory,
+            &form(dir.path(), json!({ "auto_restart": true })),
+        )
+        .unwrap();
+        let save_backup_settings = || {
+            update_server_backup_settings(
+                directory.clone(),
+                5,
+                vec!["on_close".to_string()],
+                30,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        };
+
+        save_backup_settings();
+        assert!(!get_runtime_config(dir.path()).unwrap().auto_restart);
+
+        // The next start applies the pending value; a save after it keeps it.
+        apply_pending_before_save(None, &directory);
+        save_backup_settings();
+        assert!(get_runtime_config(dir.path()).unwrap().auto_restart);
+        assert_eq!(read_saved_config(dir.path()).unwrap().0.storage_limit, 5);
     }
 
     #[test]
