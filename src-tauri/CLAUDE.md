@@ -43,7 +43,8 @@ src/app/
 │   │                     reservation.rs (claiming a directory for a start, and the
 │   │                     WakeHandoff a wake carries over) and relay_start.rs (binding
 │   │                     the seamless-wake relay and rewriting the files for a run)
-│   ├── setup.rs          initialize/import a server; setup/sync.rs syncs & repairs mserve.json
+│   ├── setup.rs          initialize/import a server; setup/sync.rs syncs & repairs mserve.json,
+│   │                     setup/copy.rs gives an imported copy of a server its own id
 │   ├── providers.rs      list/resolve provider versions (+ the cached-fetch, Fabric and
 │   │                     Forge installer helpers that modrinth.rs/modpack.rs reuse),
 │   │                     one file per source in providers/
