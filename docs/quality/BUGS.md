@@ -375,7 +375,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a server pinned to a Temurin runtime that was re-downloaded with an older mserve build.
 - How to confirm: Confirmed 2026-12-15: with only `temurin-21/jdk-21.0.8+9-jre` on disk and the pin at `jdk-21.0.5+11-jre`, `resolve_java_executable` returned the missing path. The frontend does the same: `resolveServerJavaExecutable` returns a pin without checking that it exists.
 - Suggested test: a missing managed pin under `temurin-<major>/` that holds exactly one runtime resolves to that runtime (and the pin is rewritten), while an unmanaged missing pin still errors.
-- Status: open
+- Status: fixed in fix/imports-and-versions (#231). The pin is resolved on each start, not rewritten, so Settings still shows the old path (test: `a_pin_into_a_renamed_runtime_folder_finds_the_runtime`).
 
 ## BUG-046 [low] [confirmed] read_property doesn't parse server.properties the way Java does
 - Where: src-tauri/src/app/support/server_properties.rs:183 (read_property)
@@ -560,7 +560,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: an installer run that prints many warnings to stderr and then fails.
 - How to confirm: Confirmed 2026-12-15: an installer stand-in that printed its error on stdout and six warnings on stderr gave a message holding only the last five warnings. The code keeps the last 5 lines of stdout followed by stderr, so five stderr lines are enough to hide the cause.
 - Suggested test: with noisy stderr and a final stdout error line, the reported message includes that stdout line.
-- Status: open
+- Status: fixed in fix/jvm-options (#228) (test: `stderr_warnings_do_not_hide_the_installers_error`).
 
 ## BUG-069 [low] [not a bug] Saving server settings can drop a runtime entry whose exited child isn't reaped yet
 - Where: src-tauri/src/app/commands/settings.rs:140 (liveness check `try_wait() == Ok(None)`, the same pattern BUG-021 fixed in the start path)
@@ -608,7 +608,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a program that accepts connections on the server's configured port but doesn't answer the status check, then Start.
 - How to confirm: not run. Found by reading while fixing BUG-041.
 - Suggested test: with a foreign listener on the server's port, a start never reports `online`.
-- Status: open
+- Status: fixed in fix/runtime-status (#232). Not covered: a program that takes the port between the check and Java's bind (tests: `a_start_notes_who_holds_the_servers_own_port`, `only_a_new_listener_on_a_held_port_is_the_server`).
 
 ## BUG-075 [low] [likely] A UTF-8 BOM hides the first server.properties key from the server, but not from mserve
 - Where: src-tauri/src/app/support/server_properties.rs:168 (the BOM is stripped before the first line is parsed)
@@ -616,7 +616,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a server.properties saved as "UTF-8 with BOM" (for example by an older Notepad) whose first line is `server-port=25570`.
 - How to confirm: partly checked while fixing BUG-046: a real `java.util.Properties` returned null for the first key of such a file. The test `a_utf8_bom_is_kept_and_the_first_key_still_matches` encodes mserve's current behaviour.
 - Suggested test: after mserve sets a key that is on the first line of a file with a BOM, Java's parsing rules find that key.
-- Status: open
+- Status: fixed in fix/server-properties-edits (#230). mserve drops the mark on every start and save (tests: `a_start_drops_a_bom_and_keeps_every_other_byte`, `a_save_drops_a_utf8_bom`).
 
 ## BUG-076 [low] [likely] The server.properties editor drops trailing spaces from values on save
 - Where: src/components/server-config-file-editor/properties-config.ts:66 (parsePropertiesMap trims each value)
@@ -624,7 +624,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a value with a deliberate trailing space (for example in `motd`), then save any other edit.
 - How to confirm: not run. Found by reading while fixing BUG-046. Check whether an untouched line is rewritten at all. Reading `server-port=25570 ` as 25570 is intended and should stay.
 - Suggested test: saving an unrelated edit leaves a line with a trailing space byte-for-byte unchanged.
-- Status: open
+- Status: fixed in fix/server-properties-edits (#230) (test: "keep their trailing spaces when another one is saved (BUG-076)").
 
 ## BUG-077 [low] [likely] A stray space after `server-port` makes mserve and Minecraft use different ports
 - Where: src-tauri/src/app/support/server_properties.rs (read_property ignores spaces around a value; ensure_rcon_enabled already rewrites padded RCON keys on start)
@@ -632,7 +632,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a server.properties with a space after the port, then Start.
 - How to confirm: not run as a whole. Found while fixing BUG-046.
 - Suggested test: starting with `server-port=25570 ` rewrites the line as `server-port=25570` and leaves every other line unchanged.
-- Status: open. Decided: mserve removes the space on start.
+- Status: fixed in fix/server-properties-edits (#230) (test: `a_start_removes_spaces_after_the_port_and_nothing_else`).
 
 ## BUG-078 [low] [likely] Clearing an op's level in the ops.json editor saves 0
 - Where: src/components/server-config-file-editor/json-config.ts (parseJsonCellValue)
@@ -640,7 +640,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: clear the level of an entry in the ops.json editor and save.
 - How to confirm: not run. Found by reading while fixing BUG-062.
 - Suggested test: saving a cleared number cell that had a value is refused with a message naming it.
-- Status: open
+- Status: fixed in fix/config-editor-validation (#224) (test: "refuses to save a cleared op level instead of writing 0 (BUG-078)").
 
 ## BUG-079 [low] [likely] A blocked config save is easy to miss
 - Where: src/components/server-config-file-editor/ (validation errors show only at the bottom of the editor)
@@ -648,7 +648,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: clear `server-port` near the top of a long server.properties form and click Save.
 - How to confirm: not run. Found by reading while fixing BUG-033. BUG-043's fix adds a toast for failed saves, so check what is left.
 - Suggested test: a save refused by validation shows a message that doesn't depend on the scroll position.
-- Status: open
+- Status: fixed in fix/config-editor-validation (#224). The reason sticks to the bottom of the view in all four editors. Not checked in a real window (test: the "refused saves (BUG-079)" case).
 
 ## BUG-080 [low] [likely] Velocity's `bind` can be cleared and saved as an empty address
 - Where: src/components/server-config-file-editor/toml-config.ts; VELOCITY_FEATURED_PROPERTIES in src/lib/server-config-files.ts
@@ -656,7 +656,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: clear the Bind field in the velocity.toml editor and save.
 - How to confirm: not run. Found by reading while fixing BUG-062. Check what Velocity does with an empty `bind`.
 - Suggested test: saving a cleared `bind` that had a value is refused with a message naming it.
-- Status: open
+- Status: fixed in fix/config-editor-validation (#224) (test: "refuses to save a cleared bind (BUG-080)").
 
 ## BUG-081 [low] [likely] Importing a copied server folder says "has been imported" but adds nothing
 - Where: src/data/servers.tsx (addServer ignores a server whose id is already listed); src/components/import-server.tsx (checks only for a duplicate directory)
@@ -664,7 +664,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: copy a server's folder, then import the copy.
 - How to confirm: not run. Found by reading while fixing BUG-056.
 - Suggested test: importing a folder whose id is already in use adds it under a new id.
-- Status: open
+- Status: fixed in fix/imports-and-versions (#231). A copy gets its own id, RCON credentials and no tunnel. A moved folder updates the listed server (tests: `importing_a_copied_folder_gives_it_its_own_identity`, `importing_a_moved_or_removed_server_keeps_its_id`).
 
 ## BUG-082 [medium] [likely] Saving a new BungeeCord proxy's settings can reset its port to 25565
 - Where: src/lib/mserve-server-mapper.ts (buildCreatedServer hardcodes 25565)
@@ -688,7 +688,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: create a proxy with an older Velocity version and start it.
 - How to confirm: the bug itself was not run. The older default is real: Velocity generated 25577, and used it when `bind` was missing, until its commit 00ed228 (2024-08-10, during 3.3.0-SNAPSHOT). 3.4.0 and later use 25565. 3.3.0-SNAPSHOT builds exist with both, and `config-version` is 2.7 on both sides, so neither tells them apart.
 - Suggested test: after velocity.toml is generated, a port the user never set follows its `bind`.
-- Status: open
+- Status: fixed in fix/imports-and-versions (#231), with the mserve.json key `telemetry_port_assumed`. Proxies saved before it are not repaired (tests: `an_assumed_proxy_port_follows_the_generated_bind_once`, `a_chosen_proxy_port_does_not_follow_the_bind`).
 
 ## BUG-085 [medium] [likely] Stopping a server that is still starting can restart it
 - Where: src/pages/server/hooks/use-server-runtime.ts and src/components/server-runtime-monitor.tsx (recovery also runs on `offline` when hasFlaggedBootFailure is true)
@@ -704,7 +704,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: start a server, open its page, stop it there, leave the page, then have an auto-restart or wake fail on boot with a Java error.
 - How to confirm: not run. Found by reading while fixing BUG-048.
 - Suggested test: a boot crash after a stop that happened on the server's page is still recovered by the monitor.
-- Status: open
+- Status: fixed in fix/runtime-status (#232) (tests: the two under "after a server page had the server (BUG-086)").
 
 ## BUG-087 [low] [likely] Two other commands can write config files while the server runs
 - Where: src-tauri/src/app/commands/config_files.rs (apply_server_properties); src-tauri/src/app/commands/networks.rs (write_server_network_file)
@@ -720,7 +720,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: open the server.properties editor, start the server so its port is reassigned, stop it, then save an unrelated edit.
 - How to confirm: not run. Found by reading while fixing BUG-071.
 - Suggested test: a save after the file changed on disk keeps the changes the user didn't make, or asks the user to reload.
-- Status: open
+- Status: fixed in fix/server-properties-edits (#230) for server.properties: only the edited keys are applied to the file as it is now (tests: `a_save_keeps_what_changed_on_disk_since_the_editor_loaded`, `a_staged_save_leaves_out_what_changed_on_disk_since_the_editor_loaded`). Other files are BUG-125.
 
 ## BUG-089 [low] [likely] Changing a velocity.toml setting whose table is missing drops the file's comments
 - Where: src/lib/toml-patch.ts (patchTomlText returns null for a new table); src/components/server-config-file-editor/toml-config.ts and src/lib/network-config-engine.ts then rewrite the whole file
@@ -728,7 +728,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a velocity.toml without an `[advanced]` table, then change a logging checkbox and save. Velocity's generated file has that table, so this needs a trimmed or hand-written file.
 - How to confirm: not run. Found by reading while fixing BUG-061.
 - Suggested test: patching in a key for a missing table appends the table and leaves the rest of the text unchanged.
-- Status: open
+- Status: fixed. Appending a missing table already worked since 8d8c1f6. fix/config-editor-validation (#224) covers files with a `[table.sub]` header (test: "appends a missing table to a file that has nested [a.b] tables (BUG-089)").
 
 ## BUG-090 [low] [likely] eula.txt, backup metadata, the server icon and .mserve-content.json are not written safely
 - Where: src-tauri/src/app/support/core.rs (write_eula) and src-tauri/src/app/support/backups.rs (backup metadata) write in place; src-tauri/src/app/commands/config_files.rs (set_server_icon) and src-tauri/src/app/support/content_meta.rs use a fixed temp name and don't flush
@@ -736,7 +736,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: interrupt one of these writes.
 - How to confirm: not run. Found by reading while fixing BUG-039.
 - Suggested test: each of them replaces the file through the shared `replace_file` helper, so the original stays intact when the write fails.
-- Status: open
+- Status: fixed in fix/safe-file-writes (#227), through `replace_file` (tests marked BUG-090 beside each write). Other unsafe writes are BUG-126.
 
 ## BUG-091 [medium] [likely] Builds marked RECOMMENDED are not treated as stable
 - Where: src-tauri/src/app/commands/providers.rs (resolve_fill compares the build's channel with `STABLE` only)
@@ -752,7 +752,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: import a Paper server with an older build of the latest version, then check for updates.
 - How to confirm: not run. Found by reading while fixing BUG-053. Check the other providers whose jar names carry a build.
 - Suggested test: importing `paper-1.20.1-196.jar` keeps build 196, and a newer build of 1.20.1 is offered.
-- Status: open
+- Status: fixed in fix/imports-and-versions (#231) for Paper, Folia and Purpur, also for servers imported earlier (tests: `a_paper_family_jar_keeps_its_build`, `an_already_imported_paper_server_gets_its_build_back`).
 
 ## BUG-093 [high] [confirmed] Backups and restores miss worlds kept in a world container
 - Where: src-tauri/src/app/support/backups.rs (snapshot and restore only look for worlds in the server folder itself)
@@ -768,7 +768,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: custom flag `@user_jvm_args.txt` where that file contains `-Xmx8G`, with another value in the Memory setting.
 - How to confirm: not run. Found by reading while fixing BUG-037. Check for each source whether it really wins over mserve's own flags. src-tauri/src/app/support/jvm_options.rs already collects them.
 - Suggested test: a start with `-Xmx` in an argfile says so in the console.
-- Status: open
+- Status: fixed in fix/jvm-options (#228). Checked with Java 17, 21 and 25: an argfile in the launch flags and `_JAVA_OPTIONS` win, `JDK_JAVA_OPTIONS` and `JAVA_TOOL_OPTIONS` don't (test: `heap_sizes_that_beat_the_memory_setting_are_named`).
 
 ## BUG-095 [low] [likely] Forge and NeoForge's user_jvm_args.txt is never used
 - Where: src-tauri/src/app/commands/runtime.rs (resolve_launch_argfile passes only win_args.txt / unix_args.txt)
@@ -776,7 +776,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: add an option to user_jvm_args.txt of a Forge server and start it with mserve.
 - How to confirm: not run. Found by reading while fixing BUG-037.
 - Suggested test: the start args of a Forge server whose folder has user_jvm_args.txt include it, once, also when the user already added it by hand.
-- Status: open. Needs a decision: should mserve pass the file? Its memory options can clash with the Memory setting (BUG-094).
+- Status: fixed in fix/jvm-options (#228). Decided: mserve passes the file and the Memory setting wins (tests: characterization_tests/jvm_args.rs).
 
 ## BUG-096 [medium] [likely] Custom flags lose a value that appears twice
 - Where: src-tauri/src/app/support/mserve_config.rs (normalize_custom_flags drops every repeated entry)
@@ -800,7 +800,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: paste a MOTD copied from server.properties into the sleeping MOTD field.
 - How to confirm: not run. Found by reading while fixing BUG-035.
 - Suggested test: `getStoredLiteralMotdValue('\u00A7aHello')` returns `§aHello`.
-- Status: open
+- Status: fixed in fix/motd-editor (#223), also for BungeeCord's config.yml (test: "literal MOTD store (sleeping MOTD, config.yml) (BUG-098)").
 
 ## BUG-099 [low] [likely] MiniMessage source mode ignores bold carried into line 2 when it limits the length
 - Where: src/components/motd-editor.tsx (clampRawMiniMessageLine measures each line on its own)
@@ -808,7 +808,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a Velocity MOTD whose first line leaves `<bold>` open, then type a full second line in source mode.
 - How to confirm: not run. Found by reading while fixing BUG-036.
 - Suggested test: with `<bold>` open from line 1, line 2 is cut at the width of bold text.
-- Status: open
+- Status: fixed in fix/motd-editor (#223) (tests: src/components/motd-editor/source-clamp.test.ts).
 
 ## BUG-100 [low] [likely] Aligning a MiniMessage MOTD that uses `<newline>` only aligns the first line
 - Where: src/lib/motd-format.ts (applyMotdAlignment splits on real line breaks only)
@@ -816,7 +816,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: center `A<newline>B` in the Velocity MOTD editor.
 - How to confirm: not run. Found by reading while fixing BUG-036.
 - Suggested test: centering `A<newline>B` pads both lines.
-- Status: open
+- Status: fixed in fix/motd-editor (#223) (tests: "aligning MiniMessage lines split by <newline> (BUG-100)").
 
 ## BUG-101 [low] [likely] A failed firewalld reload leaves permanent rules that apply later
 - Where: src-tauri/src/app/support/linux_firewall.rs (`--permanent --add-port` followed by `--reload`)
@@ -824,7 +824,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: firewall setup on a firewalld system where `--reload` fails.
 - How to confirm: not run. Found by reading while fixing BUG-044.
 - Suggested test: when the reload fails, only ports that were not permanent before are removed again, or the error says the rule will apply later.
-- Status: open
+- Status: fixed in fix/ipv6-sleep-firewalld (#226). The error says the rule applies later and how to remove it. mserve doesn't remove it (test: `a_failed_reload_says_the_saved_rule_applies_later`).
 
 ## BUG-102 [low] [likely] A failed Force Kill of an externally started server still shows it as offline
 - Where: src-tauri/src/app/commands/runtime.rs (force_kill_server_blocking, the adopted-server path), src/lib/server-controls.ts (forceKillServer sets `offline` in its catch)
@@ -832,7 +832,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: on Windows, start a server as administrator outside mserve, let mserve adopt it, then click Force Kill from a non-elevated mserve (`taskkill` is denied).
 - How to confirm: not run. Found by reading while cleaning up comments.
 - Suggested test: when the kill fails, the runtime entry stays and no offline event is emitted.
-- Status: open
+- Status: fixed in fix/runtime-status (#232) (tests: `a_failed_force_kill_keeps_the_adopted_server_as_it_was`, and the BUG-102 cases in server-controls.test.ts).
 
 ## BUG-103 [low] [likely] A menu or select inside a Sheet or AlertDialog closes the whole overlay on click-away
 - Where: src/components/ui/sheet.tsx (SheetContent), src/components/ui/alert-dialog.tsx
@@ -840,7 +840,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: open a Select or dropdown inside a sheet or alert dialog, then click another control in the same sheet. Nothing in the app is known to do this today.
 - How to confirm: not run. Found by reading while fixing U3.
 - Suggested test: the U3 dialog test, with a sheet that hosts a `FilterBar` or `Select`.
-- Status: open
+- Status: fixed in fix/ui-polish (#225) for Sheet. AlertDialog can't have it: Radix never closes it on an outside press (test: nested-layer-guard.test.tsx).
 
 ## BUG-104 [low] [confirmed] FilterBar's "Clear search" can't refocus the search input
 - Where: src/components/filter-bar.tsx:75-78 (FilterBarSearchInput), src/components/ui/input-group.tsx:150 (InputGroupInput)
@@ -848,7 +848,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: any render of a `FilterBar` with a search box. The warning shows in every Vitest run.
 - How to confirm: the React warning was seen in test output while working on U3. The focus loss follows from it.
 - Suggested test: render a `FilterBar` with a search value, click "Clear search", and assert the search input has focus.
-- Status: open
+- Status: fixed in fix/ui-polish (#225) (test: the BUG-104 case in filter-bar.test.tsx).
 
 ## BUG-105 [medium] [likely] A sleeping server answers the status ping out of order, so the server list shows no ping
 - Where: src-tauri/src/app/support/sleep_listener.rs (handle_connection status arm, echo_ping)
@@ -865,7 +865,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: start a server with Auto-restart on, turn it off in the Backups tab, then crash the server (or kill the JVM).
 - How to confirm: follows from the code; not run. Reported by the U15a agent while implementing #169.
 - Suggested test: start a fake-server run with `auto_restart: true`, call `update_server_backup_settings` with `auto_restart: false`, end the run unrequested after it was online, and assert no restart is scheduled. The fix is either updating the live runtime's `auto_restart` on save, or routing the field through pending settings like the main form.
-- Status: open
+- Status: fixed in fix/runtime-status (#232). The Backups tab no longer had the switch, but its save sent an old copy of the value. It doesn't any more. A change mid-run is Pending until the next start (test: `a_backup_settings_save_leaves_auto_restart_to_the_settings_form`).
 
 ## BUG-107 [low] [likely] The network canvas numbers "try #n" by position, counting backends left out of the try list
 - Where: src/pages/network/nodes.tsx:157 (`try #{member.tryIndex + 1}`)
@@ -873,7 +873,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a network with three backends where the middle one is not in the try list.
 - How to confirm: follows from the code; not run. Reported by the U18 agent while implementing #177.
 - Suggested test: render the canvas node for the third member of `[inTry, !inTry, inTry]` and assert it reads "try #2". Reusing the Network tab's numbering from `src/pages/server/network-members.ts` would keep the two views in step.
-- Status: open
+- Status: fixed in fix/ui-polish (#225) (test: NetworkCanvas.test.tsx).
 
 ## BUG-108 [low] [likely] Sleep mode can't bind when server-ip is an IPv6 address
 - Where: src-tauri/src/app/support/sleep_listener.rs:141 (`format!("{bind_host}:{}", params.server_port)`), resolve_bind_host and probe_host_for_bind
@@ -881,7 +881,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: set `server-ip` to an IPv6 address, turn on sleep mode, and let the server go idle.
 - How to confirm: follows from the code; not run. Reported by the U25 agent while implementing #182.
 - Suggested test: `resolve_bind_host` + the bind formatting with `server-ip=::1` produce `[::1]:<port>`, and a listener binds on it. Building a `SocketAddr` from the parsed `IpAddr` avoids the string formatting.
-- Status: open
+- Status: not a bug. Rust splits `::1:25565` at the last colon, so the bind works. fix/ipv6-sleep-firewalld (#226) adds a test (`an_ipv6_server_ip_can_be_bound_and_probed`).
 
 ## BUG-109 [high] [confirmed] Quitting mserve, or updating it on Windows, kills running servers without saving
 - Where: src-tauri/src/app/window.rs (quit_app, confirm_close), the Windows installer run by the updater
@@ -940,7 +940,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a scheduled or manual backup in the moment between the two.
 - How to confirm: follows from the code; not run.
 - Suggested test: claim a backup between the wait and the reservation and assert the start waits for it.
-- Status: open
+- Status: fixed in fix/start-restart-races (#233). The start checks the backup slot again as it claims the server, and a backup gives way to a start (tests: `a_start_and_a_backup_beginning_at_once_never_both_go_ahead`, `a_backup_during_a_start_runs_once_the_start_is_over`, `a_manual_backup_is_refused_while_the_server_starts`).
 
 ## BUG-117 [low] [likely] Restarting a server whose start is still being prepared reports a failure
 - Where: src-tauri/src/app/commands/runtime/stop.rs (restart_server_blocking)
@@ -948,7 +948,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: press Restart while the start waits for a backup or prepares files.
 - How to confirm: follows from the code; not run.
 - Suggested test: a restart during a start reservation ends with one running server and no error.
-- Status: open
+- Status: fixed in fix/start-restart-races (#233). A start in progress counts as the restart, and a cancelled one is waited for (tests: `a_restart_during_a_start_leaves_that_start_to_it`, `a_restart_after_a_cancelled_start_waits_for_it_to_wind_down`).
 
 ## BUG-118 [medium] [confirmed] "Clear all data" turns automatic error reports back on
 - Where: src/lib/local-storage.ts (clearAppStorage)
@@ -961,7 +961,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - What happens: only localStorage is cleared. The key and `telemetry.db` stay. The privacy policy says so, but the button's name suggests otherwise.
 - Trigger: connect playit.gg, then use Clear all data.
 - Suggested test: clearing also disconnects playit.gg and empties the statistics.
-- Status: open
+- Status: fixed in fix/clear-all-data (#229) (tests: "Settings Clear all data (BUG-119)", `clearing_empties_and_shrinks_the_file_and_keeps_recording`).
 
 ## BUG-120 [medium] [likely] Error reports can contain IPv6 addresses
 - Where: src/lib/sentry.ts (IPV4_PATTERN)
@@ -973,20 +973,106 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 ## BUG-121 [low] [confirmed] Error text is hard to read on dark surfaces
 - Where: src/index.css (`--destructive`), used as `text-destructive`
 - What happens: the red meant for button backgrounds is too dark as text in the dark theme, for example on the Feedback page.
-- Status: open
+- Status: fixed in fix/ui-polish (#225). At least 4.5:1 on every dark surface it is used on (test: destructive-text.test.ts). Not checked by eye.
 
 ## BUG-122 [low] [confirmed] Every confirm dialog logs a React ref warning in development
 - Where: src/components/ui/alert-dialog.tsx (AlertDialogOverlay)
 - What happens: the overlay takes no forwarded ref, so React 18 warns "Function components cannot be given refs".
 - Trigger: open any confirm dialog in a dev build.
-- Status: open
+- Status: fixed in fix/ui-polish (#225) (test: alert-dialog.test.tsx).
 
 ## BUG-123 [low] [likely] The sidebar's `outline` button variant draws no outline
 - Where: src/components/ui/sidebar-menu.tsx
 - What happens: it wraps an `oklch` variable in `hsl()`, so the shadow is invalid. Nothing uses the variant.
-- Status: open
+- Status: fixed in fix/ui-polish (#225). No test, since nothing uses the variant.
 
 ## BUG-124 [low] [confirmed] CI can fail with no code change when a new Rust version comes out
 - Where: .github/workflows/ci.yml (`dtolnay/rust-toolchain@stable`)
 - What happens: a new clippy lint fails the build. It happened with Rust 1.101 on 2026-12-24.
+- Status: fixed in ci/pin-rust (#222). The three workflows use a fixed Rust version.
+
+## BUG-125 [low] [likely] An editor left open can overwrite newer changes in velocity.toml, YAML, text files and whitelist.json
+- Where: src-tauri/src/app/commands/config_files.rs (write_managed_server_config_file_blocking)
+- What happens: BUG-088's fix covers server.properties. These files are written whole, so a change made on disk after the editor loaded the file is lost. While the server runs, a staged save keeps the server's version as `.bak`, except for whitelist.json, which saves live.
+- Trigger: open the velocity.toml editor, change the file with another program, then edit a field.
+- How to confirm: follows from the code; not run. Found while fixing BUG-088.
+- Suggested test: a save after the file changed on disk keeps that change, keeps a `.bak`, or asks the user to reload.
+- Status: open
+
+## BUG-126 [low] [likely] The playit key, restored configs and copied or downloaded jars are not written safely
+- Where: src-tauri/src/app/support/playit/secret.rs (write_secret), support/backups/restore.rs, support/core.rs (copy_jar_to_server_directory), support/download.rs (stream_to_file), support/pending_settings.rs (copy_pending_jar)
+- What happens: the rest of BUG-090. An interrupted write can leave a cut-off file. A partial jar is then reported as "already exists". None is a simple swap to `replace_file`: the key needs mode 0600 on Linux, and jars are too big to hold in memory.
+- Trigger: a crash or full disk during one of these writes.
+- How to confirm: not run. Found by reading while fixing BUG-090. Check which `stream_to_file` callers pass a final path.
+- Suggested test: a failed jar copy leaves no file at the destination.
+- Status: open
+
+## BUG-127 [low] [likely] Some players can't ping or wake a sleeping server over the other IP version
+- Where: src-tauri/src/app/support/sleep_listener.rs (bind_sleep_listener)
+- What happens: with `server-ip=::` on Windows the sleep listener takes IPv6 only, and without a `server-ip` it takes IPv4 only. The running server takes both. The seamless-wake relay already handles this with `bind_dual_stack` (wake_relay.rs).
+- Trigger: let a server sleep, then join it over IPv6.
+- How to confirm: partly checked while looking into BUG-108: an IPv4 client can't connect to a Rust listener on `[::]` on Windows.
+- Suggested test: a listener with no `server-ip` answers on both 127.0.0.1 and ::1.
+- Status: open
+
+## BUG-128 [low] [likely] A failed Stop or Restart on the server page always shows offline
+- Where: src/pages/server/hooks/use-server-runtime-actions.ts (handleStop, handleRestart)
+- What happens: the same fault as BUG-102. The error handler sets offline without asking the backend, although the server may still run.
+- Trigger: click Stop for a server started outside mserve that has RCON off.
+- How to confirm: not run. Found by reading while fixing BUG-102, whose fix asks for the state first.
+- Suggested test: a refused stop shows the status the backend reports.
+- Status: open
+
+## BUG-129 [low] [likely] A select inside the backup settings drawer may close the drawer on click-away
+- Where: src/components/ui/drawer.tsx (DrawerContent), src/components/backup-settings-drawer.tsx
+- What happens: the drawer has no guard like the one Dialog and Sheet share since BUG-103 (use-nested-layer-guard.ts).
+- Trigger: open the select in the backup settings, then click elsewhere in the drawer.
+- How to confirm: not run. Found by reading while fixing BUG-103. Try it in the app first.
+- Suggested test: the nested-layer-guard test with a drawer.
+- Status: open
+
+## BUG-130 [low] [likely] Opening a sheet probably logs a React ref warning in development
+- Where: src/components/ui/sheet.tsx (SheetOverlay)
+- What happens: the same as BUG-122: the overlay takes no forwarded ref.
+- Trigger: open any sheet in a dev build.
+- Status: open
+
+## BUG-131 [low] [likely] Memory figures ignore an override of the Memory setting
+- Where: src-tauri/src/app/commands/runtime/ (heap.rs, launch_args.rs) and the telemetry RAM percentage
+- What happens: when an argfile or `_JAVA_OPTIONS` wins over the Memory setting, the console says so since BUG-094's fix, but the RAM percentage and what Auto RAM learns still use mserve's own heap size. `-XX:VMOptionsFile=` can override it without a console line.
+- Trigger: set `_JAVA_OPTIONS=-Xmx8G` and start a server with 4 GB.
+- How to confirm: not run. Found by reading while fixing BUG-094.
+- Suggested test: with a winning `-Xmx8G`, the recorded maximum is 8 GB.
+- Status: open
+
+## BUG-132 [low] [likely] Importing a Fabric server drops the loader version
+- Where: src-tauri/src/app/support/mserve_config/provider.rs
+- What happens: the Fabric version of BUG-092. A newer loader reads "can't be compared" instead of an update offer.
+- Trigger: import a Fabric server with an older loader, then check for updates.
+- How to confirm: not run. Found by reading while fixing BUG-092.
+- Suggested test: importing a Fabric server jar keeps its loader version.
+- Status: open
+
+## BUG-133 [low] [likely] The ops.json editor accepts levels Minecraft doesn't have
+- Where: src/components/server-config-file-editor/json-config.ts (parseJsonCellValue)
+- What happens: any number is saved, such as 9 or 1.5. Minecraft uses 0 to 4. The "row N" in messages can also be off when an empty row sits above.
+- Trigger: type 9 as an op's level.
+- How to confirm: follows from the code; not run. Found while fixing BUG-078.
+- Suggested test: a level outside 0 to 4 is refused with a message naming the player.
+- Status: open
+
+## BUG-134 [low] [likely] The message editor miscounts an escaped color code and an escaped `<newline>`
+- Where: src/components/motd-editor/source-clamp.ts (clampRawLegacyLine), src/lib/motd-preview.ts
+- What happens: in source view, a typed `\u00A7a` counts as 7 visible characters toward the line length. In MiniMessage, `\<newline>` is treated as a line break, though in game it is plain text.
+- Trigger: type `\u00A7a` before a long line in source view.
+- How to confirm: not run. Found by reading while fixing BUG-098 and BUG-100.
+- Suggested test: `\u00A7a` takes no width in the length limit.
+- Status: open
+
+## BUG-135 [low] [likely] On Linux, a refused kill is reported as a success
+- Where: src-tauri/src/app/support/process.rs (kill_process_tree)
+- What happens: the result of the signal isn't checked. Hard to reach, since mserve normally can't find another user's process.
+- Trigger: Force Kill a server that belongs to another user.
+- How to confirm: not run. Found by reading while fixing BUG-102.
+- Suggested test: killing a process that may not be signaled returns an error.
 - Status: open
