@@ -45,8 +45,8 @@ mod windows_firewall;
 mod world_folders;
 
 pub(super) use auto_backup::{
-    AutoBackupClaim, is_backup_slot_taken, servers_with_backup_tasks, try_claim_auto_backup,
-    wait_for_auto_backup,
+    AutoBackupClaim, is_backup_slot_taken, is_booting, servers_with_backup_tasks,
+    try_claim_auto_backup, wait_for_auto_backup,
 };
 pub(super) use auto_ram::*;
 pub(super) use backups::*;

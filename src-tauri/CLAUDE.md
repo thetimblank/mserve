@@ -260,6 +260,8 @@ struct RuntimeState { processes: Arc<Mutex<HashMap<String, ServerRuntime>>> }
   limit. It also triggers the automatic backups: on start (starting →
   online), on close (after a graceful stop, crash or sleep, never a force-kill)
   and on an interval while online, reading the modes from mserve.json each time.
+  A world is never copied while its server boots: a start waits for the backup slot,
+  a backup that meets a claimed start runs after it (`is_booting` in `auto_backup.rs`).
   Once a run is online it starts the run's Toybox scheduler (`toybox_scheduler.rs`).
   The loop is in `supervisor.rs`; `supervisor/run_end.rs` handles an exit or sleep,
   `decisions.rs` the pure state choices, `auto_restart.rs` the relaunch.

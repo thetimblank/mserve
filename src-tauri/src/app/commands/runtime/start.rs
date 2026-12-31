@@ -7,7 +7,7 @@ use super::launch_args::{
 };
 use super::relay_start::{RelayStart, start_relay};
 use super::reservation::{
-    REAP_WAIT, WakeHandoff, check_start_over_existing, new_runtime, release_reservation,
+    REAP_WAIT, StartClaim, WakeHandoff, check_start_claim, new_runtime, release_reservation,
     wait_for_supervisor_reap,
 };
 use super::start_ports::resolve_start_port;
@@ -21,12 +21,11 @@ use crate::app::support::refuse_while_quitting;
 use crate::app::support::{
     AutoRun, GC_LOG_DIR, RconSession, can_bind_port, commit_lesson, emit_output_reader,
     emit_system_line, ensure_rcon_enabled, estimated_start_secs, forget_auto_run,
-    get_runtime_config, is_restoring, isolate_in_own_process_group, kill_child_process_group,
-    next_generation, no_window_command, patch_mserve_json, plan_server_files,
-    release_child_from_app_lifetime, resolve_bind_host, resolve_listen_ip,
-    resolve_telemetry_target, restore_leftover_server_files, server_key, set_server_port,
-    spawn_supervisor, tie_child_to_app_lifetime, wait_for_auto_backup, wait_for_port_release,
-    wants_wake_relay,
+    get_runtime_config, isolate_in_own_process_group, kill_child_process_group, next_generation,
+    no_window_command, patch_mserve_json, plan_server_files, release_child_from_app_lifetime,
+    resolve_bind_host, resolve_listen_ip, resolve_telemetry_target, restore_leftover_server_files,
+    server_key, set_server_port, spawn_supervisor, tie_child_to_app_lifetime, wait_for_auto_backup,
+    wait_for_port_release, wants_wake_relay,
 };
 use crate::app::{LifecycleState, RuntimeState, ServerRuntimeStateEvent};
 use std::path::PathBuf;
@@ -68,6 +67,11 @@ pub(in crate::app) fn start_server_internal(
     let key = server_key(&directory);
     // Early, before any waiting or file writes; checked again with the claim.
     refuse_while_quitting(&processes)?;
+    let known_run = processes
+        .lock()
+        .map_err(|_| "Runtime lock failed.")?
+        .get(&key)
+        .map(|runtime| runtime.generation);
     wait_for_auto_backup(&app, &directory)?;
     wait_for_supervisor_reap(&processes, &key, REAP_WAIT);
     // A relayed run mserve never saw end (a crash or a kill) left the server
@@ -82,7 +86,8 @@ pub(in crate::app) fn start_server_internal(
     // below, and server.properties is read by the port checks and the launch.
     apply_pending_before_launch(&app, &directory, &processes);
     let config = get_runtime_config(&directory_path)?;
-    let java_executable = resolve_java_executable(&config, java_executable.as_deref())?;
+    let requested_java = java_executable;
+    let java_executable = resolve_java_executable(&config, requested_java.as_deref())?;
     ensure_java_executable_exists(&java_executable)?;
     let (host, configured_port) = resolve_telemetry_target(&config, &directory_path);
     let is_proxy = provider_is_proxy(&config);
@@ -98,15 +103,15 @@ pub(in crate::app) fn start_server_internal(
     // right before the spawn (the "wake" path).
     let (wake_handoff, server_port, heap, auto_plan) = {
         let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
-        refuse_while_quitting(&processes)?;
-        if is_restoring(&key) {
-            return Err(
-                "A backup is being restored for this server. Try again when it's done.".to_string(),
-            );
-        }
-        let sleeping_port = match guard.get_mut(&key) {
-            Some(existing) => check_start_over_existing(existing)?,
-            None => None,
+        let sleeping_port = match check_start_claim(&processes, &mut guard, &key, known_run)? {
+            StartClaim::Clear(sleeping_port) => sleeping_port,
+            StartClaim::StartedMeanwhile => return Ok("Server is already starting.".to_string()),
+            StartClaim::BackupRunning => {
+                // Nothing is claimed yet. Wait for it from the top: the backup can
+                // take minutes, and the settings read above may change meanwhile.
+                drop(guard);
+                return start_server_internal(directory, requested_java, processes, app);
+            }
         };
 
         // Sequential port assignment: if the resolved port is already claimed by

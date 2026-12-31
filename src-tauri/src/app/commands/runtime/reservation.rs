@@ -3,8 +3,8 @@
 use super::start::default_sleep_motd;
 use super::{Processes, provider_is_proxy, resolve_server_id, shutdown_commands_for};
 use crate::app::support::{
-    ALL_INTERFACES, WakeRelay, infer_provider_version, offline_state_event, remove_if_current,
-    wait_for_listener_exit,
+    ALL_INTERFACES, WakeRelay, infer_provider_version, is_backup_slot_taken, is_restoring,
+    offline_state_event, refuse_while_quitting, remove_if_current, wait_for_listener_exit,
 };
 use crate::app::{LifecycleState, RuntimeServerConfig, ServerRuntime, TpsCommandState};
 use std::collections::{HashMap, VecDeque};
@@ -115,6 +115,60 @@ pub(super) fn check_start_over_existing(
         return Ok(Some(existing.server_port));
     }
     Ok(None)
+}
+
+/// Whether a start may claim its server now.
+#[derive(Debug, PartialEq)]
+pub(super) enum StartClaim {
+    /// Yes. Holds the port of the sleeping run it replaces, if any.
+    Clear(Option<u16>),
+    /// Not before the backup that took the slot since the start waited for it.
+    BackupRunning,
+    /// No, and it needn't: another start claimed the server while this one was
+    /// waiting (a restart pressed meanwhile, say).
+    StartedMeanwhile,
+}
+
+/// Whether another start than the run `known` (`None`: there was none) has the
+/// server: it is up, or coming up.
+pub(super) fn is_started_anew(
+    processes: &HashMap<String, ServerRuntime>,
+    key: &str,
+    known: Option<u64>,
+) -> bool {
+    processes.get(key).is_some_and(|runtime| {
+        Some(runtime.generation) != known
+            && (runtime.child.is_some() || is_start_reservation(runtime))
+    })
+}
+
+/// The checks of a start that must hold until its reservation is in `guard`, the
+/// locked `processes`. A backup takes its slot first and then looks for the
+/// reservation (see `is_booting`), so none can copy the world while it boots.
+/// `known` is the run the server had when this start was asked for.
+pub(super) fn check_start_claim(
+    processes: &Processes,
+    guard: &mut HashMap<String, ServerRuntime>,
+    key: &str,
+    known: Option<u64>,
+) -> Result<StartClaim, String> {
+    refuse_while_quitting(processes)?;
+    if is_started_anew(guard, key, known) {
+        return Ok(StartClaim::StartedMeanwhile);
+    }
+    if is_restoring(key) {
+        return Err(
+            "A backup is being restored for this server. Try again when it's done.".to_string(),
+        );
+    }
+    let sleeping_port = match guard.get_mut(key) {
+        Some(existing) => check_start_over_existing(existing)?,
+        None => None,
+    };
+    if is_backup_slot_taken(key) {
+        return Ok(StartClaim::BackupRunning);
+    }
+    Ok(StartClaim::Clear(sleeping_port))
 }
 
 /// How long a start waits for the wake listener to close its socket. Covers a
@@ -306,6 +360,7 @@ mod tests {
     use super::super::Processes;
     use super::super::test_support::runtime_with_exited_child;
     use super::*;
+    use crate::app::support::{is_booting, try_claim_auto_backup};
     use std::sync::{Arc, Mutex};
 
     #[test]
@@ -356,6 +411,84 @@ mod tests {
             .insert("a".to_string(), runtime_with_exited_child());
         wait_for_supervisor_reap(&processes, "a", Duration::from_millis(200));
         assert!(processes.lock().unwrap()["a"].child.is_some());
+    }
+
+    #[test]
+    fn a_start_waits_for_a_backup_that_slipped_in_before_its_claim() {
+        // BUG-116: the slot was only looked at well before the claim.
+        let key = "c:/servers/backup-before-claim";
+        let processes = Processes::default();
+        let check = || check_start_claim(&processes, &mut processes.lock().unwrap(), key, None);
+        assert_eq!(check(), Ok(StartClaim::Clear(None)));
+
+        let backup = try_claim_auto_backup(key).unwrap();
+        assert_eq!(check(), Ok(StartClaim::BackupRunning));
+
+        drop(backup);
+        assert_eq!(check(), Ok(StartClaim::Clear(None)));
+    }
+
+    #[test]
+    fn a_start_overtaken_while_it_waited_is_not_a_failure() {
+        // BUG-117: a restart pressed while a start waits for a backup may get the
+        // server first. The waiting start used to fail then.
+        let key = "a";
+        let mut reservation = runtime_with_exited_child();
+        reservation.child = None;
+        reservation.pid = None;
+        reservation.state = LifecycleState::Starting;
+        reservation.generation = 2;
+        let processes: Processes = Arc::new(Mutex::new(
+            [(key.to_string(), reservation)].into_iter().collect(),
+        ));
+        let check =
+            |known| check_start_claim(&processes, &mut processes.lock().unwrap(), key, known);
+
+        assert_eq!(check(None), Ok(StartClaim::StartedMeanwhile));
+        assert_eq!(check(Some(1)), Ok(StartClaim::StartedMeanwhile));
+        // Already starting when this start was asked for.
+        assert!(check(Some(2)).is_err());
+    }
+
+    #[test]
+    fn a_start_and_a_backup_beginning_at_once_never_both_go_ahead() {
+        // BUG-116, over many tries at the same moment.
+        let key = "c:/servers/start-meets-backup";
+        for _ in 0..500 {
+            let processes = Processes::default();
+            let together = Arc::new(std::sync::Barrier::new(2));
+            let start = std::thread::spawn({
+                let (processes, together) = (processes.clone(), together.clone());
+                move || {
+                    together.wait();
+                    let mut guard = processes.lock().unwrap();
+                    let claim = check_start_claim(&processes, &mut guard, key, None).unwrap();
+                    if claim == StartClaim::BackupRunning {
+                        return false;
+                    }
+                    let mut reservation = new_runtime(
+                        key.to_string(),
+                        key,
+                        &RuntimeServerConfig::default(),
+                        "127.0.0.1".to_string(),
+                        25565,
+                        1,
+                        LifecycleState::Starting,
+                    );
+                    reservation.java_executable = Some("java".to_string());
+                    guard.insert(key.to_string(), reservation);
+                    true
+                }
+            });
+            // Held until the start has decided, like a backup that is copying.
+            together.wait();
+            let slot = try_claim_auto_backup(key).unwrap();
+            let backs_up = !is_booting(&processes, key);
+            let starts = start.join().unwrap();
+            drop(slot);
+
+            assert!(!(starts && backs_up));
+        }
     }
 
     /// A sleeping runtime plus a stand-in wake listener: a thread that holds the

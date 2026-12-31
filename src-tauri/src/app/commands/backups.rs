@@ -1,21 +1,26 @@
 use super::super::support::{
     AutoBackupClaim, RestoreClaim, claim_restore, enforce_backup_retention, ensure_not_proxy,
-    is_backup_slot_taken, is_incomplete_backup, is_restoring, refuse_while_quitting,
+    is_backup_slot_taken, is_booting, is_incomplete_backup, is_restoring, refuse_while_quitting,
     restore_backup_contents, server_key, set_backup_locked, skipped_restore_worlds,
     snapshot_before_restore, snapshot_then_retain, try_claim_auto_backup,
 };
 use super::super::{
-    CreateBackupResult, RestoreBackupPayload, RestoreBackupResult, RuntimeState,
+    CreateBackupResult, RestoreBackupPayload, RestoreBackupResult, RuntimeState, ServerRuntime,
     SetBackupLockedPayload,
 };
 use super::run_blocking;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use tauri::State;
+
+type Processes = Arc<Mutex<HashMap<String, ServerRuntime>>>;
 
 const BACKUP_BEING_RESTORED: &str =
     "A backup is being restored for this server. Try again when it's done.";
 const BACKUP_SLOT_TAKEN: &str =
     "A backup of this server is being created or deleted. Try again when it's done.";
+const SERVER_STARTING: &str = "The server is starting, so its worlds can't be copied right now. Try again when it's online or stopped.";
 
 /// The server folder a command that creates or changes a backup works on.
 /// Proxies are refused, they have no backups.
@@ -77,21 +82,33 @@ pub(in crate::app) async fn create_server_backup(
     directory: String,
     name: Option<String>,
     reason: Option<String>,
+    state: State<'_, RuntimeState>,
 ) -> Result<CreateBackupResult, String> {
-    run_blocking(move || {
-        let server_directory = resolve_server_with_backups(&directory)?;
-        let _claim = claim_backup_slot(&directory)?;
+    let processes = state.processes.clone();
+    run_blocking(move || create_backup(&processes, &directory, name, reason)).await
+}
 
-        let reason = reason.unwrap_or_else(|| "manual".to_string());
-        let (backup, deleted_backups_count) =
-            snapshot_then_retain(&server_directory, name, &reason, &[])?;
+fn create_backup(
+    processes: &Processes,
+    directory: &str,
+    name: Option<String>,
+    reason: Option<String>,
+) -> Result<CreateBackupResult, String> {
+    let server_directory = resolve_server_with_backups(directory)?;
+    let _claim = claim_backup_slot(directory)?;
+    // After the claim, see `is_booting`.
+    if is_booting(processes, &server_key(directory)) {
+        return Err(SERVER_STARTING.to_string());
+    }
 
-        Ok(CreateBackupResult {
-            backup,
-            deleted_backups_count,
-        })
+    let reason = reason.unwrap_or_else(|| "manual".to_string());
+    let (backup, deleted_backups_count) =
+        snapshot_then_retain(&server_directory, name, &reason, &[])?;
+
+    Ok(CreateBackupResult {
+        backup,
+        deleted_backups_count,
     })
-    .await
 }
 
 /// Re-applies the server's retention settings to its existing backups without
@@ -219,6 +236,8 @@ pub(in crate::app) async fn set_server_backup_locked(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::commands::new_runtime;
+    use crate::app::{LifecycleState, RuntimeServerConfig};
     use std::fs;
 
     fn server_with_backup(name: &str) -> (tempfile::TempDir, PathBuf) {
@@ -468,11 +487,37 @@ mod tests {
     }
 
     fn create(server: &Path) -> Result<CreateBackupResult, String> {
-        tauri::async_runtime::block_on(create_server_backup(
-            server.to_string_lossy().into_owned(),
-            None,
-            None,
-        ))
+        create_backup(&Processes::default(), &server.to_string_lossy(), None, None)
+    }
+
+    #[test]
+    fn a_manual_backup_is_refused_while_the_server_starts() {
+        // BUG-116: a start that claimed the server first no longer looks at the
+        // backup slot, so the world would be copied while the server boots.
+        let (dir, _older, _newer) = server_over_its_backup_limit();
+        let directory = dir.path().to_str().unwrap();
+        let key = server_key(directory);
+        let mut starting = new_runtime(
+            directory.to_string(),
+            &key,
+            &RuntimeServerConfig::default(),
+            "127.0.0.1".to_string(),
+            25565,
+            1,
+            LifecycleState::Starting,
+        );
+        starting.java_executable = Some("java".to_string());
+        let processes = Processes::default();
+        processes.lock().unwrap().insert(key.clone(), starting);
+        let backups = || fs::read_dir(dir.path().join(".backups")).unwrap().count();
+
+        let refused = create_backup(&processes, directory, None, None);
+        assert_eq!(refused.err().unwrap(), SERVER_STARTING);
+        assert_eq!(backups(), 2);
+        assert!(!is_backup_slot_taken(&key));
+
+        processes.lock().unwrap().remove(&key);
+        assert!(create_backup(&processes, directory, None, None).is_ok());
     }
 
     fn apply_retention(server: &Path) -> Result<usize, String> {

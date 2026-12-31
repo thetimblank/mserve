@@ -163,6 +163,7 @@ impl SchedulerSink for AppSink {
     fn backup(&self) {
         spawn_auto_backup(
             self.app.clone(),
+            self.processes.clone(),
             self.directory.clone(),
             AutoBackupReason::Scheduled,
         );
