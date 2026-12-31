@@ -59,9 +59,10 @@ pub(super) fn managed_server_directory(directory: &str) -> Result<PathBuf, Strin
 }
 
 /// Updates only the backup-related fields in mserve.json (`storage_limit`,
-/// `auto_backup`, `auto_backup_interval`, retention policy and scope). Does not require the server to be offline so these settings can be
-/// changed while the server is running. The retention fields are optional so
-/// callers can update triggers without touching policy (and vice versa).
+/// `auto_backup`, `auto_backup_interval`, retention policy and scope). Does not
+/// require the server to be offline so these settings can be changed while the
+/// server is running. The retention fields are optional so callers can update
+/// triggers without touching policy (and vice versa).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub(in crate::app) fn update_server_backup_settings(
