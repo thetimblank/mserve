@@ -184,6 +184,19 @@ fn show_main_window(app: &tauri::AppHandle) {
             .build();
 }
 
+/// mserve was opened again (`app/single_instance.rs`): show this one.
+pub(super) fn show_for_later_launch(app: &tauri::AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        // Still starting: the main window stays hidden until its page is ready.
+        if let Some(splash) = handle.get_webview_window("splashscreen") {
+            let _ = splash.set_focus();
+            return;
+        }
+        show_main_window(&handle);
+    });
+}
+
 /// Tray "Quit" handler. With the UI open, route through the normal close flow so
 /// the running-servers warning can intervene. Backgrounded (no window to host the
 /// dialog), stop the servers and exit. While quitting the item reads "Force

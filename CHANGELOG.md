@@ -64,6 +64,7 @@ updating, so write what a server owner notices, in plain words.
 - A server starts again after a newer Java download renamed the folder it used.
 - Clicking away from an open dropdown in the backup settings closes only the dropdown, not the whole panel.
 - A server no longer shows as online when another program is using its port, or as offline when Force Kill didn't work.
+- Opening MSERVE while it is already running, for example in the tray, now brings that window forward instead of starting a second MSERVE that manages the same servers.
 - Players can see and wake a sleeping server over IPv6 as well as IPv4.
 - New proxies on older Velocity versions are checked on the port they really use.
 - Color codes, line length and alignment in the server list message editor match what players see.

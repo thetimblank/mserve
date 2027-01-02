@@ -109,6 +109,9 @@ the **run-debug** skill.
   - `app-quit-cancelled` — an update didn't install, so mserve carries on (`app/window.rs`)
   - `server-backups-changed` — an automatic backup (on start, on close, interval, or a Toybox schedule's `scheduled`) finished or failed (`support/auto_backup.rs`)
   - `toybox-timer-state` — the Toybox countdowns running on a server, with their time left, on every start, end or cancel (`support/toybox_scheduler.rs`, `commands/toybox.rs`)
+- **One mserve at a time:** a second launch shows the running one's window and ends
+  (`app/single_instance.rs`). `npm run tauri dev` shares its app data, so it ends too, with
+  a line in the terminal, while an installed mserve runs: quit that one first.
 - **Quitting stops servers, it doesn't kill them:** every normal quit goes through
   `confirm_close` → `commands/runtime/quit.rs`: each owned server gets the Stop
   button's stop at once, nothing can start (`support/quit_state.rs`), and mserve

@@ -67,6 +67,8 @@ socket2 = "0.6"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Networking_WinSock",
+    # The event in app/single_instance/win.rs.
+    "Win32_Security_Authorization",
     "Win32_System_JobObjects",
     # Holding a Windows shutdown open while the servers save (app/session_end.rs).
     "Win32_System_LibraryLoader",
