@@ -1029,13 +1029,13 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: open the select in the backup settings, then click elsewhere in the drawer.
 - How to confirm: not run. Found by reading while fixing BUG-103. Try it in the app first.
 - Suggested test: the nested-layer-guard test with a drawer.
-- Status: open
+- Status: fixed in fix/drawer-and-sheet (test: the BUG-129 case in nested-layer-guard.test.tsx). Not checked in a real window.
 
 ## BUG-130 [low] [likely] Opening a sheet probably logs a React ref warning in development
 - Where: src/components/ui/sheet.tsx (SheetOverlay)
 - What happens: the same as BUG-122: the overlay takes no forwarded ref.
 - Trigger: open any sheet in a dev build.
-- Status: open
+- Status: fixed in fix/drawer-and-sheet. The drawer's overlay had the same warning (tests: sheet.test.tsx, drawer.test.tsx).
 
 ## BUG-131 [low] [likely] Memory figures ignore an override of the Memory setting
 - Where: src-tauri/src/app/commands/runtime/ (heap.rs, launch_args.rs) and the telemetry RAM percentage
