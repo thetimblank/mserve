@@ -67,6 +67,7 @@ const defaultJsonColumnsForFile = (fileName: string): JsonColumn[] => {
 					key: 'level',
 					label: 'Level',
 					kind: 'number',
+					fixedKind: true,
 					defaultValue: '4',
 					placement: 'main',
 					widthClass: 'w-20',
@@ -75,6 +76,7 @@ const defaultJsonColumnsForFile = (fileName: string): JsonColumn[] => {
 					key: 'bypassesPlayerLimit',
 					label: 'Bypass limit',
 					kind: 'boolean',
+					fixedKind: true,
 					placement: 'main',
 					widthClass: 'w-28',
 					tooltip: 'Bypasses the player limit: this op can join even when the server is full.',
@@ -136,7 +138,7 @@ export const inferJsonColumns = (records: JsonRecord[], fileName: string): JsonC
 			const kind = getJsonValueKind(value);
 
 			if (existing) {
-				if (existing.kind !== kind) {
+				if (existing.kind !== kind && !existing.fixedKind) {
 					columns.set(key, { ...existing, kind: inferJsonColumnKind(records, key) });
 				}
 				continue;
@@ -340,6 +342,18 @@ const stringifyJsonRow = (record: JsonRecord, columns: JsonColumn[]) => {
 	return values;
 };
 
+/**
+ * Text a fixed-kind column can't read, such as a hand-written `"level": "abc"`.
+ * It is written back as it was rather than turned into another value. A blank
+ * cell is not kept: a cleared number has to be refused.
+ */
+const isUnreadableText = (kind: JsonColumnKind, value: string) => {
+	const text = value.trim().toLowerCase();
+	if (!text) return false;
+	if (kind === 'number') return !Number.isFinite(Number(text));
+	return kind === 'boolean' && text !== 'true' && text !== 'false';
+};
+
 const parseJsonCellValue = (kind: JsonColumnKind, value: string, fieldName: string) => {
 	switch (kind) {
 		case 'number': {
@@ -396,11 +410,11 @@ export const jsonRowsToRecords = (
 		const rowName = row.values.name?.trim() || `row ${rowNumber(index)}`;
 
 		for (const column of columns) {
-			record[column.key] = parseJsonCellValue(
-				column.kind,
-				row.values[column.key] ?? '',
-				`${column.label} for ${rowName}`,
-			);
+			const value = row.values[column.key] ?? '';
+			record[column.key] =
+				column.fixedKind && isUnreadableText(column.kind, value)
+					? value
+					: parseJsonCellValue(column.kind, value, `${column.label} for ${rowName}`);
 		}
 
 		for (const [key, value] of Object.entries(row.values)) {

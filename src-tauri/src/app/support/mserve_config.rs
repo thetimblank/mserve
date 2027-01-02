@@ -9,6 +9,7 @@ use super::RAM_MODE_AUTO;
 use super::proxy_config::ProxyKind;
 use super::server_properties::read_property;
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 pub(in crate::app) use hosting_choice::*;
@@ -213,23 +214,58 @@ pub(in crate::app) fn default_synced_config(directory: &Path) -> SyncedMserveCon
     }
 }
 
+/// The jar a folder with none saved is launched with: a Fabric launcher if it
+/// has one, since `server.jar` beside it is vanilla. Else the first by name, in
+/// any case, so the choice doesn't depend on the order the file system lists.
 pub(in crate::app) fn find_first_jar_file_name(directory: &Path) -> Option<String> {
-    if let Ok(entries) = fs::read_dir(directory) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() {
-                continue;
-            }
-            let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
-                continue;
-            };
-            if name.to_lowercase().ends_with(".jar") {
-                return Some(name.to_string());
-            }
-        }
-    }
+    let mut names: Vec<String> = fs::read_dir(directory)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.to_lowercase().ends_with(".jar"))
+        .collect();
+    names.sort_by_cached_key(|name| (name.to_uppercase(), name.clone()));
 
-    None
+    names
+        .iter()
+        .find(|name| is_fabric_launcher(directory, name))
+        .or_else(|| names.first())
+        .cloned()
+}
+
+/// A jar named for Fabric that starts a server: by a launcher's own file name,
+/// or by its main class if renamed. Mods and the installer are named for it too.
+fn is_fabric_launcher(directory: &Path, name: &str) -> bool {
+    if infer_provider_from_jar_file(name).as_deref() != Some("fabric") {
+        return false;
+    }
+    let lower = name.to_lowercase();
+    lower == "fabric-server-launch.jar"
+        || lower == "fabric-server-launcher.jar"
+        || infer_fabric_launcher(name).is_some()
+        || jar_main_class(&directory.join(name)).is_some_and(|class| {
+            class == "net.fabricmc.installer.ServerLauncher"
+                || class.ends_with(".FabricServerLauncher")
+        })
+}
+
+fn jar_main_class(path: &Path) -> Option<String> {
+    let mut archive = zip::ZipArchive::new(fs::File::open(path).ok()?).ok()?;
+    let mut manifest = String::new();
+    archive
+        .by_name("META-INF/MANIFEST.MF")
+        .ok()?
+        .take(64 * 1024)
+        .read_to_string(&mut manifest)
+        .ok()?;
+    // A manifest wraps long lines, and a continuation starts with a space.
+    manifest
+        .replace("\r\n ", "")
+        .replace("\n ", "")
+        .lines()
+        .find_map(|line| line.strip_prefix("Main-Class:"))
+        .map(|class| class.trim().to_string())
 }
 
 /// Keeps the known auto-backup triggers (`interval`, `on_close`, `on_start`),
@@ -558,5 +594,113 @@ mod tests {
         assert_eq!(default_telemetry_port(dir.path(), "paper"), 25565);
         fs::write(dir.path().join("config.yml"), "listeners: [\n").unwrap();
         assert_eq!(default_telemetry_port(dir.path(), "waterfall"), 25577);
+    }
+
+    /// A jar with only a manifest, wrapped at 72 bytes a line as Java writes it.
+    fn write_jar(path: &Path, main_class: &str) {
+        use std::io::Write;
+
+        let mut line = format!("Main-Class: {main_class}");
+        let mut manifest = "Manifest-Version: 1.0\r\n".to_string();
+        while line.len() > 70 {
+            let rest = line.split_off(70);
+            manifest.push_str(&line);
+            manifest.push_str("\r\n");
+            line = format!(" {rest}");
+        }
+        manifest.push_str(&line);
+        manifest.push_str("\r\n\r\n");
+
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        writer
+            .start_file(
+                "META-INF/MANIFEST.MF",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+        writer.write_all(manifest.as_bytes()).unwrap();
+        writer.finish().unwrap();
+    }
+
+    const VANILLA_MAIN: &str = "net.minecraft.bundler.Main";
+    const FABRIC_META_MAIN: &str = "net.fabricmc.installer.ServerLauncher";
+
+    #[test]
+    fn a_fabric_launcher_wins_over_the_vanilla_jar_beside_it() {
+        // BUG-142: the first jar was taken, here the vanilla one.
+        for (launcher, main_class) in [
+            ("start-fabric.jar", FABRIC_META_MAIN),
+            // The installer's launch jar, renamed. The class name wraps.
+            (
+                "start-fabric.jar",
+                "net.fabricmc.loader.impl.launch.server.FabricServerLauncher",
+            ),
+            (
+                "start-fabric.jar",
+                "net.fabricmc.loader.launch.server.FabricServerLauncher",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            write_jar(&dir.path().join("server.jar"), VANILLA_MAIN);
+            write_jar(&dir.path().join(launcher), main_class);
+
+            let config = default_synced_config(dir.path());
+            assert_eq!(config.file, launcher, "{main_class}");
+            assert_eq!(config.provider.name, "fabric", "{main_class}");
+        }
+    }
+
+    #[test]
+    fn a_fabric_launcher_is_known_by_its_own_name() {
+        for launcher in [
+            "fabric-server-launch.jar",
+            "Fabric-Server-Launcher.jar",
+            "fabric-server-mc.1.21.1-loader.0.16.9-launcher.1.0.1.jar",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            // Sorts before every launcher name.
+            std::fs::write(dir.path().join("custom.jar"), "").unwrap();
+            std::fs::write(dir.path().join(launcher), "").unwrap();
+
+            assert_eq!(
+                find_first_jar_file_name(dir.path()).as_deref(),
+                Some(launcher)
+            );
+        }
+    }
+
+    #[test]
+    fn without_a_fabric_launcher_the_first_jar_by_name_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        write_jar(&dir.path().join("server.jar"), VANILLA_MAIN);
+        // Named after Fabric, but neither starts a server.
+        write_jar(
+            &dir.path().join("start-fabric-installer.jar"),
+            "net.fabricmc.installer.Main",
+        );
+        std::fs::write(dir.path().join("tool-for-fabric.jar"), "not a zip").unwrap();
+
+        assert_eq!(
+            find_first_jar_file_name(dir.path()).as_deref(),
+            Some("server.jar")
+        );
+        // Upper and lower case sort together, as NTFS lists them.
+        std::fs::write(dir.path().join("Paper.jar"), "").unwrap();
+        std::fs::write(dir.path().join("alpha.jar"), "").unwrap();
+        assert_eq!(
+            find_first_jar_file_name(dir.path()).as_deref(),
+            Some("alpha.jar")
+        );
+    }
+
+    #[test]
+    fn a_saved_jar_wins_over_a_fabric_launcher() {
+        let dir = tempfile::tempdir().unwrap();
+        write_jar(&dir.path().join("server.jar"), VANILLA_MAIN);
+        write_jar(&dir.path().join("start-fabric.jar"), FABRIC_META_MAIN);
+
+        let object = json!({ "file": "server.jar" });
+        let config = sanitize_mserve_value_config(dir.path(), object.as_object().unwrap());
+        assert_eq!(config.file, "server.jar");
     }
 }

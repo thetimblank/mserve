@@ -5,7 +5,7 @@
  */
 import { mockInvoke } from './tauri-mock';
 
-type Payload = { directory: string; fileName?: string; relative?: string; content?: string };
+type Payload = { directory: string; fileName?: string; relative?: string; content?: string; loadedContent?: string | null };
 
 export const createFakeServerFiles = () => {
 	const files = new Map<string, string>();
@@ -15,18 +15,23 @@ export const createFakeServerFiles = () => {
 	const running = new Set<string>();
 	/** `directory/file` paths whose writes fail. */
 	const broken = new Set<string>();
+	/** `directory/file` paths whose writes succeed with this warning. */
+	const warnings = new Map<string, string>();
+	/** The text each written path was said to be edited from. */
+	const loaded = new Map<string, string | null>();
 	/** The paths written or staged, in order. */
 	const writes: string[] = [];
 
 	const read = (path: string) => pending.get(path) ?? files.get(path);
 
-	const write = (directory: string, name: string, content: string) => {
+	const write = (directory: string, name: string, content: string, loadedContent: string | null = null) => {
 		const path = `${directory}/${name}`;
 		if (broken.has(path)) throw `Failed to write ${name}: access denied`;
 		writes.push(path);
+		loaded.set(path, loadedContent);
 		const staged = running.has(directory);
 		(staged ? pending : files).set(path, content);
-		return { content, staged };
+		return { content, staged, warning: warnings.get(path) ?? null };
 	};
 
 	const install = () => {
@@ -37,16 +42,16 @@ export const createFakeServerFiles = () => {
 			return { content };
 		});
 		mockInvoke('write_managed_server_config_file', (args) => {
-			const { directory, fileName, content } = args?.payload as Payload;
-			return write(directory, fileName as string, content as string);
+			const { directory, fileName, content, loadedContent } = args?.payload as Payload;
+			return write(directory, fileName as string, content as string, loadedContent);
 		});
 		mockInvoke('read_server_network_file', (args) => {
 			const { directory, relative } = args?.payload as Payload;
 			return { content: read(`${directory}/${relative}`) ?? null, staged: false };
 		});
 		mockInvoke('write_server_network_file', (args) => {
-			const { directory, relative, content } = args?.payload as Payload;
-			return write(directory, relative as string, content as string);
+			const { directory, relative, content, loadedContent } = args?.payload as Payload;
+			return write(directory, relative as string, content as string, loadedContent);
 		});
 		mockInvoke('get_server_network_port', (args) => {
 			const directory = args?.directory as string;
@@ -70,5 +75,5 @@ export const createFakeServerFiles = () => {
 		});
 	};
 
-	return { files, pending, ports, running, broken, writes, read, install };
+	return { files, pending, ports, running, broken, warnings, loaded, writes, read, install };
 };
