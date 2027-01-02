@@ -198,10 +198,20 @@ describe('checkServerJarUpdate (fabric)', () => {
 		resolveRowMock.mockResolvedValue({ provider: fabric('0.16.10') } as never);
 	});
 
+	// BUG-132: an older loader is an update.
+	it('offers a newer loader on the same Minecraft version', async () => {
+		expect(await checkServerJarUpdate(fabric('0.15.0'))).toMatchObject({
+			status: 'update-available',
+			currentLabel: '1.21.4 (loader 0.15.0)',
+			latestLabel: '1.21.4 (loader 0.16.10)',
+		});
+	});
+
 	// BUG-054: a loader version is not a build number.
-	it("can't compare a different loader version", async () => {
-		expect((await checkServerJarUpdate(fabric('0.15.0'))).status).toBe('unsupported');
-		// An import stores the jar's MC version instead of the loader.
+	it("can't compare a loader that is ahead, unknown or lost", async () => {
+		expect((await checkServerJarUpdate(fabric('0.17.0'))).status).toBe('unsupported');
+		expect((await checkServerJarUpdate(fabric(''))).status).toBe('unsupported');
+		// An import used to store the jar's MC version instead of the loader.
 		expect((await checkServerJarUpdate(fabric('1.21.4'))).status).toBe('unsupported');
 	});
 

@@ -33,7 +33,13 @@ type VersionParts = {
 	build: number | null;
 	/** What names the exact jar where a build number can't: vanilla's version, Fabric's loader. */
 	exact?: string;
+	/** `exact` is a loader version: it can be ordered, and belongs in the label. */
+	loader?: boolean;
 };
+
+/** A Fabric loader version. Every release is `0.x`, which no Minecraft version is,
+ *  so an old import's lost value never passes for one. */
+const LOADER_VERSION = /^0(\.\d+)+$/;
 
 /** A build number, or null unless the value is all digits. An imported server's
  *  `provider_version` can hold the jar's MC version (`26.2`) or be empty, and
@@ -71,7 +77,12 @@ const parseVersionParts = (
 	}
 
 	if (id === 'fabric') {
-		return { family: minecraftVersion.trim(), build: null, exact: rawProviderVersion };
+		return {
+			family: minecraftVersion.trim(),
+			build: null,
+			exact: rawProviderVersion,
+			loader: LOADER_VERSION.test(rawProviderVersion),
+		};
 	}
 
 	// Paper, Folia and Purpur: `provider_version` is the numeric build, family is the MC version.
@@ -126,8 +137,10 @@ const isMajorMinecraftChange = (
 const isStableRow = (row: JarVersionRow): boolean =>
 	row.stability === 'stable' || row.stability === 'release';
 
-const formatVersionLabel = (parts: VersionParts): string =>
-	parts.build != null ? `${parts.family} (build ${parts.build})` : parts.family;
+const formatVersionLabel = (parts: VersionParts): string => {
+	if (parts.build != null) return `${parts.family} (build ${parts.build})`;
+	return parts.loader ? `${parts.family} (loader ${parts.exact})` : parts.family;
+};
 
 /** The version stored for a server, or `null` when none is recorded. */
 export const getStoredVersionLabel = (provider: Provider): string | null => {
@@ -237,8 +250,10 @@ const isUpdateAvailable = (
 	if (current.family === latest.family) {
 		// Same family: only a higher build number counts as an update.
 		if (latest.build != null && current.build != null) return latest.build > current.build;
-		// Without builds, only the very same jar is known to be up to date.
-		return current.exact && current.exact === latest.exact ? false : null;
+		if (current.exact && current.exact === latest.exact) return false;
+		// Loader versions can be ordered. Anything else without builds can't be.
+		if (!current.loader || !latest.loader) return null;
+		return compareVersionFamilies(latest.exact!, current.exact!) === 1 ? true : null;
 	}
 
 	const comparison = compareVersionFamilies(latest.family, current.family);
