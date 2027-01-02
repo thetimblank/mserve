@@ -7,8 +7,8 @@ export type RuntimeState = {
 	lastOutputAt: number;
 	/** Start-failure recovery for the current start cycle. */
 	recovery: StartRecovery;
-	/** A lifecycle event arrived after the startup snapshot was requested. */
-	stateEventSeen: boolean;
+	/** Lifecycle events so far: one that arrives while the backend is asked is newer than the answer. */
+	stateEvents: number;
 };
 
 export const initialRuntimeState = (): RuntimeState => ({
@@ -16,5 +16,5 @@ export const initialRuntimeState = (): RuntimeState => ({
 	lastOutputKey: '',
 	lastOutputAt: 0,
 	recovery: createStartRecovery(),
-	stateEventSeen: false,
+	stateEvents: 0,
 });

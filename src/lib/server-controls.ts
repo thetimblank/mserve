@@ -31,10 +31,13 @@ const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export const getServerRuntimeState = (directory: string) =>
 	invoke<ServerRuntimeSnapshot>('get_server_runtime', { directory }).then((runtime) => runtime.state);
 
+/** What to show after a refused command: what the backend says, or `fallback` if it can't say. */
+export const getStatusAfterFailure = (directory: string, fallback: ServerStatus) =>
+	getServerRuntimeState(directory).then(mapRuntimeStateToStatus, () => fallback);
+
 /** After a failed command, show whatever the backend says the server is doing. */
 const refreshStatus = async ({ server, setServerStatus, updateServerStats }: ServerControlContext) => {
-	const state = await getServerRuntimeState(server.directory).catch(() => 'offline' as const);
-	const status = mapRuntimeStateToStatus(state);
+	const status = await getStatusAfterFailure(server.directory, 'offline');
 	setServerStatus(server.id, status);
 	if (status === 'offline' || status === 'crashed') updateServerStats(server.id, offlineServerStats());
 };
