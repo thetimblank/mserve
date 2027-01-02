@@ -53,21 +53,27 @@ export const useServerRuntimeActions = ({
 	const serverStatus = server?.status;
 
 	/** After a refused or cancelled command, shows what the backend says the server is doing. */
-	const showBackendStatus = React.useCallback(async () => {
-		if (!serverDirectory) return;
-		const run = runtimeRef.current;
-		const seen = run.stateEvents;
-		// `serverStatus` is the one from before the command.
-		const status = await getStatusAfterFailure(serverDirectory, serverStatus ?? 'offline');
-		// A runtime event that arrived meanwhile is newer than this answer.
-		if (run.stateEvents !== seen) return;
-		if (status === 'online' || status === 'starting' || status === 'closing') {
-			setServerStatus(serverId, status);
-			return;
-		}
-		setOfflineState();
-		if (status !== 'offline') setServerStatus(serverId, status);
-	}, [runtimeRef, serverDirectory, serverId, serverStatus, setOfflineState, setServerStatus]);
+	const showBackendStatus = React.useCallback(
+		async (eventsBefore: number) => {
+			if (!serverDirectory) return;
+			const run = runtimeRef.current;
+			const seen = run.stateEvents;
+			// `serverStatus` is the one from before the command, out of date after an event.
+			const status = await getStatusAfterFailure(
+				serverDirectory,
+				seen === eventsBefore ? (serverStatus ?? 'offline') : null,
+			);
+			// A runtime event that arrived meanwhile is newer than this answer.
+			if (status === null || run.stateEvents !== seen) return;
+			if (status === 'online' || status === 'starting' || status === 'closing') {
+				setServerStatus(serverId, status);
+				return;
+			}
+			setOfflineState();
+			if (status !== 'offline') setServerStatus(serverId, status);
+		},
+		[runtimeRef, serverDirectory, serverId, serverStatus, setOfflineState, setServerStatus],
+	);
 
 	const handleStart = React.useCallback(async () => {
 		if (!serverDirectory) return;
@@ -77,12 +83,13 @@ export const useServerRuntimeActions = ({
 		cancelBootRecovery(serverId);
 		setStartingState();
 		appendTerminalLine('[system] Starting server...');
+		const eventsBefore = runtimeRef.current.stateEvents;
 
 		try {
 			const java = await acquireJava();
 			if (!java) {
 				appendTerminalLine('[system] Start cancelled: no Java runtime available.');
-				await showBackendStatus();
+				await showBackendStatus(eventsBefore);
 				return;
 			}
 
@@ -92,7 +99,7 @@ export const useServerRuntimeActions = ({
 		} catch (err) {
 			const message = showError(err, 'Failed to start server.');
 			appendTerminalLine(`[system] ${message}`);
-			await showBackendStatus();
+			await showBackendStatus(eventsBefore);
 		} finally {
 			setIsBusy(false);
 		}
@@ -119,6 +126,7 @@ export const useServerRuntimeActions = ({
 		setIsBusy(true);
 		setServerStatus(serverId, 'closing');
 		appendTerminalLine('[system] Stopping server...');
+		const eventsBefore = runtimeRef.current.stateEvents;
 
 		// The supervisor detects the actual exit and emits `offline`.
 		try {
@@ -126,7 +134,7 @@ export const useServerRuntimeActions = ({
 		} catch (err) {
 			const message = getErrorMessage(err, 'Failed to stop server.');
 			appendTerminalLine(`[system] ${message}`);
-			await showBackendStatus();
+			await showBackendStatus(eventsBefore);
 		} finally {
 			setIsBusy(false);
 		}
@@ -134,6 +142,7 @@ export const useServerRuntimeActions = ({
 		appendTerminalLine,
 		cancelPendingRetry,
 		isBusy,
+		runtimeRef,
 		serverDirectory,
 		serverId,
 		setIsBusy,
@@ -148,6 +157,7 @@ export const useServerRuntimeActions = ({
 		setIsBusy(true);
 		setServerStatus(serverId, 'closing');
 		appendTerminalLine('[system] Putting server to sleep...');
+		const eventsBefore = runtimeRef.current.stateEvents;
 
 		try {
 			await invoke('sleep_server', { directory: serverDirectory });
@@ -155,15 +165,23 @@ export const useServerRuntimeActions = ({
 			// or offline if sleep mode failed to start) corrects it once the process
 			// actually exits.
 		} catch (err) {
-			// The backend rejected the request before touching the process, so
-			// it's still online.
-			setServerStatus(serverId, 'online');
 			const message = showError(err, 'Failed to put server to sleep.');
 			appendTerminalLine(`[system] ${message}`);
+			await showBackendStatus(eventsBefore);
 		} finally {
 			setIsBusy(false);
 		}
-	}, [appendTerminalLine, isBusy, serverDirectory, serverId, setIsBusy, setServerStatus, showError]);
+	}, [
+		appendTerminalLine,
+		isBusy,
+		runtimeRef,
+		serverDirectory,
+		serverId,
+		setIsBusy,
+		setServerStatus,
+		showBackendStatus,
+		showError,
+	]);
 
 	const handleRestart = React.useCallback(async () => {
 		if (!serverDirectory) return;
@@ -173,12 +191,13 @@ export const useServerRuntimeActions = ({
 		cancelBootRecovery(serverId);
 		setServerStatus(serverId, 'closing');
 		appendTerminalLine('[system] Restarting server...');
+		const eventsBefore = runtimeRef.current.stateEvents;
 
 		try {
 			const java = await acquireJava();
 			if (!java) {
 				appendTerminalLine('[system] Restart cancelled: no Java runtime available.');
-				await showBackendStatus();
+				await showBackendStatus(eventsBefore);
 				return;
 			}
 
@@ -189,7 +208,7 @@ export const useServerRuntimeActions = ({
 		} catch (err) {
 			const message = showError(err, 'Failed to restart server.');
 			appendTerminalLine(`[system] ${message}`);
-			await showBackendStatus();
+			await showBackendStatus(eventsBefore);
 		} finally {
 			setIsBusy(false);
 		}
@@ -215,6 +234,7 @@ export const useServerRuntimeActions = ({
 		setIsBusy(true);
 		setServerStatus(serverId, 'closing');
 		appendTerminalLine('[system] Force killing server process...');
+		const eventsBefore = runtimeRef.current.stateEvents;
 
 		try {
 			const message = await invoke<string>('force_kill_server', { directory: serverDirectory });
@@ -223,7 +243,7 @@ export const useServerRuntimeActions = ({
 			const message = showError(err, 'Failed to force kill server process.');
 			appendTerminalLine(`[system] ${message}`);
 			// The server is still there when the kill was denied.
-			await showBackendStatus();
+			await showBackendStatus(eventsBefore);
 		} finally {
 			setIsBusy(false);
 		}
@@ -231,6 +251,7 @@ export const useServerRuntimeActions = ({
 		appendTerminalLine,
 		cancelPendingRetry,
 		isBusy,
+		runtimeRef,
 		serverDirectory,
 		serverId,
 		setIsBusy,
@@ -250,6 +271,7 @@ export const useServerRuntimeActions = ({
 
 			setTerminalInput('');
 			appendTerminalLine(`> ${command}`);
+			const eventsBefore = runtimeRef.current.stateEvents;
 
 			const stops = isStopCommand(command, server?.provider);
 			if (stops) {
@@ -265,13 +287,14 @@ export const useServerRuntimeActions = ({
 			} catch (err) {
 				const message = showError(err, 'Failed to send command.');
 				appendTerminalLine(`[system] ${message}`);
-				if (stops) await showBackendStatus();
+				if (stops) await showBackendStatus(eventsBefore);
 			}
 		},
 		[
 			appendTerminalLine,
 			cancelPendingRetry,
 			isBusy,
+			runtimeRef,
 			server?.provider,
 			serverDirectory,
 			serverStatus,
