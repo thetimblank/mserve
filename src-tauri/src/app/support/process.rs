@@ -175,13 +175,21 @@ pub(in crate::app) fn kill_process_tree(pid: u32) -> Result<(), String> {
 
 /// Signals `pid`'s tree through `refused`, which sends one SIGKILL (a negative
 /// target is a process group) and says whether the system refused it. A refusal
-/// doesn't keep the other signals from going out.
+/// doesn't keep the other signals from going out. A tree with PID 0 or 1 in it is
+/// not signaled at all.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn signal_tree(
     pid: u32,
     descendants: &[u32],
     mut refused: impl FnMut(i32) -> bool,
 ) -> Result<(), String> {
+    // To kill(2), -1 is every process and 0 is mserve's own group. PID 1 is the
+    // system's init, or whatever a container was started with.
+    if let Some(reserved) = [pid].iter().chain(descendants).find(|&&pid| pid <= 1) {
+        return Err(format!(
+            "PID {reserved} is the main process of this system or container, so mserve won't kill it. Stop it where it was started."
+        ));
+    }
     let target = i32::try_from(pid).map_err(|_| format!("PID {pid} is out of range."))?;
     let mut denied: Vec<i32> = Vec::new();
 
@@ -419,6 +427,21 @@ Aktive Verbindungen
         assert!(err.contains("PID 40,"), "{err}");
 
         assert_eq!(signal_tree(40, &[41], |_| false), Ok(()));
+    }
+
+    #[test]
+    fn pid_0_and_1_are_refused_before_any_signal() {
+        // BUG-144. Faked signals only: as a group these are mserve's own (0)
+        // and every process there is (-1).
+        for (pid, descendants) in [(1, &[41][..]), (0, &[1, 41]), (40, &[41, 0]), (40, &[1])] {
+            let mut sent = Vec::new();
+            let result = signal_tree(pid, descendants, |target| {
+                sent.push(target);
+                false
+            });
+            assert!(sent.is_empty(), "PID {pid}: signaled {sent:?}, {result:?}");
+            assert!(result.unwrap_err().contains("won't kill"));
+        }
     }
 
     #[cfg(unix)]

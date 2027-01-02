@@ -1147,13 +1147,13 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Suggested test: levels are always saved as numbers.
 - Status: open
 
-## BUG-144 [low] [likely] On Linux as root, a Force Kill could signal every process
+## BUG-144 [low] [confirmed] On Linux as root, a Force Kill could signal every process
 - Where: src-tauri/src/app/support/process.rs (kill_process_tree)
 - What happens: the process group is signaled with the negative PID, and for PID 1 that is -1, which means every process. It needs mserve to run as root and PID 1 to hold the server's port, for example in a container.
 - Trigger: Force Kill in that setup.
-- How to confirm: follows from the code; not run. Found while fixing BUG-135.
+- How to confirm: reproduced with a fake signal sender, so nothing real was signaled. PID 1 asked for -1, and PID 0 for 0, which is mserve's own process group. Found while fixing BUG-135.
 - Suggested test: PID 0 and 1 are refused before any signal is sent.
-- Status: open
+- Status: fixed in fix/group-kill-guard. Force Kill then shows an error and the server keeps its state (test: `pid_0_and_1_are_refused_before_any_signal`).
 
 ## BUG-145 [low] [likely] Two Java downloads of the same version at once share one folder
 - Where: src-tauri/src/app/commands/java_download.rs
