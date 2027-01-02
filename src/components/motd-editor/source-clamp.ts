@@ -3,6 +3,7 @@
 import {
 	applyMiniMessageTag,
 	createMiniMessageStack,
+	decodeLegacyMotdText,
 	type MiniMessageFrame,
 	motdCharAdvance,
 	MOTD_LINE_PIXEL_BUDGET,
@@ -21,35 +22,39 @@ const nextLegacyBold = (bold: boolean, code: string) => {
 	return bold;
 };
 
+// A typed `\uXXXX` escape, or a single character.
+const LEGACY_SOURCE_UNIT = /\\u[0-9a-fA-F]{4}|[\s\S]/g;
+
 const clampRawLegacyLine = (line: string, isFirstLine: boolean) => {
 	let output = '';
 	let used = 0;
 	let bold = false;
+	// An escape is measured as the character the preview shows for it, and kept or cut whole.
+	const units = Array.from(line.match(LEGACY_SOURCE_UNIT) ?? [], (raw) => ({
+		raw,
+		char: decodeLegacyMotdText(raw),
+	}));
 
-	for (let index = 0; index < line.length; index += 1) {
-		const char = line[index];
+	for (let index = 0; index < units.length; index += 1) {
+		const { raw, char } = units[index];
+		const next = units[index + 1];
 
 		// The hidden leading alignment backslash is an escape, not visible text.
-		if (
-			isFirstLine &&
-			index === 0 &&
-			char === '\\' &&
-			(line.length === 1 || line[1] === ' ' || line[1] === '\t')
-		) {
-			output += char;
+		if (isFirstLine && index === 0 && char === '\\' && (!next || next.char === ' ' || next.char === '\t')) {
+			output += raw;
 			continue;
 		}
 
-		if (char === SECTION_SIGN && index + 1 < line.length) {
-			output += `${char}${line[index + 1]}`;
-			bold = nextLegacyBold(bold, line[index + 1]);
+		if (char === SECTION_SIGN && next) {
+			output += `${raw}${next.raw}`;
+			bold = nextLegacyBold(bold, next.char);
 			index += 1;
 			continue;
 		}
 
 		if (used >= MOTD_LINE_PIXEL_BUDGET) break;
 
-		output += char;
+		output += raw;
 		used += motdCharAdvance(char, bold);
 	}
 

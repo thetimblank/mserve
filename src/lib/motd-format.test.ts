@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { getEditorLinesFromValue, serializeLines } from '@/components/motd-editor/serialize';
+
 import {
 	applyMotdAlignment,
 	baseMotdStyle,
@@ -347,5 +349,31 @@ describe('aligning MiniMessage lines split by <newline> (BUG-100)', () => {
 		expect(inField('A\nB', 1)).toBe(`A\n${pad}B`);
 		// Past the second line nothing is shown, so it is left as written.
 		expect(inField('A<newline>B\nC', 1)).toBe('A<newline>B\nC');
+	});
+});
+
+describe('escaped MiniMessage line tags (BUG-134)', () => {
+	const lineTexts = (value: string) =>
+		parseMotdPreviewLines(value, 'minimessage').map((runs) => runs.map((run) => run.text).join(''));
+
+	it.each(['<newline>', '<br>'])('shows an escaped %s as text, with no line break (BUG-134)', (tag) => {
+		expect(lineTexts(`A\\${tag}B`)).toEqual([`A${tag}B`]);
+		// The backslash before the tag is the escaped one, so the tag still breaks the line.
+		expect(lineTexts(`A\\\\${tag}B`)).toEqual(['A\\', 'B']);
+		expect(lineTexts(`A\\\\\\${tag}B`)).toEqual([`A\\${tag}B`]);
+	});
+
+	it.each(['<newline>', '<br>'])('aligns text around an escaped %s as one line (BUG-134)', (tag) => {
+		const value = `A\\${tag}B`;
+		const aligned = applyMotdAlignment(value, 'minimessage', 'center', 0);
+		expect(aligned.trimStart()).toBe(value);
+		expect(aligned).not.toBe(value);
+		// There is no second line to align.
+		expect(applyMotdAlignment(value, 'minimessage', 'center', 1)).toBe(value);
+	});
+
+	it('keeps a typed <newline> as text through the editor (BUG-134)', () => {
+		const value = 'A\\<newline>B\nC\\\\';
+		expect(serializeLines(getEditorLinesFromValue(value, 'minimessage'), 'minimessage')).toBe(value);
 	});
 });

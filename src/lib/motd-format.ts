@@ -1,4 +1,4 @@
-import { MINI_MESSAGE_LINE_TAG, parseMotdPreviewLines } from './motd-preview';
+import { parseMotdPreviewLines, splitMiniMessageLines } from './motd-preview';
 import {
 	applyMotdAlignmentEscape,
 	clampMotdLines,
@@ -16,6 +16,7 @@ import {
 export {
 	applyMotdAlignmentEscape,
 	baseMotdStyle,
+	decodeLegacyMotdText,
 	hexToRgb,
 	measureMotdRunsWidth,
 	measureMotdWidth,
@@ -132,9 +133,6 @@ export const getEditableAmpersandMotdValue = (value: string) =>
 export const getStoredAmpersandMotdValue = (value: string) =>
 	addLineBreakReset(getStoredLiteralMotdValue(value)).replace(SECTION_CODE, '&$1');
 
-// Splits at the capture group, so the separators stay at the odd positions.
-const MINI_MESSAGE_LINE_SEPARATOR = new RegExp(`(\n|${MINI_MESSAGE_LINE_TAG.source})`, 'i');
-
 /**
  * Aligns one line of the MOTD (the first by default) by padding it with spaces.
  * The other line is returned as written. With `sourceLine`, `activeLine` counts
@@ -148,7 +146,9 @@ export const applyMotdAlignment = (
 	activeLine = 0,
 	sourceLine = false,
 ) => {
-	const parts = clampMotdLines(value).split(format === 'minimessage' ? MINI_MESSAGE_LINE_SEPARATOR : /(\n)/);
+	const clamped = clampMotdLines(value);
+	// Both keep the line breaks, at the odd positions.
+	const parts = format === 'minimessage' ? splitMiniMessageLines(clamped) : clamped.split(/(\n)/);
 	const lines = parts.filter((_, index) => index % 2 === 0);
 	const separators = parts.filter((_, index) => index % 2 === 1);
 
