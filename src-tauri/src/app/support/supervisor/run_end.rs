@@ -248,21 +248,27 @@ pub(super) fn finish_exit(
     app: &tauri::AppHandle,
 ) {
     let directory = outcome.event.directory.clone();
+    // Claim the backup slot before anything else, so a restart waits for the
+    // copy (and for the port settings below).
+    let back_up = backs_up_on_close(outcome.ever_online, outcome.force_killed);
+    let early_claim = back_up.then(|| try_claim_auto_backup(&directory)).flatten();
     // A relayed run lets go of the public port and puts the server's own
     // port settings back, before a restart could read them.
     if let Some(relay) = outcome.relay.take() {
         relay.shutdown_and_wait(RELAY_EXIT_WAIT);
         restore_relayed_files(processes, key, app, &directory);
     }
-    // Claim the backup slot before announcing the exit, so a restart
-    // can't start a JVM under the copy.
-    let back_up = backs_up_on_close(outcome.ever_online, outcome.force_killed);
-    let early_claim = back_up.then(|| try_claim_auto_backup(&directory)).flatten();
     let _ = app.emit("server-runtime-state", outcome.event.clone());
     playit::emit_tunnel_state(app, &directory, "offline", None, None);
     // Back up the stopped (or crashed) server before any auto-restart.
     if back_up {
-        run_auto_backup(app, &directory, AutoBackupReason::OnClose, early_claim);
+        run_auto_backup(
+            app,
+            processes,
+            &directory,
+            AutoBackupReason::OnClose,
+            early_claim,
+        );
     }
     maybe_auto_restart(key, &outcome, processes, app);
 }
@@ -331,7 +337,7 @@ pub(super) fn enter_sleep(
             "No players online. The server is now sleeping and will let the next player in as it wakes.",
         );
         if sleep.back_up {
-            run_auto_backup(app, &directory, AutoBackupReason::OnClose, None);
+            run_auto_backup(app, processes, &directory, AutoBackupReason::OnClose, None);
         }
         return;
     }
@@ -368,7 +374,7 @@ pub(super) fn enter_sleep(
             // The process saved and exited, like a graceful stop
             // (unless the stop limit ran out and it was killed).
             if sleep.back_up {
-                run_auto_backup(app, &directory, AutoBackupReason::OnClose, None);
+                run_auto_backup(app, processes, &directory, AutoBackupReason::OnClose, None);
             }
         }
         Err(err) => {

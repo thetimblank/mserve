@@ -6,11 +6,15 @@
 use super::backups::{ensure_not_proxy, is_restoring, snapshot_then_retain};
 use super::core::{get_runtime_config, server_key};
 use super::runtime_io::emit_system_line;
+use crate::app::{LifecycleState, ServerRuntime};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::Emitter;
+
+type Processes = Arc<Mutex<HashMap<String, ServerRuntime>>>;
 
 pub(in crate::app) const BACKUPS_CHANGED_EVENT: &str = "server-backups-changed";
 
@@ -96,13 +100,36 @@ impl AutoBackupSettings {
 /// restores are refused.
 static IN_FLIGHT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Server keys of the backups waiting for a taken slot.
+/// Server keys of the backups waiting for a taken slot, or for a start.
 static WAITING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// How often waiters re-check [`IN_FLIGHT`].
 const IN_FLIGHT_POLL: Duration = Duration::from_millis(250);
 /// The longest a start waits for its server's backup slot.
 const START_WAIT_LIMIT: Duration = Duration::from_secs(15 * 60);
+
+/// A backup on record as waiting until dropped, so a quit waits for it too.
+/// Drop it only once the backup has its slot (or is over).
+struct Waiting(String);
+
+impl Waiting {
+    fn new(key: String) -> Self {
+        if let Ok(mut waiting) = WAITING.lock() {
+            waiting.push(key.clone());
+        }
+        Self(key)
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        if let Ok(mut waiting) = WAITING.lock()
+            && let Some(index) = waiting.iter().position(|waiter| *waiter == self.0)
+        {
+            waiting.swap_remove(index);
+        }
+    }
+}
 
 struct InFlight(String);
 
@@ -121,23 +148,16 @@ impl InFlight {
         if let Some(claim) = Self::claim(key.clone()) {
             return Some(claim);
         }
-        WAITING.lock().ok()?.push(key.clone());
-        let claim = loop {
+        let _waiting = Waiting::new(key.clone());
+        loop {
             std::thread::sleep(IN_FLIGHT_POLL);
             if let Some(claim) = Self::claim(key.clone()) {
-                break Some(claim);
+                return Some(claim);
             }
             if IN_FLIGHT.lock().is_err() {
-                break None;
+                return None;
             }
-        };
-        // Only now that the slot is taken, so a quit never sees neither.
-        if let Ok(mut waiting) = WAITING.lock()
-            && let Some(index) = waiting.iter().position(|waiter| *waiter == key)
-        {
-            waiting.swap_remove(index);
         }
-        claim
     }
 }
 
@@ -147,6 +167,44 @@ pub(in crate::app) fn is_backup_slot_taken(key: &str) -> bool {
     IN_FLIGHT
         .lock()
         .is_ok_and(|in_flight| in_flight.iter().any(|running| running == key))
+}
+
+/// True while a run mserve starts isn't online yet, from the claim of the server
+/// on: its world must not be copied. A start checks the backup slot in the
+/// critical section that claims the server, and a backup calls this after taking
+/// the slot, so when both begin at once at least one of them sees the other. The
+/// backup is the one to give way: it lets go of the slot, never waiting for the
+/// start with the slot held. Takes the runtime lock.
+pub(in crate::app) fn is_booting(processes: &Processes, key: &str) -> bool {
+    processes.lock().is_ok_and(|guard| {
+        guard.get(key).is_some_and(|runtime| {
+            // Servers mserve didn't start have no Java on record.
+            runtime.java_executable.is_some()
+                && !runtime.ever_online
+                && !runtime.force_killed
+                && matches!(
+                    runtime.state,
+                    LifecycleState::Starting | LifecycleState::Stopping
+                )
+        })
+    })
+}
+
+/// Runs `then` on its own thread once the server's start is over (it came online
+/// or ended). Counts as a backup task from before this returns.
+fn run_after_boot(
+    processes: Processes,
+    key: String,
+    then: impl FnOnce() + Send + 'static,
+) -> std::thread::JoinHandle<()> {
+    let waiting = Waiting::new(key.clone());
+    std::thread::spawn(move || {
+        let _waiting = waiting;
+        while is_booting(&processes, &key) {
+            std::thread::sleep(IN_FLIGHT_POLL);
+        }
+        then();
+    })
 }
 
 /// The keys of the servers with a backup task running or queued.
@@ -214,10 +272,12 @@ pub(in crate::app) fn try_claim_auto_backup(directory: &str) -> Option<AutoBacku
 /// `Scheduled` one always is). Blocking. Skips proxies (no worlds) and servers
 /// being restored. If the server's backup slot is taken, on-start, on-close and
 /// scheduled backups wait for it (they get only one trigger) and an interval
-/// backup is skipped. `claim` is one already
+/// backup is skipped. While the server is being started, the backup is put off
+/// until that is over and this returns without it. `claim` is one already
 /// taken with [`try_claim_auto_backup`].
 pub(in crate::app) fn run_auto_backup(
     app: &tauri::AppHandle,
+    processes: &Processes,
     directory: &str,
     reason: AutoBackupReason,
     claim: Option<AutoBackupClaim>,
@@ -228,7 +288,7 @@ pub(in crate::app) fn run_auto_backup(
         None if reason == AutoBackupReason::Interval => InFlight::claim(key.clone()),
         None => InFlight::claim_after_running(key.clone()),
     };
-    let Some(_claim) = claim else {
+    let Some(claim) = claim else {
         return;
     };
     if !AutoBackupSettings::load(directory).enabled(reason) {
@@ -236,6 +296,24 @@ pub(in crate::app) fn run_auto_backup(
     }
     let path = PathBuf::from(directory.trim());
     if ensure_not_proxy(&path).is_err() || is_restoring(&key) {
+        return;
+    }
+    if is_booting(processes, &key) {
+        emit_system_line(
+            app,
+            directory,
+            format!(
+                "The server is starting, so its auto backup ({}) will run after that.",
+                reason.label()
+            ),
+        );
+        let (app, retry_processes, directory) =
+            (app.clone(), processes.clone(), directory.to_string());
+        run_after_boot(processes.clone(), key, move || {
+            run_auto_backup(&app, &retry_processes, &directory, reason, None);
+        });
+        // Released only now, so a quit never sees neither.
+        drop(claim);
         return;
     }
 
@@ -269,15 +347,91 @@ pub(in crate::app) fn run_auto_backup(
 /// server is running (the supervisor must keep polling).
 pub(in crate::app) fn spawn_auto_backup(
     app: tauri::AppHandle,
+    processes: Processes,
     directory: String,
     reason: AutoBackupReason,
 ) {
-    std::thread::spawn(move || run_auto_backup(&app, &directory, reason, None));
+    std::thread::spawn(move || run_auto_backup(&app, &processes, &directory, reason, None));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::RuntimeServerConfig;
+    use crate::app::commands::new_runtime;
+
+    /// A run mserve started, in `state`.
+    fn owned_run(key: &str, state: LifecycleState) -> Processes {
+        let mut runtime = new_runtime(
+            key.to_string(),
+            key,
+            &RuntimeServerConfig::default(),
+            "127.0.0.1".to_string(),
+            25565,
+            1,
+            state,
+        );
+        runtime.java_executable = Some("java".to_string());
+        Arc::new(Mutex::new(
+            [(key.to_string(), runtime)].into_iter().collect(),
+        ))
+    }
+
+    #[test]
+    fn a_server_is_booting_until_it_has_been_online() {
+        let key = "c:/servers/booting";
+        let is_booting_with = |state, change: fn(&mut ServerRuntime)| {
+            let processes = owned_run(key, state);
+            change(processes.lock().unwrap().get_mut(key).unwrap());
+            is_booting(&processes, key)
+        };
+
+        assert!(is_booting_with(LifecycleState::Starting, |_| {}));
+        // Stopped while it was still loading.
+        assert!(is_booting_with(LifecycleState::Stopping, |_| {}));
+
+        assert!(!is_booting_with(LifecycleState::Stopping, |run| {
+            run.ever_online = true;
+        }));
+        assert!(!is_booting_with(LifecycleState::Stopping, |run| {
+            run.force_killed = true;
+        }));
+        // Not started by mserve.
+        assert!(!is_booting_with(LifecycleState::Stopping, |run| {
+            run.java_executable = None;
+        }));
+        for state in [LifecycleState::Online, LifecycleState::Sleeping] {
+            assert!(!is_booting_with(state, |_| {}), "{state:?}");
+        }
+        assert!(!is_booting(&Processes::default(), key));
+    }
+
+    #[test]
+    fn a_backup_during_a_start_runs_once_the_start_is_over() {
+        // BUG-116: it copied the world while the server booted.
+        let key = "c:/servers/backup-during-start".to_string();
+        let processes = owned_run(&key, LifecycleState::Starting);
+        let (done, finished) = std::sync::mpsc::channel();
+
+        let backup = run_after_boot(processes.clone(), key.clone(), move || {
+            done.send(()).unwrap();
+        });
+
+        // A quit sees it, and nothing is kept from using the slot meanwhile.
+        assert!(servers_with_backup_tasks().contains(&key));
+        assert!(!is_backup_slot_taken(&key));
+        assert!(finished.recv_timeout(IN_FLIGHT_POLL * 3).is_err());
+
+        {
+            let mut guard = processes.lock().unwrap();
+            let runtime = guard.get_mut(&key).unwrap();
+            runtime.state = LifecycleState::Online;
+            runtime.ever_online = true;
+        }
+        finished.recv_timeout(Duration::from_secs(30)).unwrap();
+        backup.join().unwrap();
+        assert!(!servers_with_backup_tasks().contains(&key));
+    }
 
     #[test]
     fn settings_enable_only_the_listed_modes() {

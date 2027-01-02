@@ -1,12 +1,12 @@
 //! Graceful stop, sleep and restart.
 
 use super::Processes;
-use super::reservation::{ADOPTED_SERVER_ERROR, is_adopted, is_start_reservation};
+use super::reservation::{ADOPTED_SERVER_ERROR, is_adopted, is_start_reservation, is_started_anew};
 use super::start::start_server_internal;
 use crate::app::commands::run_blocking;
 use crate::app::support::{
-    STOP_LIMIT, emit_system_line, offline_state_event, playit, server_key, state_event,
-    stop_request,
+    STOP_LIMIT, StopRequest, emit_system_line, offline_state_event, playit, server_key,
+    state_event, stop_request,
 };
 use crate::app::{LifecycleState, RuntimeState, ServerRuntime, ServerRuntimeStateEvent};
 use std::sync::Arc;
@@ -284,13 +284,14 @@ pub(in crate::app) fn restart_server_from_backend(
 /// at [`STOP_LIMIT`], so this only runs out if that didn't work.
 const RESTART_WAIT: Duration = STOP_LIMIT.saturating_add(Duration::from_secs(30));
 
-/// Waits until the run being restarted has no process left, or `give_up_after`
+/// Waits until the run being restarted (`generation`) is over, or `give_up_after`
 /// has passed (the start then refuses, so two JVMs never share a world). False
 /// when Stop or Force Kill called the restart off. Either way the run can be
 /// restarted again afterwards.
 fn wait_for_stopped_run(
     processes: &Processes,
     key: &str,
+    generation: u64,
     cancelled: &Arc<AtomicBool>,
     give_up_after: Duration,
 ) -> bool {
@@ -299,7 +300,9 @@ fn wait_for_stopped_run(
         let Ok(mut guard) = processes.lock() else {
             return !cancelled.load(Ordering::Relaxed);
         };
-        let done = guard.get(key).is_none_or(|rt| rt.child.is_none());
+        let done = guard.get(key).is_none_or(|rt| {
+            rt.generation != generation || (rt.child.is_none() && !is_start_reservation(rt))
+        });
         if done || started.elapsed() >= give_up_after {
             if let Some(runtime) = guard.get_mut(key)
                 && runtime
@@ -316,6 +319,56 @@ fn wait_for_stopped_run(
     }
 }
 
+/// What a restart has to do, given what the server is doing.
+enum RestartPlan {
+    /// A start that hasn't launched Java yet is the restart: the server comes up
+    /// fresh from it. Holds the event that shows it as starting.
+    AlreadyStarting(ServerRuntimeStateEvent),
+    /// Another restart is waiting for the run to stop.
+    AlreadyRestarting,
+    /// Wait for this run to end, then start.
+    AfterRun {
+        generation: u64,
+        event: ServerRuntimeStateEvent,
+        stop: Option<StopRequest>,
+    },
+    Start,
+}
+
+/// Plans a restart, and marks the run it has to wait for as stopping.
+fn plan_restart(
+    processes: &Processes,
+    key: &str,
+    cancelled: &Arc<AtomicBool>,
+) -> Result<RestartPlan, String> {
+    let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
+    let Some(runtime) = guard.get_mut(key) else {
+        return Ok(RestartPlan::Start);
+    };
+    if is_adopted(runtime) {
+        return Err(ADOPTED_SERVER_ERROR.to_string());
+    }
+    let preparing = is_start_reservation(runtime);
+    if preparing && !runtime.stop_requested {
+        return Ok(RestartPlan::AlreadyStarting(state_event(runtime)));
+    }
+    // Neither a process nor a cancelled start that still has to wind down.
+    if !preparing && runtime.child.is_none() {
+        return Ok(RestartPlan::Start);
+    }
+    // One restart waits at a time.
+    if runtime.restart_cancel.is_some() {
+        return Ok(RestartPlan::AlreadyRestarting);
+    }
+    runtime.restart_cancel = Some(cancelled.clone());
+    mark_stopping(runtime);
+    Ok(RestartPlan::AfterRun {
+        generation: runtime.generation,
+        event: state_event(runtime),
+        stop: stop_request(runtime),
+    })
+}
+
 fn restart_server_blocking(
     directory: String,
     java_executable: Option<String>,
@@ -325,39 +378,43 @@ fn restart_server_blocking(
     let key = server_key(&directory);
 
     let cancelled = Arc::new(AtomicBool::new(false));
-    let stopping = {
-        let mut guard = processes.lock().map_err(|_| "Runtime lock failed.")?;
-        match guard.get_mut(&key) {
-            Some(runtime) if is_adopted(runtime) => {
-                return Err(ADOPTED_SERVER_ERROR.to_string());
-            }
-            Some(runtime) if runtime.child.is_some() => {
-                // One restart waits at a time.
-                if runtime.restart_cancel.is_some() {
-                    return Ok("Restarting server.".to_string());
-                }
-                runtime.restart_cancel = Some(cancelled.clone());
-                mark_stopping(runtime);
-                Some((state_event(runtime), stop_request(runtime)))
-            }
-            _ => None,
+    let restarted = match plan_restart(&processes, &key, &cancelled)? {
+        RestartPlan::AlreadyStarting(event) => {
+            let _ = app.emit("server-runtime-state", event);
+            return Ok("Server is already starting.".to_string());
         }
+        RestartPlan::AlreadyRestarting => return Ok("Restarting server.".to_string()),
+        RestartPlan::AfterRun {
+            generation,
+            event,
+            stop,
+        } => {
+            let _ = app.emit("server-runtime-state", event);
+            if let Some(stop) = stop {
+                stop.send();
+            }
+            Some(generation)
+        }
+        RestartPlan::Start => None,
     };
-    if let Some((event, stop)) = stopping {
-        let _ = app.emit("server-runtime-state", event);
-        if let Some(stop) = stop {
-            stop.send();
-        }
-    }
 
     // Wait for the old process to exit, then start fresh, off the command thread.
     std::thread::spawn(move || {
-        if !wait_for_stopped_run(&processes, &key, &cancelled, RESTART_WAIT) {
+        if let Some(generation) = restarted
+            && !wait_for_stopped_run(&processes, &key, generation, &cancelled, RESTART_WAIT)
+        {
             emit_system_line(&app, &directory, "The restart was called off.");
             return;
         }
-        if let Err(err) =
-            start_server_internal(directory.clone(), java_executable, processes, app.clone())
+        // Another start that got the server first is as good as this one.
+        if let Err(err) = start_server_internal(
+            directory.clone(),
+            java_executable,
+            processes.clone(),
+            app.clone(),
+        ) && !processes
+            .lock()
+            .is_ok_and(|guard| is_started_anew(&guard, &key, restarted))
         {
             emit_system_line(&app, &directory, format!("Restart failed: {err}"));
         }
@@ -396,6 +453,7 @@ mod tests {
         let start = wait_for_stopped_run(
             &processes,
             "a",
+            1,
             &Arc::new(AtomicBool::new(false)),
             RESTART_WAIT,
         );
@@ -414,11 +472,113 @@ mod tests {
         let start = wait_for_stopped_run(
             &processes,
             "a",
+            1,
             &Arc::new(AtomicBool::new(true)),
             RESTART_WAIT,
         );
 
         assert!(!start);
+    }
+
+    /// A start that hasn't launched Java yet.
+    fn preparing(generation: u64) -> ServerRuntime {
+        let mut runtime = runtime_with_exited_child();
+        runtime.generation = generation;
+        runtime.child = None;
+        runtime.pid = None;
+        runtime.state = LifecycleState::Starting;
+        runtime
+    }
+
+    fn plan(processes: &Processes) -> RestartPlan {
+        plan_restart(processes, "a", &Arc::new(AtomicBool::new(false))).unwrap()
+    }
+
+    #[test]
+    fn a_restart_during_a_start_leaves_that_start_to_it() {
+        // BUG-117: it tried a second start, which failed.
+        let processes = running();
+        processes
+            .lock()
+            .unwrap()
+            .insert("a".to_string(), preparing(2));
+
+        let RestartPlan::AlreadyStarting(event) = plan(&processes) else {
+            panic!("the start in progress is the restart");
+        };
+
+        assert_eq!(event.state, LifecycleState::Starting);
+        let guard = processes.lock().unwrap();
+        assert!(!guard["a"].stop_requested);
+        assert!(guard["a"].restart_cancel.is_none());
+        drop(guard);
+
+        // Stop still cancels the start.
+        stop_server_with("a", &processes, &|_| {}).unwrap();
+        assert!(processes.lock().unwrap()["a"].stop_requested);
+    }
+
+    #[test]
+    fn a_restart_after_a_cancelled_start_waits_for_it_to_wind_down() {
+        // BUG-117: the cancelled start still held the server.
+        let processes = running();
+        processes
+            .lock()
+            .unwrap()
+            .insert("a".to_string(), preparing(2));
+        stop_server_with("a", &processes, &|_| {}).unwrap();
+
+        let RestartPlan::AfterRun { generation, .. } = plan(&processes) else {
+            panic!("the cancelled start has to end first");
+        };
+        assert_eq!(generation, 2);
+        assert!(matches!(plan(&processes), RestartPlan::AlreadyRestarting));
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let winding_down = std::thread::spawn({
+            let processes = processes.clone();
+            move || {
+                std::thread::sleep(Duration::from_millis(600));
+                processes.lock().unwrap().remove("a");
+            }
+        });
+        let started = Instant::now();
+        assert!(wait_for_stopped_run(
+            &processes,
+            "a",
+            generation,
+            &cancelled,
+            RESTART_WAIT
+        ));
+        assert!(started.elapsed() >= Duration::from_millis(600));
+        winding_down.join().unwrap();
+        assert!(matches!(plan(&processes), RestartPlan::Start));
+    }
+
+    #[test]
+    fn a_restart_that_loses_to_another_start_is_not_a_failure() {
+        // BUG-117: both waited for the same backup, and one came first.
+        let processes = running();
+        // The run that should have stopped is still there: a real failure.
+        assert!(!is_started_anew(&processes.lock().unwrap(), "a", Some(1)));
+
+        processes
+            .lock()
+            .unwrap()
+            .insert("a".to_string(), preparing(2));
+        assert!(is_started_anew(&processes.lock().unwrap(), "a", Some(1)));
+        assert!(is_started_anew(&processes.lock().unwrap(), "a", None));
+        // The restart doesn't wait for the new run to end either.
+        assert!(wait_for_stopped_run(
+            &processes,
+            "a",
+            1,
+            &Arc::new(AtomicBool::new(false)),
+            Duration::ZERO
+        ));
+
+        processes.lock().unwrap().remove("a");
+        assert!(!is_started_anew(&processes.lock().unwrap(), "a", None));
     }
 
     #[test]
@@ -449,7 +609,7 @@ mod tests {
             .unwrap()
             .restart_cancel = Some(cancelled.clone());
 
-        wait_for_stopped_run(&processes, "a", &cancelled, Duration::ZERO);
+        wait_for_stopped_run(&processes, "a", 1, &cancelled, Duration::ZERO);
 
         assert!(processes.lock().unwrap()["a"].restart_cancel.is_none());
     }

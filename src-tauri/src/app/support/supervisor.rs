@@ -350,6 +350,7 @@ pub(in crate::app) fn spawn_supervisor(
                 last_interval_backup = Some(Instant::now());
                 spawn_auto_backup(
                     app.clone(),
+                    processes.clone(),
                     snapshot.directory.clone(),
                     AutoBackupReason::OnStart,
                 );
@@ -369,6 +370,7 @@ pub(in crate::app) fn spawn_supervisor(
                     last_interval_backup = Some(Instant::now());
                     spawn_auto_backup(
                         app.clone(),
+                        processes.clone(),
                         snapshot.directory.clone(),
                         AutoBackupReason::Interval,
                     );
