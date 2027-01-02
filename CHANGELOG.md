@@ -46,3 +46,20 @@ updating, so write what a server owner notices, in plain words.
 - Paper, Folia and Velocity builds marked as recommended count as stable.
 - The right Java is picked, and Forge and NeoForge start their newest installed version.
 - Update checks, downloads and firewall setup report problems instead of claiming success.
+- The server.properties editor saves only the settings you change. Comments, order and anything the server changed in the meantime stay.
+- A server.properties saved as "UTF-8 with BOM", or with a space after the port, is read by Minecraft the way MSERVE shows it.
+- When a config change can't be saved, the reason stays in view. Clearing an operator's level or Velocity's bind address is refused instead of saved.
+- Forge and NeoForge servers use the options in user_jvm_args.txt. The Memory setting still decides the memory.
+- The console says when something overrides the Memory setting, and a failed Forge or NeoForge install shows the real error.
+- Importing a copy of a server folder adds it as its own server, and importing a folder you moved updates the listed one.
+- Imported Paper, Folia and Purpur servers are offered newer builds.
+- A server starts again after a newer Java download renamed the folder it used.
+- A server no longer shows as online when another program is using its port, or as offline when Force Kill didn't work.
+- New proxies on older Velocity versions are checked on the port they really use.
+- Color codes, line length and alignment in the server list message editor match what players see.
+- "Clear all data" also disconnects playit.gg and deletes all server statistics.
+- Error text is easier to read in the dark theme.
+- A crash or full disk while saving can no longer cut off eula.txt, backup details, the server icon or the add-on list.
+- On Linux, MSERVE says when a firewall rule was saved but doesn't apply yet.
+- A backup can no longer copy a world while its server is starting up. Automatic backups wait until the start is over.
+- Pressing Restart while a server is getting ready to start no longer reports "Restart failed".
