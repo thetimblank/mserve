@@ -1021,7 +1021,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: click Stop for a server started outside mserve that has RCON off.
 - How to confirm: not run. Found by reading while fixing BUG-102, whose fix asks for the state first.
 - Suggested test: a refused stop shows the status the backend reports.
-- Status: open
+- Status: fixed in fix/failed-stop-status, also for a failed Start and a refused console `stop` on the server page. If the backend can't be asked, the page keeps the status it had (tests: the "(BUG-128)" block in use-server-runtime.test.tsx).
 
 ## BUG-129 [low] [likely] A select inside the backup settings drawer may close the drawer on click-away
 - Where: src/components/ui/drawer.tsx (DrawerContent), src/components/backup-settings-drawer.tsx
@@ -1075,4 +1075,4 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: Force Kill a server that belongs to another user.
 - How to confirm: not run. Found by reading while fixing BUG-102.
 - Suggested test: killing a process that may not be signaled returns an error.
-- Status: open
+- Status: fixed in fix/failed-stop-status (tests: `a_refused_signal_is_an_error_and_the_rest_are_still_sent` with faked signals, `killing_a_tree_succeeds_also_once_it_is_gone` on Linux and macOS).

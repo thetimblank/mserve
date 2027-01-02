@@ -43,6 +43,7 @@ updating, so write what a server owner notices, in plain words.
 - Restoring a backup first saves everything it replaces, and uploaded worlds and datapacks land in the right folder.
 - Editing server.properties and velocity.toml no longer loses, blanks or invents settings.
 - Starting, stopping, sleeping and port conflicts behave more reliably.
+- When Stop, Restart or Start fails on a server's page, the page shows what the server is really doing instead of "offline". On Linux, a Force Kill that isn't allowed says so.
 - Paper, Folia and Velocity builds marked as recommended count as stable.
 - The right Java is picked, and Forge and NeoForge start their newest installed version.
 - Update checks, downloads and firewall setup report problems instead of claiming success.
