@@ -46,6 +46,7 @@ updating, so write what a server owner notices, in plain words.
 - Paper, Folia and Velocity builds marked as recommended count as stable.
 - The right Java is picked, and Forge and NeoForge start their newest installed version.
 - Update checks, downloads and firewall setup report problems instead of claiming success.
+- A crash, a full disk or a dropped connection no longer leaves a damaged server jar, restored config file or playit.gg key behind, and a failed download keeps the file it was replacing.
 - The server.properties editor saves only the settings you change. Comments, order and anything the server changed in the meantime stay.
 - Saving a player list or another config file no longer loses what changed in it while its editor was open. Player list changes are merged. For other files, the changed version is kept as a .bak file.
 - A server.properties saved as "UTF-8 with BOM", or with a space after the port, is read by Minecraft the way MSERVE shows it.

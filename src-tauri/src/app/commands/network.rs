@@ -4,8 +4,8 @@ use super::super::support::forward_port_linux_firewall;
 use super::super::support::forward_port_windows_firewall;
 use super::super::support::{
     Checksum, JAR_DOWNLOADS_DIR, discard_downloaded_jar, download_to_file, http_client,
-    is_downloaded_jar_intact, move_file_with_fallback, resolve_default_gateway, resolve_local_ip,
-    resolve_public_ip, scratch_dir,
+    is_downloaded_jar_intact, resolve_default_gateway, resolve_local_ip, resolve_public_ip,
+    scratch_dir,
 };
 use super::super::{DownloadServerJarPayload, DownloadServerJarResult, PathValidationResult};
 use super::run_blocking;
@@ -268,7 +268,6 @@ fn download_server_jar_blocking(
 
     let destination_dir = scratch_dir(JAR_DOWNLOADS_DIR)?;
     let destination_path = unique_destination_path(&destination_dir, &file_name);
-    let temp_path = destination_path.with_extension("jar.part");
 
     let client = http_client(Duration::from_secs(180))?;
 
@@ -302,18 +301,13 @@ fn download_server_jar_blocking(
     let downloaded_bytes = download_to_file(
         &client,
         url,
-        &temp_path,
+        &destination_path,
         checksum.as_ref(),
         |downloaded, total| {
             total_bytes = total;
             emit_progress(downloaded, total, false);
         },
     )?;
-
-    if let Err(err) = move_file_with_fallback(&temp_path, &destination_path) {
-        let _ = std::fs::remove_file(&temp_path);
-        return Err(err);
-    }
 
     emit_progress(downloaded_bytes, total_bytes, true);
 

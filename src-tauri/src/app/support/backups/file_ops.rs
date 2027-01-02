@@ -1,6 +1,6 @@
 //! Copying, moving and zipping whole folders.
 
-use crate::app::support::move_file_with_fallback;
+use crate::app::support::{is_temp_file_name, move_file_with_fallback};
 use std::io::Write;
 use std::path::Path;
 use std::{fs, io};
@@ -21,6 +21,9 @@ pub(in crate::app) fn copy_dir_filtered(source: &Path, destination: &Path) -> Re
         }
 
         if relative.to_string_lossy().contains("session.lock") {
+            continue;
+        }
+        if entry.file_type().is_file() && is_temp_file_name(entry.file_name()) {
             continue;
         }
 

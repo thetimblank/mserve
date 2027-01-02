@@ -3,7 +3,7 @@
 use super::file_ops::copy_dir_filtered;
 use super::sources::{CONFIG_SCOPE_DIR, CONFIG_SCOPE_FILES};
 use super::worlds::world_restore_plan;
-use crate::app::support::{NESTED_STAGEABLE_FILES, forget_pending_file};
+use crate::app::support::{NESTED_STAGEABLE_FILES, copy_over, forget_pending_file};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -95,7 +95,7 @@ pub(in crate::app) fn restore_backup_contents(
         if !source.is_file() {
             continue;
         }
-        fs::copy(&source, server_directory.join(file)).map_err(|err| err.to_string())?;
+        copy_over(&source, &server_directory.join(file)).map_err(|err| err.to_string())?;
         restored_configs = true;
         // Staged changes would undo part of the restore on the next start.
         if let Err(err) = forget_pending_file(server_directory, file) {
@@ -221,6 +221,26 @@ mod tests {
             "current region"
         );
         assert!(snapshot.join("world").join("level.dat").exists());
+    }
+
+    #[test]
+    fn a_restored_config_never_writes_into_the_existing_file() {
+        // (BUG-126) A second name for the file shows what an in-place copy,
+        // which a crash can cut off, would do to it.
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("server.properties");
+        write_file(&config, "motd=current\n");
+        fs::hard_link(&config, dir.path().join("original")).unwrap();
+        let backup = dir.path().join(".backups").join("older");
+        write_file(&backup.join("server.properties"), "motd=backup\n");
+
+        restore_backup_contents(dir.path(), &backup).unwrap();
+
+        assert_eq!(fs::read(&config).unwrap(), b"motd=backup\n");
+        assert_eq!(
+            fs::read(dir.path().join("original")).unwrap(),
+            b"motd=current\n"
+        );
     }
 
     fn backup_dir_names(server: &Path) -> Vec<String> {

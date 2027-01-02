@@ -1005,7 +1005,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: a crash or full disk during one of these writes.
 - How to confirm: not run. Found by reading while fixing BUG-090. Check which `stream_to_file` callers pass a final path.
 - Suggested test: a failed jar copy leaves no file at the destination.
-- Status: open
+- Status: fixed in fix/partial-file-writes. All of them go through `replace_file_with` or `copy_over` in core.rs. A jar an earlier version left cut off is not detected (tests marked BUG-126 beside each write).
 
 ## BUG-127 [low] [likely] Some players can't ping or wake a sleeping server over the other IP version
 - Where: src-tauri/src/app/support/sleep_listener.rs (bind_sleep_listener)

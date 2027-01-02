@@ -30,6 +30,23 @@ fn copy_dir_filtered_skips_anything_whose_path_contains_session_lock() {
 }
 
 #[test]
+fn copy_dir_filtered_skips_what_a_cut_off_write_left() {
+    // (BUG-126) Plugins have .tmp files of their own, which are copied.
+    let dir = tempfile::tempdir().unwrap();
+    let plugins = dir.path().join("plugins");
+    write_file(&plugins.join("a.jar"), "a");
+    write_file(&plugins.join("data.tmp"), "data");
+    write_file(&plugins.join(".mserve-0a1b2c3d.tmp"), "half a jar");
+
+    let copy = dir.path().join("copy");
+    copy_dir_filtered(&plugins, &copy).unwrap();
+
+    assert!(copy.join("a.jar").exists());
+    assert!(copy.join("data.tmp").exists());
+    assert!(!copy.join(".mserve-0a1b2c3d.tmp").exists());
+}
+
+#[test]
 fn copy_dir_filtered_fails_for_a_missing_source() {
     let dir = tempfile::tempdir().unwrap();
     let err = copy_dir_filtered(&dir.path().join("missing"), &dir.path().join("out")).unwrap_err();

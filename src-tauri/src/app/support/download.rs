@@ -2,11 +2,12 @@
 //! builder, a per-user scratch directory, and a streaming download that verifies
 //! its checksum and never leaves a partial file behind.
 
+use super::core::replace_file_with;
 use md5::Md5;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -121,23 +122,10 @@ pub(in crate::app) fn file_matches_checksum(
 
 /// Streams `url` into `destination` (creating its parent), reporting
 /// `(downloaded, total)` after each chunk. Fails on a non-success status, an
-/// empty body, or a checksum mismatch, and removes the partial file whenever it
-/// fails. Returns the number of bytes written.
+/// empty body, or a checksum mismatch. `destination` only changes once the whole
+/// download passed those checks, so a failed or interrupted one leaves the file
+/// that was there, or none. Returns the number of bytes written.
 pub(in crate::app) fn download_to_file(
-    client: &reqwest::blocking::Client,
-    url: &str,
-    destination: &Path,
-    checksum: Option<&Checksum>,
-    on_chunk: impl FnMut(u64, Option<u64>),
-) -> Result<u64, String> {
-    let result = stream_to_file(client, url, destination, checksum, on_chunk);
-    if result.is_err() {
-        let _ = fs::remove_file(destination);
-    }
-    result
-}
-
-fn stream_to_file(
     client: &reqwest::blocking::Client,
     url: &str,
     destination: &Path,
@@ -157,38 +145,40 @@ fn stream_to_file(
     }
 
     let total = response.content_length();
-    let mut file = fs::File::create(destination).map_err(|err| err.to_string())?;
-    let mut hasher = checksum.map(Hasher::for_checksum);
-    let mut downloaded: u64 = 0;
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let read = response.read(&mut buffer).map_err(|err| err.to_string())?;
-        if read == 0 {
-            break;
+    replace_file_with(destination, None, |file| {
+        let mut hasher = checksum.map(Hasher::for_checksum);
+        let mut downloaded: u64 = 0;
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = response.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            if let Some((hasher, _)) = hasher.as_mut() {
+                hasher.update(&buffer[..read]);
+            }
+            file.write_all(&buffer[..read])?;
+            downloaded = downloaded.saturating_add(read as u64);
+            on_chunk(downloaded, total);
         }
-        if let Some((hasher, _)) = hasher.as_mut() {
-            hasher.update(&buffer[..read]);
+
+        if downloaded == 0 {
+            return Err(io::Error::other(format!(
+                "The download from {url} was empty."
+            )));
         }
-        file.write_all(&buffer[..read])
-            .map_err(|err| err.to_string())?;
-        downloaded = downloaded.saturating_add(read as u64);
-        on_chunk(downloaded, total);
-    }
-    file.flush().map_err(|err| err.to_string())?;
 
-    if downloaded == 0 {
-        return Err(format!("The download from {url} was empty."));
-    }
+        if let Some((hasher, expected)) = hasher
+            && !hasher.finalize_hex().eq_ignore_ascii_case(expected)
+        {
+            return Err(io::Error::other(format!(
+                "The download from {url} failed integrity verification."
+            )));
+        }
 
-    if let Some((hasher, expected)) = hasher
-        && !hasher.finalize_hex().eq_ignore_ascii_case(expected)
-    {
-        return Err(format!(
-            "The download from {url} failed integrity verification."
-        ));
-    }
-
-    Ok(downloaded)
+        Ok(downloaded)
+    })
+    .map_err(|err| err.to_string())
 }
 
 #[cfg(test)]
@@ -224,6 +214,93 @@ mod tests {
         let (mut hasher, _) = Hasher::for_checksum(&Checksum::Md5(String::new()));
         hasher.update(b"abc");
         assert_eq!(hasher.finalize_hex(), "900150983cd24fb0d6963f7d28e17f72");
+    }
+
+    /// Answers every request on a loopback port with `response` and returns the URL.
+    fn serve(response: &'static str) -> String {
+        use std::io::{BufRead, BufReader};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/server.jar", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut line = String::new();
+                let mut reader = BufReader::new(&stream);
+                while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                    line.clear();
+                }
+                let _ = (&stream).write_all(response.as_bytes());
+            }
+        });
+        url
+    }
+
+    fn loopback_client() -> reqwest::blocking::Client {
+        reqwest::blocking::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap()
+    }
+
+    const WHOLE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc";
+
+    #[test]
+    fn a_failed_download_leaves_the_old_file_or_none() {
+        // (BUG-126)
+        let wrong_hash = Checksum::Sha1("00".to_string());
+        let cases = [
+            (
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                None,
+            ),
+            (
+                "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                None,
+            ),
+            // The connection drops halfway.
+            (
+                "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabc",
+                None,
+            ),
+            (WHOLE, Some(&wrong_hash)),
+        ];
+        let client = loopback_client();
+        for (response, checksum) in cases {
+            let url = serve(response);
+            let dir = tempfile::tempdir().unwrap();
+            let jar = dir.path().join("server.jar");
+            let entries = || fs::read_dir(dir.path()).unwrap().count();
+
+            download_to_file(&client, &url, &jar, checksum, |_, _| {}).unwrap_err();
+            assert_eq!(entries(), 0, "{response}");
+
+            fs::write(&jar, "old jar").unwrap();
+            download_to_file(&client, &url, &jar, checksum, |_, _| {}).unwrap_err();
+            assert_eq!(fs::read(&jar).unwrap(), b"old jar", "{response}");
+            assert_eq!(entries(), 1, "{response}");
+        }
+    }
+
+    #[test]
+    fn a_download_replaces_the_file_only_once_it_is_whole() {
+        // (BUG-126) Also when the same file is downloaded twice at once.
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("server.jar");
+        fs::write(&jar, "old jar").unwrap();
+        let client = loopback_client();
+        let url = serve(WHOLE);
+        let checksum = Checksum::Sha1("a9993e364706816aba3e25717850c26c9cd0d89d".to_string());
+
+        let size = download_to_file(&client, &url, &jar, Some(&checksum), |_, _| {
+            assert_eq!(fs::read(&jar).unwrap(), b"old jar");
+            download_to_file(&client, &url, &jar, Some(&checksum), |_, _| {}).unwrap();
+            assert_eq!(fs::read(&jar).unwrap(), b"abc");
+            fs::write(&jar, "old jar").unwrap();
+        });
+
+        assert_eq!(size, Ok(3));
+        assert_eq!(fs::read(&jar).unwrap(), b"abc");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

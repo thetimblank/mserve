@@ -35,7 +35,7 @@ mod files;
 
 pub(in crate::app) use files::*;
 
-use super::core::{rename_over, replace_file};
+use super::core::{copy_over, rename_over, replace_file};
 use super::{
     apply_properties, disable_rcon, get_runtime_config, patch_mserve_json, property_entries,
     property_value, unescape_property_value,
@@ -344,20 +344,8 @@ pub(in crate::app) fn copy_pending_jar(
     if !source.is_file() {
         return Err("Selected jar file does not exist.".to_string());
     }
-    let target = pending_jar_path(directory);
-    let temp = directory.join(format!(
-        "{PENDING_JAR_FILE}.{:08x}.tmp",
-        rand::random::<u32>()
-    ));
-    let copied = fs::copy(source, &temp)
-        .map_err(|err| format!("Could not copy the new jar into the server folder: {err}"))
-        .and_then(|_| {
-            rename_over(&temp, &target).map_err(|err| format!("Could not stage the new jar: {err}"))
-        });
-    if copied.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    copied?;
+    copy_over(source, &pending_jar_path(directory))
+        .map_err(|err| format!("Could not copy the new jar into the server folder: {err}"))?;
     Ok(PendingJar {
         source_name: source
             .file_name()
