@@ -1131,13 +1131,13 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Suggested test: with such a file, the start args contain no `-XX:+UseG1GC`.
 - Status: fixed in fix/motd-newline-vmoptions-gc, also for a collector that clashes with Forge's `user_jvm_args.txt` (tests: `auto_heap_leaves_out_g1_when_a_vm_options_file_picks_another_collector`, `a_collector_clash_through_a_vm_options_file_is_found_too`).
 
-## BUG-142 [low] [likely] Importing a Fabric folder can label it as Vanilla
+## BUG-142 [low] [confirmed] Importing a Fabric folder can label it as Vanilla
 - Where: src-tauri/src/app/support/mserve_config.rs (find_first_jar_file_name)
 - What happens: without an mserve.json, the first jar in the folder decides the server type. In a Fabric folder that can be the vanilla `server.jar`.
 - Trigger: import a Fabric server folder that has both `server.jar` and a Fabric launcher jar.
-- How to confirm: not run. Found by reading while fixing BUG-132. `fabric-…` sorts before `server.jar` on Windows, so this needs another launcher name or Linux.
+- How to confirm: reproduced with a folder holding a vanilla `server.jar` and a Fabric launcher named `start-fabric.jar`: the default config took `server.jar` as vanilla. `fabric-server-launch.jar` beside a jar that sorts earlier, such as `custom.jar`, lost the same way.
 - Suggested test: a folder with both jars is imported as Fabric.
-- Status: open
+- Status: fixed in fix/fabric-import-type. A Fabric launcher, known by its file name or its main class, is picked first, else the first jar by name. A renamed launcher without "fabric" in its name is still not recognized (tests: `a_fabric_launcher_wins_over_the_vanilla_jar_beside_it`, `a_fabric_launcher_is_known_by_its_own_name`, `without_a_fabric_launcher_the_first_jar_by_name_is_taken`, `a_saved_jar_wins_over_a_fabric_launcher`).
 
 ## BUG-143 [low] [likely] One operator level stored as text turns every level into text
 - Where: src/components/server-config-file-editor/json-config.ts (inferJsonColumns)
