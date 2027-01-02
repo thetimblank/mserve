@@ -13,6 +13,8 @@ interface ServerNetworkFileContent {
 	content: string | null;
 	/** Read: a staged copy was returned. Write: staged for the next start. */
 	staged: boolean;
+	/** Write: the file had changed since it was read, and that version was kept as a backup. */
+	warning?: string | null;
 }
 
 export const readNetworksConfig = (rootPath: string) =>
@@ -24,7 +26,7 @@ export const writeNetworksConfig = (rootPath: string, content: string) =>
 export const readServerNetworkFile = (directory: string, relative: string) =>
 	invoke<ServerNetworkFileContent>('read_server_network_file', { payload: { directory, relative } });
 
-/** `loadedContent` is the text `content` was edited from, when the file existed. */
+/** `loadedContent` is the text `content` was edited from, empty when there was no file. */
 export const writeServerNetworkFile = (
 	directory: string,
 	relative: string,

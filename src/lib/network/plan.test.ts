@@ -136,6 +136,26 @@ describe('planNetwork', () => {
 		expect(plan.problems[0]?.message).toContain("velocity.toml can't be read");
 	});
 
+	it('tells the backend what each file was planned from, also that it did not exist (BUG-136)', async () => {
+		await save(network);
+
+		expect(fake.loaded.get('C:/servers/lobby/server.properties')).toBe(PROPERTIES);
+		// Created since by the server, one of these would be an outside change.
+		for (const file of ['proxy/velocity.toml', 'proxy/forwarding.secret', 'lobby/config/paper-global.yml']) {
+			expect(fake.loaded.get(`C:/servers/${file}`)).toBe('');
+		}
+	});
+
+	it('writes no file twice, which would read as an outside change the second time', async () => {
+		fake.files.set('C:/servers/sky/paper.yml', 'settings:\n  velocity-support:\n    enabled: true\n');
+		await save(network);
+		fake.writes.length = 0;
+
+		await save({ ...removeMembers(network, ['sky']), basePort: 25590 });
+		expect(new Set(fake.writes).size).toBe(fake.writes.length);
+		expect(fake.writes).toContain('C:/servers/sky/paper.yml');
+	});
+
 	it('reports the write that failed and retries it on the next plan', async () => {
 		fake.broken.add('C:/servers/lobby/server.properties');
 		const plan = await planNetwork(network, [network], servers);

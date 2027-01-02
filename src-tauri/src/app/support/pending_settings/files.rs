@@ -10,7 +10,8 @@
 //! - Any other file is staged whole (`kind: "text"`) with the hash of the text
 //!   the editor loaded. If the file no longer matches it when the staged text
 //!   applies, the server changed it in the meantime: its version is kept as
-//!   `<file>.bak` before the staged one is written.
+//!   `<file>.bak` before the staged one is written. So is a staged version that
+//!   another save replaces without having seen it (`config_files/disk_changes.rs`).
 //!
 //! ```json
 //! "files": {
@@ -21,13 +22,13 @@
 //! }
 //! ```
 
-use crate::app::support::replace_file;
+use crate::app::support::{replace_file, replace_file_with};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 
 pub(in crate::app) const OPS_FILE: &str = "ops.json";
@@ -364,15 +365,32 @@ pub(in crate::app) fn is_stageable_file_name(name: &str) -> bool {
     is_plain_file_name(name) || NESTED_STAGEABLE_FILES.contains(&name)
 }
 
-/// Keeps the contents of the file `name` as `<name>.bak`, in place of an older
-/// one, before something else is written over the file. Returns its name.
+/// Keeps `bytes`, a version of the file `name` that is about to be lost, as
+/// `<name>.bak`. A version already kept there stays, as it may be the only copy
+/// of a change, and this one becomes `<name>.2.bak` and so on. Returns its name.
 pub(in crate::app) fn keep_as_backup(
     directory: &Path,
     name: &str,
     bytes: &[u8],
 ) -> io::Result<String> {
-    let backup = format!("{name}.bak");
-    replace_file(&directory.join(&backup), bytes)?;
+    let mut backup = format!("{name}.bak");
+    let mut number = 2;
+    while let Ok(kept) = fs::read(directory.join(&backup)) {
+        if kept == bytes {
+            return Ok(backup);
+        }
+        backup = format!("{name}.{number}.bak");
+        number += 1;
+    }
+    let path = directory.join(&backup);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    // No more readable than the file itself, which can hold a secret.
+    let permissions = fs::metadata(directory.join(name))
+        .ok()
+        .map(|file| file.permissions());
+    replace_file_with(&path, permissions, |temp| temp.write_all(bytes))?;
     Ok(backup)
 }
 
@@ -636,5 +654,44 @@ mod tests {
             fs::read_to_string(dir.path().join("bukkit.yml.bak")).unwrap(),
             "rewritten: true\n"
         );
+    }
+
+    #[test]
+    fn a_backup_never_replaces_an_earlier_one() {
+        // BUG-137
+        let dir = tempfile::tempdir().unwrap();
+        let keep = |text: &str| keep_as_backup(dir.path(), "velocity.toml", text.as_bytes());
+        for (text, name) in [
+            ("one", "velocity.toml.bak"),
+            ("two", "velocity.toml.2.bak"),
+            ("three", "velocity.toml.3.bak"),
+            // Already kept: no second copy.
+            ("two", "velocity.toml.2.bak"),
+        ] {
+            assert_eq!(keep(text).unwrap(), name);
+            assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), text);
+        }
+        assert_eq!(
+            fs::read_to_string(dir.path().join("velocity.toml.bak")).unwrap(),
+            "one"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_backup_is_no_more_readable_than_its_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("forwarding.secret");
+        fs::write(&secret, "one").unwrap();
+        fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let backup = keep_as_backup(dir.path(), "forwarding.secret", b"two").unwrap();
+
+        let mode = fs::metadata(dir.path().join(backup))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 }

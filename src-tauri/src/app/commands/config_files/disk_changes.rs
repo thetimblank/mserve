@@ -1,9 +1,9 @@
-//! A save from an editor whose file changed on disk since it was loaded (by the
-//! server, another program or another save). server.properties merges key by key
-//! instead (`merge_edited_properties`).
+//! A save of a file that changed since it was loaded: on disk (by the server,
+//! another program or another save), or in the version staged for the next start.
+//! server.properties merges key by key instead (`merge_edited_properties`).
 
 use super::player_lists::merge_edited_rows;
-use crate::app::support::{PlayerList, file_read_error, keep_as_backup};
+use crate::app::support::{PendingFile, PlayerList, file_read_error, keep_as_backup};
 use std::borrow::Cow;
 use std::fs;
 use std::io;
@@ -20,50 +20,86 @@ fn plain_text(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// Keeps what changed in the file since the editor loaded it as `loaded`. In a
-/// player list, only the user's row edits are applied to the file as it is now.
-/// Any other file is kept as `<file>.bak`. Returns the text to write, and the
-/// warning that names the backup. Fails when the backup can't be written, so
-/// the caller must not write then.
-pub(super) fn keep_disk_changes(
-    file_path: &Path,
+/// Whether writing `content` over `current` would lose a change: one made since
+/// `loaded` was read, that `content` doesn't have either.
+fn has_other_change(current: &str, loaded: &str, content: &str) -> bool {
+    let current = plain_text(current);
+    !current.trim().is_empty() && current != plain_text(loaded) && current != plain_text(content)
+}
+
+/// Keeps what changed in the file since the caller loaded it as `loaded` (`None`
+/// when it didn't say: nothing is compared). In a player list, only the user's
+/// row edits are applied to the file as it is now. Any other file is kept as
+/// `<file>.bak`. Returns the text to write, and the warning that names the
+/// backup. Fails when the backup can't be written, so the caller must not write
+/// then.
+pub(in crate::app::commands) fn keep_disk_changes(
+    directory: &Path,
     file_name: &str,
-    loaded: &str,
+    loaded: Option<&str>,
     content: String,
 ) -> Result<(String, Option<String>), String> {
-    let bytes = match fs::read(file_path) {
+    let Some(loaded) = loaded else {
+        return Ok((content, None));
+    };
+    let bytes = match fs::read(directory.join(file_name)) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok((content, None)),
         Err(err) => return Err(file_read_error(file_name, &err)),
     };
     // Text that isn't UTF-8 can't be what the editor loaded.
     if let Ok(disk) = std::str::from_utf8(&bytes) {
-        let disk = plain_text(disk);
-        if disk.trim().is_empty() || disk == plain_text(loaded) || disk == plain_text(&content) {
+        if !has_other_change(disk, loaded, &content) {
             return Ok((content, None));
         }
         if let Some(merged) = PlayerList::from_file_name(file_name)
-            .and_then(|list| merge_edited_rows(list, &disk, loaded, &content))
+            .and_then(|list| merge_edited_rows(list, &plain_text(disk), loaded, &content))
         {
             return Ok((merged, None));
         }
     }
-    let backup = keep_as_backup(
-        file_path.parent().unwrap_or(Path::new(".")),
-        file_name,
-        &bytes,
-    )
-    .map_err(|err| {
+    let backup = keep_as_backup(directory, file_name, &bytes).map_err(|err| {
         format!(
-            "{file_name} changed on disk after you opened it, and mserve could not keep that version as {file_name}.bak ({err}). Your edit was not saved."
+            "{file_name} changed on disk after mserve read it, and mserve could not keep that version as {file_name}.bak ({err}). Your change was not saved."
         )
     })?;
     Ok((
         content,
         Some(format!(
-            "{file_name} changed on disk after you opened it. That version was kept as {backup}, and your edit was saved."
+            "{file_name} changed on disk after mserve read it. That version was kept as {backup}, and your change was saved."
         )),
     ))
+}
+
+/// The same for a whole file already staged for the next start (`staged`), before
+/// `content` replaces it or, as the file's own text, drops it. Returns the warning.
+pub(super) fn keep_staged_change(
+    directory: &Path,
+    file_name: &str,
+    staged: Option<&PendingFile>,
+    loaded: Option<&str>,
+    content: &str,
+) -> Result<Option<String>, String> {
+    let (
+        Some(PendingFile::Text {
+            content: staged, ..
+        }),
+        Some(loaded),
+    ) = (staged, loaded)
+    else {
+        return Ok(None);
+    };
+    if !has_other_change(staged, loaded, content) {
+        return Ok(None);
+    }
+    let backup = keep_as_backup(directory, file_name, staged.as_bytes()).map_err(|err| {
+        format!(
+            "Another change to {file_name} was already waiting for the next start, and mserve could not keep it as {file_name}.bak ({err}). Your change was not saved."
+        )
+    })?;
+    Ok(Some(format!(
+        "Another change to {file_name} was already waiting for the next start. That version was kept as {backup}, and your change was saved instead."
+    )))
 }
 
 #[cfg(test)]
@@ -73,8 +109,14 @@ mod tests {
         ManagedConfigFileContent, ManagedConfigFileWritePayload, Processes,
         write_managed_server_config_file_blocking,
     };
-    use crate::app::support::parse_rows;
+    use crate::app::commands::new_runtime;
+    use crate::app::support::{
+        PendingFile, apply_pending_settings, parse_rows, read_pending_settings, server_key,
+    };
+    use crate::app::{LifecycleState, RuntimeServerConfig};
+    use std::collections::HashMap;
     use std::path::Path;
+    use std::sync::{Arc, Mutex};
 
     const TEXT_FILES: [&str; 6] = [
         "velocity.toml",
@@ -96,6 +138,16 @@ mod tests {
         loaded: Option<&str>,
         content: &str,
     ) -> Result<ManagedConfigFileContent, String> {
+        save_to(directory, file_name, loaded, content, &Processes::default())
+    }
+
+    fn save_to(
+        directory: &Path,
+        file_name: &str,
+        loaded: Option<&str>,
+        content: &str,
+        processes: &Processes,
+    ) -> Result<ManagedConfigFileContent, String> {
         write_managed_server_config_file_blocking(
             ManagedConfigFileWritePayload {
                 directory: directory.to_string_lossy().to_string(),
@@ -103,9 +155,48 @@ mod tests {
                 content: content.to_string(),
                 loaded_content: loaded.map(str::to_string),
             },
-            &Processes::default(),
+            processes,
             None,
         )
+    }
+
+    /// Runtimes with the server in `directory` online, so its saves are staged.
+    fn online(directory: &Path) -> Processes {
+        let directory = directory.to_string_lossy().to_string();
+        let key = server_key(&directory);
+        let runtime = new_runtime(
+            directory,
+            &key,
+            &RuntimeServerConfig::default(),
+            "127.0.0.1".to_string(),
+            25565,
+            1,
+            LifecycleState::Online,
+        );
+        Arc::new(Mutex::new(HashMap::from([(key, runtime)])))
+    }
+
+    fn staged_text(directory: &Path, file_name: &str) -> Option<String> {
+        match read_pending_settings(directory)
+            .unwrap()
+            .files
+            .remove(file_name)
+        {
+            Some(PendingFile::Text { content, .. }) => Some(content),
+            _ => None,
+        }
+    }
+
+    /// The contents of every backup of the file, sorted.
+    fn backups(directory: &Path, file_name: &str) -> Vec<String> {
+        let mut kept: Vec<String> = std::fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(file_name) && name.ends_with(".bak"))
+            .map(|name| read_saved(directory, &name))
+            .collect();
+        kept.sort();
+        kept
     }
 
     fn list(rows: &[&str]) -> String {
@@ -237,5 +328,110 @@ mod tests {
         assert!(saved.warning.unwrap().contains("whitelist.json.bak"));
         assert_eq!(read_saved(dir.path(), "whitelist.json"), list(&[NOTCH]));
         assert_eq!(read_saved(dir.path(), "whitelist.json.bak"), "{ not a list");
+    }
+
+    #[test]
+    fn a_change_staged_since_the_editor_loaded_is_kept_as_a_backup() {
+        // BUG-137
+        for file_name in TEXT_FILES {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join(file_name), "disk\n").unwrap();
+            let running = online(dir.path());
+            let save = |loaded, content| {
+                save_to(dir.path(), file_name, Some(loaded), content, &running).unwrap()
+            };
+            // A network change, staged while the editor was open.
+            assert_eq!(save("disk\n", "network\n").warning, None);
+
+            let warning = save("disk\n", "mine\n").warning.unwrap();
+            assert!(warning.contains(&format!("{file_name}.bak")), "{warning}");
+            assert!(!warning.contains('\u{2014}'), "{warning}");
+            // The next auto-saves have nothing to keep, nor has a repeated one or
+            // one from an editor that only differs in its line breaks.
+            for loaded in ["mine\n", "mine\n", "mine 2\r\n"] {
+                assert_eq!(save(loaded, "mine 2\n").warning, None);
+            }
+
+            assert_eq!(
+                staged_text(dir.path(), file_name).as_deref(),
+                Some("mine 2\n")
+            );
+            assert_eq!(backups(dir.path(), file_name), ["network\n"], "{file_name}");
+        }
+    }
+
+    #[test]
+    fn going_back_to_the_file_keeps_a_change_staged_since_the_editor_loaded() {
+        // BUG-137: this drops the staged entry instead of replacing it.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("velocity.toml"), "disk\n").unwrap();
+        let running = online(dir.path());
+        let save = |loaded, content| {
+            save_to(dir.path(), "velocity.toml", Some(loaded), content, &running).unwrap()
+        };
+        save("disk\n", "mine\n");
+        save("mine\n", "network\n");
+
+        let saved = save("mine\n", "disk\n");
+
+        assert!(!saved.staged);
+        assert!(saved.warning.unwrap().contains("velocity.toml.bak"));
+        assert_eq!(staged_text(dir.path(), "velocity.toml"), None);
+        assert_eq!(backups(dir.path(), "velocity.toml"), ["network\n"]);
+    }
+
+    #[test]
+    fn a_start_does_not_replace_the_backup_of_a_staged_change() {
+        // BUG-137: the server changed the file too, so the start keeps a second version.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("velocity.toml");
+        std::fs::write(&path, "disk\n").unwrap();
+        let running = online(dir.path());
+        for content in ["network\n", "mine\n"] {
+            save_to(
+                dir.path(),
+                "velocity.toml",
+                Some("disk\n"),
+                content,
+                &running,
+            )
+            .unwrap();
+        }
+        std::fs::write(&path, "server\n").unwrap();
+
+        apply_pending_settings(dir.path());
+
+        assert_eq!(read_saved(dir.path(), "velocity.toml"), "mine\n");
+        assert_eq!(
+            backups(dir.path(), "velocity.toml"),
+            ["network\n", "server\n"]
+        );
+    }
+
+    #[test]
+    fn a_staged_save_is_refused_when_the_other_version_cannot_be_kept() {
+        // BUG-137
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("velocity.toml"), "disk\n").unwrap();
+        std::fs::create_dir(dir.path().join("velocity.toml.bak")).unwrap();
+        let running = online(dir.path());
+        let save = |content| {
+            save_to(
+                dir.path(),
+                "velocity.toml",
+                Some("disk\n"),
+                content,
+                &running,
+            )
+        };
+        save("network\n").unwrap();
+
+        let err = save("mine\n").unwrap_err();
+
+        assert!(err.contains("not saved"), "{err}");
+        assert_eq!(
+            staged_text(dir.path(), "velocity.toml").as_deref(),
+            Some("network\n")
+        );
     }
 }

@@ -6,6 +6,7 @@
  * backend stages its changes instead of writing them.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { toast } from 'sonner';
 
 import { writeManagedConfigFile } from '@/components/server-config-file-editor/file-operations';
 import { parsePropertiesMap } from '@/components/server-config-file-editor/properties-config';
@@ -322,28 +323,37 @@ export type NetworkWriteResult = {
 	error?: string;
 };
 
-const writeChange = async (change: NetworkFileChange): Promise<boolean> => {
+type WriteOutcome = { staged?: boolean; warning?: string | null } | undefined;
+
+const writeChange = (change: NetworkFileChange): Promise<WriteOutcome> => {
 	if (change.method === 'port') {
-		const outcome = await invoke<{ staged: boolean } | undefined>('set_server_network_port', {
+		return invoke<WriteOutcome>('set_server_network_port', {
 			directory: change.directory,
 			port: Number(change.after),
 		});
-		return outcome?.staged === true;
 	}
-	if (change.method === 'network') {
-		const outcome = await writeServerNetworkFile(change.directory, change.target, change.after, change.before);
-		return outcome?.staged === true;
-	}
-	const outcome = await writeManagedConfigFile(change.directory, change.target, change.after, change.before);
-	return outcome?.staged === true;
+	const write = change.method === 'network' ? writeServerNetworkFile : writeManagedConfigFile;
+	// Planned from no file: as empty text, so one created since counts as changed.
+	return write(change.directory, change.target, change.after, change.before ?? '');
 };
 
-/** Writes each change in turn. One that fails doesn't stop the rest; planning again retries it. */
+/** Long enough to read when several servers have one. */
+const WARNING_VISIBLE_MS = 20_000;
+
+/**
+ * Writes each change in turn. One that fails doesn't stop the rest; planning again
+ * retries it. A file that changed since it was planned is kept as a backup, and a
+ * toast says so.
+ */
 export const writeNetworkChanges = async (changes: NetworkFileChange[]): Promise<NetworkWriteResult[]> => {
 	const results: NetworkWriteResult[] = [];
 	for (const change of changes) {
 		try {
-			results.push({ change, staged: await writeChange(change) });
+			const outcome = await writeChange(change);
+			results.push({ change, staged: outcome?.staged === true });
+			if (outcome?.warning) {
+				toast.warning(`${change.serverName}: ${outcome.warning}`, { duration: WARNING_VISIBLE_MS });
+			}
 		} catch (error) {
 			results.push({ change, staged: false, error: getErrorMessage(error, String(error)) });
 		}

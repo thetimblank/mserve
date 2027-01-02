@@ -3,7 +3,9 @@ use super::super::support::{
     update_pending_settings, write_file_creating_dirs,
 };
 use super::super::{Deserialize, RuntimeState, Serialize, ServerRuntime};
-use super::config_files::{PropertiesSave, lock_properties_save, stage_text_file};
+use super::config_files::{
+    PropertiesSave, keep_disk_changes, lock_properties_save, stage_text_file,
+};
 use super::{SettingsSaveOutcome, apply_pending_before_save, run_blocking};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -23,8 +25,13 @@ const NETWORKS_CONFIG_FILE_NAME: &str = "networks.json";
 /// extra files player forwarding needs: Velocity's secret and Paper's config
 /// (`paper.yml` before 1.19). The nested one must also be listed in
 /// `NESTED_STAGEABLE_FILES`, or a staged copy of it is dropped.
-const MANAGED_NETWORK_FILE_NAMES: [&str; 3] =
-    ["forwarding.secret", "config/paper-global.yml", "paper.yml"];
+const MANAGED_NETWORK_FILE_NAMES: [&str; 3] = [
+    FORWARDING_SECRET_FILE,
+    "config/paper-global.yml",
+    "paper.yml",
+];
+
+const FORWARDING_SECRET_FILE: &str = "forwarding.secret";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,7 +66,7 @@ pub(crate) struct ServerNetworkFileWritePayload {
     directory: String,
     relative: String,
     content: String,
-    /// The text the caller read before editing it, if the file existed.
+    /// The text the caller read before editing it, empty when there was no file.
     loaded_content: Option<String>,
 }
 
@@ -72,6 +79,8 @@ pub(crate) struct ServerNetworkFileContent {
     content: Option<String>,
     /// The server's JVM was running, so the file was staged for its next start.
     staged: bool,
+    /// Set by a write when another version of the file was kept as `<file>.bak`.
+    warning: Option<String>,
 }
 
 fn resolve_networks_config_path(root_path: &str) -> Result<PathBuf, String> {
@@ -169,11 +178,13 @@ pub(in crate::app) fn read_server_network_file(
         exists: content.is_some(),
         content,
         staged: is_staged,
+        warning: None,
     })
 }
 
 /// Writes a network file, or stages it for the next start while the server's
-/// JVM runs (it reads these at boot, and Paper writes its config back).
+/// JVM runs (it reads these at boot, and Paper writes its config back). A version
+/// that changed since the caller read it is kept as `<file>.bak`.
 fn write_server_network_file_blocking(
     payload: ServerNetworkFileWritePayload,
     processes: &Processes,
@@ -181,32 +192,38 @@ fn write_server_network_file_blocking(
 ) -> Result<ServerNetworkFileContent, String> {
     let (file_path, relative) =
         resolve_server_network_file_path(&payload.directory, &payload.relative)?;
+    let directory = Path::new(payload.directory.trim());
+    let loaded = payload.loaded_content.as_deref();
 
-    let staged = match lock_properties_save(&payload.directory, processes)? {
+    let (content, staged, mut warning) = match lock_properties_save(&payload.directory, processes)?
+    {
         PropertiesSave::Stage => {
-            stage_text_file(
-                Path::new(payload.directory.trim()),
-                relative,
-                payload.content.clone(),
-                payload.loaded_content.as_deref(),
-            )?
-            .staged
+            let saved = stage_text_file(directory, relative, payload.content, loaded)?;
+            (saved.content, saved.staged, saved.warning)
         }
         PropertiesSave::Write(_guard) => {
             apply_pending_before_save(app, &payload.directory);
+            let (content, warning) =
+                keep_disk_changes(directory, relative, loaded, payload.content)?;
             if let Some(parent) = file_path.parent() {
                 fs::create_dir_all(parent).map_err(|err| err.to_string())?;
             }
-            replace_file(&file_path, payload.content.as_bytes())
+            replace_file(&file_path, content.as_bytes())
                 .map_err(|err| format!("Could not write {relative}: {err}"))?;
-            false
+            (content, false, warning)
         }
     };
+    if relative == FORWARDING_SECRET_FILE {
+        warning = warning.map(|kept| {
+            format!("{kept} The proxy uses this network's secret. Delete the backup once you don't need the other one.")
+        });
+    }
     Ok(ServerNetworkFileContent {
         relative: relative.to_string(),
         exists: true,
-        content: Some(payload.content),
+        content: Some(content),
         staged,
+        warning,
     })
 }
 
@@ -338,6 +355,26 @@ mod tests {
         )
     }
 
+    /// Writes to a stopped server what was planned from `loaded`.
+    fn write_planned(
+        directory: &Path,
+        relative: &str,
+        loaded: Option<&str>,
+        content: &str,
+    ) -> ServerNetworkFileContent {
+        write_server_network_file_blocking(
+            ServerNetworkFileWritePayload {
+                directory: directory.to_string_lossy().to_string(),
+                relative: relative.to_string(),
+                content: content.to_string(),
+                loaded_content: loaded.map(str::to_string),
+            },
+            &Processes::default(),
+            None,
+        )
+        .unwrap()
+    }
+
     fn read(directory: &Path, relative: &str) -> ServerNetworkFileContent {
         read_server_network_file(ServerNetworkFileReadPayload {
             directory: directory.to_string_lossy().to_string(),
@@ -410,6 +447,87 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.path().join("config").join("paper-global.yml.bak")).unwrap(),
             "theirs\n"
+        );
+    }
+
+    #[test]
+    fn a_file_changed_on_disk_since_it_was_planned_is_kept_as_a_backup() {
+        // BUG-136
+        for relative in MANAGED_NETWORK_FILE_NAMES {
+            let dir = server();
+            let path = dir.path().join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "theirs: 1\n").unwrap();
+
+            let saved = write_planned(dir.path(), relative, Some("planned: 1\n"), "mine: 1\n");
+
+            let warning = saved.warning.unwrap();
+            assert!(warning.contains(&format!("{relative}.bak")), "{warning}");
+            assert!(!warning.contains('\u{2014}'), "{warning}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), "mine: 1\n");
+            let backup = fs::read_to_string(dir.path().join(format!("{relative}.bak")));
+            assert_eq!(backup.ok().as_deref(), Some("theirs: 1\n"), "{relative}");
+        }
+    }
+
+    #[test]
+    fn a_file_created_since_it_was_planned_is_kept_as_a_backup() {
+        // BUG-136: the server's first start wrote its own.
+        let dir = server();
+        fs::write(dir.path().join(FORWARDING_SECRET_FILE), "theirs\n").unwrap();
+
+        let saved = write_planned(dir.path(), FORWARDING_SECRET_FILE, Some(""), "mine\n");
+
+        let warning = saved.warning.unwrap();
+        assert!(warning.contains("Delete the backup"), "{warning}");
+        assert!(!warning.contains("theirs"), "{warning}");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("forwarding.secret.bak")).unwrap(),
+            "theirs\n"
+        );
+    }
+
+    #[test]
+    fn the_network_s_own_writes_are_not_an_outside_change() {
+        let dir = server();
+        let backup = dir.path().join(format!("{PAPER_GLOBAL}.bak"));
+        // No file yet, then planned from the last write, then the same write again.
+        for (loaded, content) in [("", "a: 1\n"), ("a: 1\n", "a: 2\n"), ("a: 1\n", "a: 2\n")] {
+            let saved = write_planned(dir.path(), PAPER_GLOBAL, Some(loaded), content);
+            assert_eq!(saved.warning, None);
+        }
+        // Planned from what was staged: the write applies that first.
+        write(dir.path(), PAPER_GLOBAL, "a: 3\n", &online(dir.path())).unwrap();
+        let saved = write_planned(dir.path(), PAPER_GLOBAL, Some("a: 3\n"), "a: 4\n");
+
+        assert_eq!(saved.warning, None);
+        assert!(!backup.exists());
+    }
+
+    #[test]
+    fn a_staged_version_is_kept_before_its_folder_exists() {
+        // BUG-137
+        let dir = server();
+        let processes = online(dir.path());
+        write(dir.path(), PAPER_GLOBAL, "first: 1\n", &processes).unwrap();
+
+        let saved = write_server_network_file_blocking(
+            ServerNetworkFileWritePayload {
+                directory: dir.path().to_string_lossy().to_string(),
+                relative: PAPER_GLOBAL.to_string(),
+                content: "second: 1\n".to_string(),
+                loaded_content: Some(String::new()),
+            },
+            &processes,
+            None,
+        )
+        .unwrap();
+
+        assert!(saved.staged);
+        assert!(saved.warning.unwrap().contains("paper-global.yml.bak"));
+        assert_eq!(
+            fs::read_to_string(dir.path().join(format!("{PAPER_GLOBAL}.bak"))).unwrap(),
+            "first: 1\n"
         );
     }
 
