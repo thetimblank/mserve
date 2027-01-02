@@ -30,7 +30,8 @@ pub(in crate::app) use server_files::{
     user_values_in_copy, user_view_of_properties,
 };
 
-use std::net::{IpAddr, SocketAddr, TcpListener};
+use super::ports::bind_listener;
+use std::net::{SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -191,15 +192,8 @@ impl WakeRelay {
         options: RelayOptions,
         hooks: Arc<dyn RelayHooks>,
     ) -> Result<Self, String> {
-        let listener = match bind_host.trim_matches(['[', ']']).parse::<IpAddr>() {
-            // Every interface, both IP families, like the JVM would listen.
-            Ok(ip) if ip.is_unspecified() => {
-                bind_dual_stack(port).or_else(|_| TcpListener::bind(SocketAddr::new(ip, port)))
-            }
-            Ok(ip) => TcpListener::bind(SocketAddr::new(ip, port)),
-            Err(_) => TcpListener::bind((bind_host, port)),
-        }
-        .map_err(|err| format!("Could not hold port {port} on {bind_host}: {err}"))?;
+        let listener = bind_listener(bind_host, port)
+            .map_err(|err| format!("Could not hold port {port} on {bind_host}: {err}"))?;
         listener
             .set_nonblocking(true)
             .map_err(|err| format!("Could not configure the wake relay: {err}"))?;
@@ -306,21 +300,6 @@ impl RelayHandle {
         drop(state);
         spawn_readiness_poll(self.inner.clone());
     }
-}
-
-/// A listener on every IPv4 and IPv6 address. IPv4 players arrive as mapped
-/// IPv6 addresses, which the PROXY header turns back into IPv4.
-fn bind_dual_stack(port: u16) -> std::io::Result<TcpListener> {
-    use socket2::{Domain, Socket, Type};
-    let socket = Socket::new(Domain::IPV6, Type::STREAM, None)?;
-    socket.set_only_v6(false)?;
-    // Lets the server bind the port right after the relay hands it over, past
-    // connections left in TIME_WAIT (Windows ignores those already).
-    #[cfg(unix)]
-    socket.set_reuse_address(true)?;
-    socket.bind(&SocketAddr::new(std::net::Ipv6Addr::UNSPECIFIED.into(), port).into())?;
-    socket.listen(128)?;
-    Ok(socket.into())
 }
 
 async fn accept_loop(listener: TcpListener, inner: Arc<Inner>) {

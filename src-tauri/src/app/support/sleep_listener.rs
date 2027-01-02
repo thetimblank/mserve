@@ -22,15 +22,15 @@ use super::mc_protocol::{
 };
 use super::mserve_config::{DEFAULT_SLEEP_IDLE_MINUTES, DEFAULT_SLEEP_MOTD};
 use super::playit;
+use super::ports::{bind_listener, can_bind_port};
 use super::runtime_io::emit_system_line;
 use super::server_properties::read_property;
 use super::start_times::estimated_start_secs;
 use super::supervisor::{offline_state_event, remove_if_current};
-use super::telemetry::probe_port;
 use super::telemetry_store;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -162,11 +162,9 @@ pub(in crate::app) fn spawn_sleep_listener(
 }
 
 fn bind_sleep_listener(directory: &Path, port: u16) -> Result<TcpListener, String> {
-    // An unbracketed IPv6 `server-ip` (`::1:25565`) is fine here: std splits
-    // the string at the last colon.
-    let bind_addr = format!("{}:{port}", resolve_bind_host(directory));
-    TcpListener::bind(&bind_addr)
-        .map_err(|err| format!("Could not bind sleep listener on {bind_addr}: {err}"))
+    let bind_host = resolve_bind_host(directory);
+    bind_listener(&bind_host, port)
+        .map_err(|err| format!("Could not bind sleep listener on {bind_host}, port {port}: {err}"))
 }
 
 /// Waits (bounded by `timeout`) until the listener behind `shutdown` has closed
@@ -184,23 +182,11 @@ pub(in crate::app) fn resolve_bind_host(directory: &Path) -> String {
     read_property(directory, "server-ip").unwrap_or_else(|| "0.0.0.0".to_string())
 }
 
-/// The address to probe to reach whatever is bound on `bind_host`: a wildcard
-/// bind answers on loopback; a pinned address only answers on itself.
-fn probe_host_for_bind(bind_host: &str) -> &str {
-    match bind_host {
-        "0.0.0.0" | "::" | "[::]" => "127.0.0.1",
-        pinned => pinned,
-    }
-}
-
-/// Waits (bounded, ~6s) until nothing answers on the server's port any more, so
-/// a freshly-released wake listener doesn't make the real server's bind fail.
-/// Probes the address the listener actually bound (see [`resolve_bind_host`]).
-pub(in crate::app) fn wait_for_port_release(directory: &Path, port: u16) {
-    let bind_host = resolve_bind_host(directory);
-    let probe_host = probe_host_for_bind(&bind_host);
-    for _ in 0..15 {
-        if !probe_port(probe_host, port, Duration::from_millis(200)) {
+/// Waits (bounded, ~6s) until a server on `listen_ip` could take `port`, so a
+/// freshly released wake listener doesn't make the real server's bind fail.
+pub(in crate::app) fn wait_for_port_release(listen_ip: IpAddr, port: u16) {
+    for _ in 0..30 {
+        if can_bind_port(listen_ip, port) {
             break;
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -569,8 +555,9 @@ fn wake_server(processes: &Processes, app: &tauri::AppHandle, params: &SleepList
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::support::telemetry::probe_port;
     use crate::app::support::testkit::join_like_a_client;
-    use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
     use std::thread::JoinHandle;
 
     /// Serves one connection on a loopback port with `handle_connection`. The
@@ -975,17 +962,6 @@ mod tests {
         assert!(listener_orphaned(&flag));
     }
 
-    #[test]
-    fn wildcard_binds_are_probed_on_loopback() {
-        assert_eq!(probe_host_for_bind("0.0.0.0"), "127.0.0.1");
-        assert_eq!(probe_host_for_bind("::"), "127.0.0.1");
-    }
-
-    #[test]
-    fn pinned_server_ip_is_probed_on_itself() {
-        assert_eq!(probe_host_for_bind("192.168.1.10"), "192.168.1.10");
-    }
-
     /// BUG-108: an IPv6 `server-ip` can be bound and probed, whether it is
     /// written plain, with the colons escaped (as the server saves it) or in
     /// brackets.
@@ -1003,13 +979,77 @@ mod tests {
             let listener = bind_sleep_listener(dir.path(), 0).unwrap();
             let address = listener.local_addr().unwrap();
             assert_eq!(address.ip(), IpAddr::V6(Ipv6Addr::LOCALHOST), "{server_ip}");
-            // What `wait_for_port_release` and the readiness check ask.
+            // What the readiness check asks.
             let bind_host = resolve_bind_host(dir.path());
-            let probe_host = probe_host_for_bind(&bind_host);
             assert!(
-                probe_port(probe_host, address.port(), Duration::from_secs(2)),
+                probe_port(&bind_host, address.port(), Duration::from_secs(2)),
                 "{server_ip}"
             );
+        }
+    }
+
+    fn has_ipv6() -> bool {
+        TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok()
+    }
+
+    fn answers(ip: IpAddr, port: u16) -> bool {
+        TcpStream::connect_timeout(&SocketAddr::new(ip, port), Duration::from_secs(2)).is_ok()
+    }
+
+    const LOOPBACK_V4: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    const LOOPBACK_V6: IpAddr = IpAddr::V6(Ipv6Addr::LOCALHOST);
+
+    /// BUG-127: an unpinned server takes players over both IP versions, so its
+    /// sleep listener does too. A pinned one stays on its own address.
+    #[test]
+    fn an_unpinned_listener_answers_over_both_ip_versions() {
+        let ipv6 = has_ipv6();
+        for (server_ip, on_v4, on_v6) in [
+            ("", true, true),
+            ("0.0.0.0", true, true),
+            ("::", true, true),
+            (r"\:\:", true, true),
+            ("127.0.0.1", true, false),
+            ("::1", false, true),
+        ] {
+            if !ipv6 && server_ip.contains(':') {
+                continue;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            let properties = format!("server-ip={server_ip}\n");
+            std::fs::write(dir.path().join("server.properties"), properties).unwrap();
+
+            let listener = bind_sleep_listener(dir.path(), 0).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            assert_eq!(answers(LOOPBACK_V4, port), on_v4, "{server_ip:?} over IPv4");
+            if ipv6 {
+                assert_eq!(answers(LOOPBACK_V6, port), on_v6, "{server_ip:?} over IPv6");
+            }
+        }
+    }
+
+    /// BUG-127: Java needs the port on both IP versions, whichever one is still
+    /// held and whichever wildcard `server-ip` names.
+    #[test]
+    fn a_wake_waits_for_the_port_on_both_ip_versions() {
+        for held in [LOOPBACK_V4, LOOPBACK_V6] {
+            if held.is_ipv6() && !has_ipv6() {
+                continue;
+            }
+            for listen_ip in [Ipv4Addr::UNSPECIFIED.into(), Ipv6Addr::UNSPECIFIED.into()] {
+                let listener = TcpListener::bind((held, 0)).unwrap();
+                let port = listener.local_addr().unwrap().port();
+                let released = Arc::new(AtomicBool::new(false));
+                let thread_released = released.clone();
+                let holder = std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(500));
+                    thread_released.store(true, Ordering::SeqCst);
+                    drop(listener);
+                });
+                wait_for_port_release(listen_ip, port);
+                assert!(released.load(Ordering::SeqCst), "{held} for {listen_ip}");
+                holder.join().unwrap();
+            }
         }
     }
 }

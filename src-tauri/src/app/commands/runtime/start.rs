@@ -310,7 +310,7 @@ pub(in crate::app) fn start_server_internal(
             // the handoff held no listener: one being set up as the run went
             // to sleep may still hold it.
             if kept.is_none() {
-                wait_for_port_release(&directory_path, port);
+                wait_for_port_release(listen_ip, port);
             }
         }
         let (kept_relay, mut public_access) =
