@@ -51,6 +51,7 @@ updating, so write what a server owner notices, in plain words.
 - When a config change can't be saved, the reason stays in view. Clearing an operator's level or Velocity's bind address is refused instead of saved.
 - Forge and NeoForge servers use the options in user_jvm_args.txt. The Memory setting still decides the memory.
 - The console says when something overrides the Memory setting, and a failed Forge or NeoForge install shows the real error.
+- When something overrides the Memory setting, the RAM percentage uses the real limit, and Auto RAM doesn't learn from that run.
 - Importing a copy of a server folder adds it as its own server, and importing a folder you moved updates the listed one.
 - Imported Paper, Folia and Purpur servers are offered newer builds.
 - A server starts again after a newer Java download renamed the folder it used.

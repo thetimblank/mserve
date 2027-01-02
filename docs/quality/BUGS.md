@@ -1043,7 +1043,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: set `_JAVA_OPTIONS=-Xmx8G` and start a server with 4 GB.
 - How to confirm: not run. Found by reading while fixing BUG-094.
 - Suggested test: with a winning `-Xmx8G`, the recorded maximum is 8 GB.
-- Status: open
+- Status: fixed in fix/memory-override-figures, checked with Java 17, 21 and 25. Auto RAM learns nothing from a run whose maximum is overridden (tests: `the_heap_size_that_beats_the_memory_setting_is_recorded`, `heap_sizes_in_a_vm_options_file_are_found`, `a_run_with_an_overridden_heap_is_not_learned_from`).
 
 ## BUG-132 [low] [likely] Importing a Fabric server drops the loader version
 - Where: src-tauri/src/app/support/mserve_config/provider.rs
