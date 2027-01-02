@@ -47,6 +47,7 @@ updating, so write what a server owner notices, in plain words.
 - The right Java is picked, and Forge and NeoForge start their newest installed version.
 - Update checks, downloads and firewall setup report problems instead of claiming success.
 - The server.properties editor saves only the settings you change. Comments, order and anything the server changed in the meantime stay.
+- Saving a player list or another config file no longer loses what changed in it while its editor was open. Player list changes are merged. For other files, the changed version is kept as a .bak file.
 - A server.properties saved as "UTF-8 with BOM", or with a space after the port, is read by Minecraft the way MSERVE shows it.
 - When a config change can't be saved, the reason stays in view. Clearing an operator's level or Velocity's bind address is refused instead of saved.
 - Forge and NeoForge servers use the options in user_jvm_args.txt. The Memory setting still decides the memory.
