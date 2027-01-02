@@ -344,3 +344,55 @@ describe('ops.json levels (BUG-133)', () => {
 		expect(await screen.findByText('Level for row 2 must be a whole number from 0 to 4.')).toBeInTheDocument();
 	});
 });
+
+describe('ops.json values stored as text (BUG-143)', () => {
+	const JEB_UUID = '853c80ef-3c37-49fd-aa49-938b674adae6';
+	const notch = (level: unknown, bypassesPlayerLimit: unknown = false) => ({
+		uuid: NOTCH_UUID,
+		name: 'Notch',
+		level,
+		bypassesPlayerLimit,
+	});
+	const jeb = (level: unknown, bypassesPlayerLimit: unknown = false) => ({
+		uuid: JEB_UUID,
+		name: 'jeb_',
+		level,
+		bypassesPlayerLimit,
+	});
+
+	/** Ticks jeb_'s bypass box and returns what was saved. */
+	const saveAnUnrelatedEdit = async (records: unknown[]) => {
+		await renderEditor('ops.json', JSON.stringify(records));
+		const written = captureSave();
+		const bypass = screen.getAllByRole('checkbox', { name: /Bypasses the player limit/ })[1];
+		fireEvent.click(bypass);
+		act(() => bypass.blur());
+		return written();
+	};
+
+	it('saves every level as a number when one was in quotes', async () => {
+		expect(await saveAnUnrelatedEdit([notch('4'), jeb(2)])).toEqual([notch(4), jeb(2, true)]);
+	});
+
+	it('writes a level that is not a number back as it was', async () => {
+		expect(await saveAnUnrelatedEdit([notch('abc'), jeb(2)])).toEqual([notch('abc'), jeb(2, true)]);
+	});
+
+	/** Changes jeb_'s level, leaving both bypass values alone, and returns what was saved. */
+	const saveALevelEdit = async (records: unknown[]) => {
+		await renderEditor('ops.json', JSON.stringify(records));
+		const written = captureSave();
+		const level = screen.getByRole('spinbutton', { name: 'Level, jeb_' });
+		act(() => level.focus());
+		typeAndLeaveRow(level, '3');
+		return written();
+	};
+
+	it('saves the player limit bypass as a boolean when one was in quotes', async () => {
+		expect(await saveALevelEdit([notch(4, 'true'), jeb(2)])).toEqual([notch(4, true), jeb(3)]);
+	});
+
+	it('writes a player limit bypass that is not a boolean back as it was', async () => {
+		expect(await saveALevelEdit([notch(4, 'yes'), jeb(2)])).toEqual([notch(4, 'yes'), jeb(3)]);
+	});
+});

@@ -52,7 +52,7 @@ updating, so write what a server owner notices, in plain words.
 - Saving a player list or another config file no longer loses what changed in it while its editor was open. Player list changes are merged. For other files, the changed version is kept as a .bak file.
 - A server.properties saved as "UTF-8 with BOM", or with a space after the port, is read by Minecraft the way MSERVE shows it.
 - When a config change can't be saved, the reason stays in view. Clearing an operator's level or Velocity's bind address is refused instead of saved.
-- The ops.json editor accepts only the operator levels Minecraft has, 0 to 4.
+- The ops.json editor accepts only the operator levels Minecraft has, 0 to 4, and one level written in quotes no longer turns every level into text on save.
 - Forge and NeoForge servers use the options in user_jvm_args.txt. The Memory setting still decides the memory.
 - The console says when something overrides the Memory setting, and a failed Forge or NeoForge install shows the real error.
 - When something overrides the Memory setting, the RAM percentage uses the real limit, and Auto RAM doesn't learn from that run.

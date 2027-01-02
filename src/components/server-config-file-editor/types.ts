@@ -24,6 +24,8 @@ export type JsonColumn = {
 	key: string;
 	label: string;
 	kind: JsonColumnKind;
+	/** The game defines the kind, so a value of another type in the file doesn't change it. */
+	fixedKind?: boolean;
 	/** Value for new rows, when the kind's generic default is wrong for this file. */
 	defaultValue?: string;
 	/**

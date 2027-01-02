@@ -1139,13 +1139,13 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Suggested test: a folder with both jars is imported as Fabric.
 - Status: open
 
-## BUG-143 [low] [likely] One operator level stored as text turns every level into text
+## BUG-143 [low] [confirmed] One operator level stored as text turns every level into text
 - Where: src/components/server-config-file-editor/json-config.ts (inferJsonColumns)
 - What happens: if one entry in ops.json has `"level": "4"`, a save writes every level as text. What Minecraft does with that was not checked.
 - Trigger: a hand-edited ops.json with one level in quotes, then save any edit.
-- How to confirm: not run. Found by reading while fixing BUG-133.
+- How to confirm: reproduced in a Vitest test: after ticking another op's bypass box, both levels were written as text. `bypassesPlayerLimit` had the same fault. Found by reading while fixing BUG-133.
 - Suggested test: levels are always saved as numbers.
-- Status: open
+- Status: fixed in fix/ops-level-numbers. Text that is no number (or no true/false) is written back as it was (tests: the "ops.json values stored as text (BUG-143)" block in json-array-editor.test.tsx).
 
 ## BUG-144 [low] [likely] On Linux as root, a Force Kill could signal every process
 - Where: src-tauri/src/app/support/process.rs (kill_process_tree)
