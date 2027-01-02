@@ -40,6 +40,29 @@ pub(in crate::app) fn write_server(
     std::fs::write(directory.join("mserve.json"), config.to_string()).unwrap();
 }
 
+/// Makes `path` read-only so that `write` is refused, then checks that the file
+/// is unchanged and nothing was left next to it.
+// The test's own file: making it writable again doesn't widen access to anything.
+#[allow(clippy::permissions_set_readonly_false)]
+pub(in crate::app) fn assert_a_refused_write_keeps(
+    path: &Path,
+    write: impl FnOnce() -> Result<(), String>,
+) {
+    let entries = || std::fs::read_dir(path.parent().unwrap()).unwrap().count();
+    let (before, count) = (std::fs::read(path).unwrap(), entries());
+    let mut permissions = std::fs::metadata(path).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(path, permissions.clone()).unwrap();
+
+    let result = write();
+
+    permissions.set_readonly(false);
+    std::fs::set_permissions(path, permissions).unwrap();
+    assert!(result.is_err());
+    assert_eq!(std::fs::read(path).unwrap(), before);
+    assert_eq!(entries(), count);
+}
+
 /// How the fake server should behave for a single test.
 #[derive(Clone)]
 pub(in crate::app) struct FakeServerConfig {
