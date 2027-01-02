@@ -98,6 +98,7 @@ export function ServerListSettingsSection({ server, disabled, onPropertiesSaved 
 		try {
 			const saved = await source.save(directory, loaded, motd);
 			setLoaded(saved);
+			if (saved.warning) toast.warning(saved.warning);
 			await onPropertiesSaved?.();
 		} catch (err) {
 			toast.error(getErrorMessage(err, 'Could not save the server list message.'));

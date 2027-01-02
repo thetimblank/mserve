@@ -33,6 +33,7 @@ use std::path::Path;
 pub(in crate::app) const OPS_FILE: &str = "ops.json";
 pub(in crate::app) const BANNED_PLAYERS_FILE: &str = "banned-players.json";
 pub(in crate::app) const BANNED_IPS_FILE: &str = "banned-ips.json";
+const WHITELIST_FILE: &str = "whitelist.json";
 
 /// A JSON list the server keeps in memory and rewrites on its own commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +41,8 @@ pub(in crate::app) enum PlayerList {
     Ops,
     BannedPlayers,
     BannedIps,
+    /// Saved live (the server reloads it), so its rows are never staged.
+    Whitelist,
 }
 
 impl PlayerList {
@@ -48,6 +51,7 @@ impl PlayerList {
             OPS_FILE => Some(Self::Ops),
             BANNED_PLAYERS_FILE => Some(Self::BannedPlayers),
             BANNED_IPS_FILE => Some(Self::BannedIps),
+            WHITELIST_FILE => Some(Self::Whitelist),
             _ => None,
         }
     }
@@ -57,6 +61,7 @@ impl PlayerList {
             Self::Ops => OPS_FILE,
             Self::BannedPlayers => BANNED_PLAYERS_FILE,
             Self::BannedIps => BANNED_IPS_FILE,
+            Self::Whitelist => WHITELIST_FILE,
         }
     }
 
@@ -66,6 +71,7 @@ impl PlayerList {
             Self::Ops => &["uuid", "name", "level", "bypassesPlayerLimit"],
             Self::BannedPlayers => &["uuid", "name", "created", "source", "expires", "reason"],
             Self::BannedIps => &["ip", "created", "source", "expires", "reason"],
+            Self::Whitelist => &["uuid", "name"],
         }
     }
 
@@ -253,15 +259,20 @@ pub(in crate::app) fn find_row(
 
 /// Merges the staged rows into the file's rows: each change touches only its
 /// own row, so what the server changed in the others stays. An update or
-/// removal of a row the file no longer has is dropped. Returns how many
-/// changes did something.
+/// removal of a row the file no longer has is dropped. Removals go first: a
+/// player whose UUID was edited is removed and added under the same name, and
+/// the removal would find the new row by it. Returns how many changes did
+/// something.
 pub(in crate::app) fn merge_rows(
     list: PlayerList,
     rows: &mut Vec<Map<String, Value>>,
     staged: &BTreeMap<String, PendingRow>,
 ) -> usize {
     let mut applied = 0;
-    for change in staged.values() {
+    let (removals, others): (Vec<_>, Vec<_>) = staged
+        .values()
+        .partition(|change| change.change == RowChange::Remove);
+    for change in removals.into_iter().chain(others) {
         let found = find_row(list, rows, change);
         match (change.change, found) {
             (RowChange::Remove, Some(index)) => {
@@ -353,6 +364,18 @@ pub(in crate::app) fn is_stageable_file_name(name: &str) -> bool {
     is_plain_file_name(name) || NESTED_STAGEABLE_FILES.contains(&name)
 }
 
+/// Keeps the contents of the file `name` as `<name>.bak`, in place of an older
+/// one, before something else is written over the file. Returns its name.
+pub(in crate::app) fn keep_as_backup(
+    directory: &Path,
+    name: &str,
+    bytes: &[u8],
+) -> io::Result<String> {
+    let backup = format!("{name}.bak");
+    replace_file(&directory.join(&backup), bytes)?;
+    Ok(backup)
+}
+
 /// Applies one staged file. Returns how many changes applied, and a line for
 /// the console when the server's own version was kept as `<file>.bak`.
 pub(in crate::app) fn apply_pending_file(
@@ -388,9 +411,8 @@ pub(in crate::app) fn apply_pending_file(
             }
             let mut note = None;
             if let Some(bytes) = existing.filter(|bytes| content_hash(bytes) != *base_hash) {
-                let backup = format!("{name}.bak");
-                replace_file(&directory.join(&backup), &bytes).map_err(|err| {
-                    format!("Could not keep the server's version as {backup}: {err}")
+                let backup = keep_as_backup(directory, name, &bytes).map_err(|err| {
+                    format!("Could not keep the server's version as {name}.bak: {err}")
                 })?;
                 note = Some(format!(
                     "The server changed {name} after your edit was staged, so its version was kept as {backup}. Your edit was applied."

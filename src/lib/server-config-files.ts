@@ -70,7 +70,11 @@ export type ManagedConfigFileWritePayload = ManagedConfigFileReadPayload & {
 export type ManagedConfigFileReadResult = {
 	fileName: string;
 	content: string;
-	/** Set by a save when the file was written but the running server did not reload it. */
+	/**
+	 * Set by a save that wrote the file but has something to tell: the running
+	 * server did not reload it, or the file had changed on disk and that version
+	 * was kept as `<file>.bak`.
+	 */
 	warning?: string | null;
 	/**
 	 * Set by a save that was staged (in full or in part) for the next start: the

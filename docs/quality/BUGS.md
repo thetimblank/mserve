@@ -997,7 +997,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: open the velocity.toml editor, change the file with another program, then edit a field.
 - How to confirm: follows from the code; not run. Found while fixing BUG-088.
 - Suggested test: a save after the file changed on disk keeps that change, keeps a `.bak`, or asks the user to reload.
-- Status: open
+- Status: fixed in fix/config-save-conflicts. Player lists merge row by row, and any other file that changed is kept as `<file>.bak` with a warning (tests: config_files/disk_changes.rs, `a_whitelist_save_keeps_a_player_the_running_server_added_since`).
 
 ## BUG-126 [low] [likely] The playit key, restored configs and copied or downloaded jars are not written safely
 - Where: src-tauri/src/app/support/playit/secret.rs (write_secret), support/backups/restore.rs, support/core.rs (copy_jar_to_server_directory), support/download.rs (stream_to_file), support/pending_settings.rs (copy_pending_jar)

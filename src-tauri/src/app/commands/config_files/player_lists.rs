@@ -11,8 +11,8 @@
 use super::super::{ListCommandDelivery, send_list_command_blocking};
 use super::{ManagedConfigFileContent, Processes, read_current_properties};
 use crate::app::support::{
-    PendingRow, PlayerList, RowChange, is_valid_player_name, parse_rows, property_value,
-    read_pending_settings, update_pending_settings,
+    PendingRow, PlayerList, RowChange, is_valid_player_name, merge_rows, parse_rows,
+    property_value, read_pending_settings, update_pending_settings, write_rows,
 };
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -118,6 +118,7 @@ fn add_command(
         }
         PlayerList::BannedPlayers => with_reason(format!("ban {}", command_name(row)?), row),
         PlayerList::BannedIps => with_reason(format!("ban-ip {}", command_ip(row)?), row),
+        PlayerList::Whitelist => return None,
     };
     // A ban command is always forever: a set expiry is staged.
     if list != PlayerList::Ops
@@ -135,6 +136,7 @@ fn remove_command(list: PlayerList, row: &Map<String, Value>) -> Option<String> 
         PlayerList::Ops => format!("deop {}", command_name(row)?),
         PlayerList::BannedPlayers => format!("pardon {}", command_name(row)?),
         PlayerList::BannedIps => format!("pardon-ip {}", command_ip(row)?),
+        PlayerList::Whitelist => return None,
     })
 }
 
@@ -194,6 +196,32 @@ pub(super) fn plan_list_changes(
         }
     }
     plan
+}
+
+/// The list on disk with the rows the user edited (`loaded` to `content`)
+/// applied to it, for a save that writes the file. `None` when one of the texts
+/// isn't a list of rows.
+pub(super) fn merge_edited_rows(
+    list: PlayerList,
+    disk: &str,
+    loaded: &str,
+    content: &str,
+) -> Option<String> {
+    let mut rows = parse_rows(disk).ok()?;
+    let loaded = parse_rows(loaded).ok()?;
+    let next = parse_rows(content).ok()?;
+    if rows == loaded {
+        return Some(content.to_string());
+    }
+    let plan = plan_list_changes(list, &loaded, &next, DEFAULT_OP_LEVEL);
+    let edits = plan
+        .commands
+        .into_iter()
+        .map(|planned| (planned.key, planned.fallback))
+        .chain(plan.staged)
+        .collect();
+    merge_rows(list, &mut rows, &edits);
+    Some(write_rows(list, &rows))
 }
 
 /// The fallback of a command sent without a reply, staged in case it didn't
@@ -413,6 +441,40 @@ mod tests {
         let plan = plan_list_changes(PlayerList::BannedIps, &loaded, &[], 4);
         assert!(plan.commands.is_empty());
         assert_eq!(plan.staged[0].1.change, RowChange::Remove);
+    }
+
+    #[test]
+    fn edited_rows_merge_into_the_list_on_disk() {
+        // BUG-125: Jeb's level changed on disk, and Notch got a new UUID here.
+        let disk = json!([
+            { "uuid": NOTCH, "name": "Notch", "level": 4 },
+            { "uuid": JEB, "name": "jeb_", "level": 2 }
+        ]);
+        let loaded = json!([
+            { "uuid": NOTCH, "name": "Notch", "level": 4 },
+            { "uuid": JEB, "name": "jeb_", "level": 4 }
+        ]);
+        let offline = "00000000-0000-3000-8000-000000000000";
+        let next = json!([
+            { "uuid": offline, "name": "Notch", "level": 4 },
+            { "uuid": JEB, "name": "jeb_", "level": 4, "bypassesPlayerLimit": true }
+        ]);
+
+        let merged = merge_edited_rows(
+            PlayerList::Ops,
+            &disk.to_string(),
+            &loaded.to_string(),
+            &next.to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            parse_rows(&merged).unwrap(),
+            rows(json!([
+                { "uuid": JEB, "name": "jeb_", "level": 2, "bypassesPlayerLimit": true },
+                { "uuid": offline, "name": "Notch", "level": 4 }
+            ]))
+        );
     }
 
     #[test]

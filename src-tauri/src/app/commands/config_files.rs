@@ -1,3 +1,4 @@
+mod disk_changes;
 #[cfg(test)]
 mod editor_tests;
 mod player_lists;
@@ -80,7 +81,8 @@ pub(crate) struct ManagedConfigFileStatus {
 pub(crate) struct ManagedConfigFileContent {
     file_name: String,
     content: String,
-    /// Set when the file was saved but the running server did not reload it.
+    /// Set when the file was saved with something to tell: the running server
+    /// did not reload it, or another version of it was kept as `<file>.bak`.
     warning: Option<String>,
     /// The server's JVM was running, so the change (or part of it) was staged
     /// for its next start. `content` then has it applied.
@@ -331,6 +333,9 @@ fn write_managed_server_config_file_blocking(
             content = merge_edited_properties(&current, loaded, &content);
         }
         (content, kept_warning) = keep_mserve_rcon_keys(directory, &current, loaded, content);
+    } else if let Some(loaded) = payload.loaded_content.as_deref() {
+        (content, kept_warning) =
+            disk_changes::keep_disk_changes(&file_path, file_name, loaded, content)?;
     }
     // Save server.properties in the encoding it already has, so a Latin-1 file
     // edited here still reads the same on servers that read it as Latin-1.
@@ -343,19 +348,18 @@ fn write_managed_server_config_file_blocking(
     // A running server only picks up a saved whitelist when told to reload it,
     // and would otherwise write its old list back over the edit. The file is
     // saved either way, so a failed reload is a warning, not a failed save.
-    let warning = if file_name == SERVER_PROPERTIES_FILE_NAME {
-        kept_warning
-    } else if file_name == WHITELIST_FILE_NAME {
-        reload_whitelist_blocking(&payload.directory, processes)
-            .err()
-            .map(|err| {
-                format!(
-                    "{file_name} was saved, but the running server didn't reload it ({err}). Run \"whitelist reload\" in the console, or the server may write its old list back over your changes."
-                )
-            })
-    } else {
-        None
-    };
+    let mut warning = kept_warning;
+    if file_name == WHITELIST_FILE_NAME
+        && let Err(err) = reload_whitelist_blocking(&payload.directory, processes)
+    {
+        let note = format!(
+            "{file_name} was saved, but the running server didn't reload it ({err}). Run \"whitelist reload\" in the console, or the server may write its old list back over your changes."
+        );
+        warning = Some(match warning {
+            Some(kept) => format!("{kept} {note}"),
+            None => note,
+        });
+    }
 
     Ok(ManagedConfigFileContent {
         file_name: file_name.to_string(),
@@ -477,6 +481,42 @@ mod tests {
 
         assert_eq!(saved.warning, None);
         assert_eq!(read_saved(dir.path(), "whitelist.json"), "[]");
+        assert_eq!(
+            *server.rcon_commands.lock().unwrap(),
+            vec![WHITELIST_RELOAD]
+        );
+    }
+
+    #[test]
+    fn a_whitelist_save_keeps_a_player_the_running_server_added_since() {
+        // BUG-125: the command wrote the file after the editor loaded it.
+        let server = FakeMinecraftServer::start(FakeServerConfig::default());
+        let dir = tempfile::tempdir().unwrap();
+        let online = tracked(
+            dir.path(),
+            LifecycleState::Online,
+            Some(fake_rcon(&server)),
+            None,
+        );
+        let jeb = r#"{"uuid":"853c80ef-3c37-49fd-aa49-938b674adae6","name":"jeb_"}"#;
+        let notch = format!(r#"{{"uuid":"{NOTCH}","name":"Notch"}}"#);
+        std::fs::write(dir.path().join("whitelist.json"), format!("[{jeb}]")).unwrap();
+
+        let saved = save_file(
+            dir.path(),
+            "whitelist.json",
+            &format!("[{notch}]"),
+            Some("[]"),
+            &online,
+        );
+
+        assert_eq!(saved.warning, None);
+        let on_disk = read_saved(dir.path(), "whitelist.json");
+        assert_eq!(saved.content, on_disk);
+        assert!(
+            on_disk.contains("jeb_") && on_disk.contains("Notch"),
+            "{on_disk}"
+        );
         assert_eq!(
             *server.rcon_commands.lock().unwrap(),
             vec![WHITELIST_RELOAD]
