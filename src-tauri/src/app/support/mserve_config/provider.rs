@@ -112,7 +112,7 @@ fn infer_build(file_name: &str, provider_name: &str) -> Option<String> {
 /// The Minecraft and loader versions in a Fabric launcher's name, from the meta
 /// API (`fabric-server-mc.1.21.1-loader.0.16.9-launcher.1.0.1.jar`) or from
 /// mserve (no `-launcher` part). The loader is `None` unless it is dotted digits.
-fn infer_fabric_launcher(file_name: &str) -> Option<(String, Option<String>)> {
+pub(super) fn infer_fabric_launcher(file_name: &str) -> Option<(String, Option<String>)> {
     let normalized = file_name.trim().to_lowercase();
     let (minecraft, rest) = normalized
         .strip_suffix(".jar")?
