@@ -62,6 +62,8 @@ const clampRawLegacyLine = (line: string, isFirstLine: boolean) => {
 };
 
 // `stack` holds the open tags and is shared by both lines, as in the preview.
+// Only text that doesn't fit is left out: the tags after it, and the line a
+// `<newline>` starts, stay.
 const clampRawMiniMessageLine = (line: string, stack: MiniMessageFrame[]) => {
 	let output = '';
 	let used = 0;
@@ -69,13 +71,15 @@ const clampRawMiniMessageLine = (line: string, stack: MiniMessageFrame[]) => {
 
 	for (let index = 0; index < line.length; index += 1) {
 		const char = line[index];
+		const next = line[index + 1];
 
-		if (char === '\\' && index + 1 < line.length) {
-			if (used >= MOTD_LINE_PIXEL_BUDGET) break;
-
-			output += `${char}${line[index + 1]}`;
-			used += motdCharAdvance(line[index + 1], isBold());
+		// Any other backslash is shown as typed.
+		if (char === '\\' && (next === '<' || next === '\\')) {
 			index += 1;
+			if (used >= MOTD_LINE_PIXEL_BUDGET) continue;
+
+			output += `${char}${next}`;
+			used += motdCharAdvance(next, isBold());
 			continue;
 		}
 
@@ -91,7 +95,7 @@ const clampRawMiniMessageLine = (line: string, stack: MiniMessageFrame[]) => {
 			}
 		}
 
-		if (used >= MOTD_LINE_PIXEL_BUDGET) break;
+		if (used >= MOTD_LINE_PIXEL_BUDGET) continue;
 
 		output += char;
 		used += motdCharAdvance(char, isBold());

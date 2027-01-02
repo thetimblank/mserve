@@ -56,6 +56,7 @@ updating, so write what a server owner notices, in plain words.
 - Forge and NeoForge servers use the options in user_jvm_args.txt. The Memory setting still decides the memory.
 - The console says when something overrides the Memory setting, and a failed Forge or NeoForge install shows the real error.
 - When something overrides the Memory setting, the RAM percentage uses the real limit, and Auto RAM doesn't learn from that run.
+- Servers start when a file named by `-XX:VMOptionsFile` picks another garbage collector.
 - Importing a copy of a server folder adds it as its own server, and importing a folder you moved updates the listed one.
 - Imported Paper, Folia and Purpur servers are offered newer builds.
 - Imported Fabric servers keep their loader version, and a newer Fabric loader is offered as an update.
@@ -65,6 +66,7 @@ updating, so write what a server owner notices, in plain words.
 - Players can see and wake a sleeping server over IPv6 as well as IPv4.
 - New proxies on older Velocity versions are checked on the port they really use.
 - Color codes, line length and alignment in the server list message editor match what players see.
+- Typing past the end of the first line in the message editor's MiniMessage source no longer deletes the second line.
 - "Clear all data" also disconnects playit.gg and deletes all server statistics.
 - Error text is easier to read in the dark theme.
 - A crash or full disk while saving can no longer cut off eula.txt, backup details, the server icon or the add-on list.

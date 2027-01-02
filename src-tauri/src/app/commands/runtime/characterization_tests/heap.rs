@@ -154,6 +154,22 @@ fn auto_heap_leaves_out_g1_when_the_environment_picks_another_collector() {
 }
 
 #[test]
+fn auto_heap_leaves_out_g1_when_a_vm_options_file_picks_another_collector() {
+    // Regression (BUG-141): Java 17, 21 and 25 refuse to start with both.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("opts.txt"), "-Xss2M -XX:+UseZGC").unwrap();
+    fs::write(dir.path().join("mine.txt"), "-XX:VMOptionsFile=opts.txt").unwrap();
+    for flag in ["-XX:VMOptionsFile=opts.txt", "@mine.txt"] {
+        assert!(
+            !auto_start_uses_g1(dir.path(), &[flag], None, &[]),
+            "{flag}"
+        );
+    }
+    let env = [("JAVA_TOOL_OPTIONS", "-XX:VMOptionsFile=opts.txt")];
+    assert!(!auto_start_uses_g1(dir.path(), &[], None, &env));
+}
+
+#[test]
 fn auto_heap_keeps_g1_for_collectors_java_never_sees() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("zgc.txt"), "-XX:+UseZGC").unwrap();

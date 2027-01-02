@@ -1,5 +1,11 @@
 # Known bugs
 
+**Reproduce a bug before you fix it.** Anyone can log a bug here at any time, also one
+only seen in the code. But no fix starts until the bug was made to happen: a test that
+fails on the unfixed code, or the real thing (Java, a server, the app). Say in the entry
+how it was reproduced. If it can't be reproduced, don't fix it: set its status to
+`cannot-reproduce` and note what was tried.
+
 Found by the `bug-hunt` audit. Entries are ranked by severity at the time they
 were recorded. `confirmed` means the bug was reproduced; `likely` means it follows
 clearly from the code but was not run.
@@ -1093,13 +1099,13 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Suggested test: staging text that was loaded before another staged change keeps that change or a `.bak`.
 - Status: open
 
-## BUG-138 [low] [likely] The message editor can drop a typed line in MiniMessage source view
+## BUG-138 [low] [confirmed] The message editor can drop a typed line in MiniMessage source view
 - Where: src/components/motd-editor/source-clamp.ts
 - What happens: once the text before a `<newline>` or `<br>` is full, one more character there removes the tag and everything after it. Also, in `\x` only the `x` counts toward the length, though the game shows both characters.
 - Trigger: a full first line followed by `<newline>` and more text, then type one more character in the first line.
-- How to confirm: not run. Found by reading while fixing BUG-134.
+- How to confirm: reproduced with tests on the unfixed code. A 44-character line before `<newline>World` lost `<newline>World` when one more character was added, and `\a` counted as one character. Found by reading while fixing BUG-134.
 - Suggested test: an overfull line before `<newline>` is cut, and the text after the tag stays.
-- Status: open
+- Status: fixed in fix/motd-newline-vmoptions-gc. Only the text that doesn't fit is left out (tests: the "a full MiniMessage line (BUG-138)" block in source-clamp.test.ts).
 
 ## BUG-139 [low] [likely] A failed Start from a card shows offline, and a failed Sleep shows online
 - Where: src/lib/server-controls.ts (startServer, sleepServer), src/pages/server/hooks/use-server-runtime-actions.ts (handleSleep)
@@ -1117,13 +1123,13 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Suggested test: a failed export leaves no file under the final name.
 - Status: open
 
-## BUG-141 [low] [likely] A garbage collector set in a `-XX:VMOptionsFile=` still gets Auto RAM's G1 flags
+## BUG-141 [low] [confirmed] A garbage collector set in a `-XX:VMOptionsFile=` still gets Auto RAM's G1 flags
 - Where: src-tauri/src/app/commands/runtime/launch_args.rs (the collector check), support/jvm_options.rs (expand_vm_options_files, from fix/memory-override-figures)
 - What happens: the BUG-037 case for this kind of file. Java should then refuse to start with two collectors.
 - Trigger: Auto RAM, and `-XX:VMOptionsFile=opts.txt` where the file contains `-XX:+UseZGC`.
-- How to confirm: not run. Found by reading while fixing BUG-131.
+- How to confirm: reproduced with Java 17, 21 and 25: with the G1 flags and a file holding `-XX:+UseZGC`, `java -version` stops with "Multiple garbage collectors selected", and starts without the G1 flags. Failing tests showed that mserve added those flags. Found by reading while fixing BUG-131.
 - Suggested test: with such a file, the start args contain no `-XX:+UseG1GC`.
-- Status: open
+- Status: fixed in fix/motd-newline-vmoptions-gc, also for a collector that clashes with Forge's `user_jvm_args.txt` (tests: `auto_heap_leaves_out_g1_when_a_vm_options_file_picks_another_collector`, `a_collector_clash_through_a_vm_options_file_is_found_too`).
 
 ## BUG-142 [low] [likely] Importing a Fabric folder can label it as Vanilla
 - Where: src-tauri/src/app/support/mserve_config.rs (find_first_jar_file_name)
