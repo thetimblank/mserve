@@ -11,7 +11,7 @@ use rusqlite::{Connection, params};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 static STORE: OnceLock<Mutex<Connection>> = OnceLock::new();
 
@@ -96,6 +96,27 @@ fn prune_older_than(connection: &Connection, cutoff: i64) {
         "DELETE FROM telemetry_samples WHERE ts < ?1",
         params![cutoff],
     );
+}
+
+/// Deletes every sample, then rebuilds the file so the space is given back and no
+/// deleted row stays readable in it.
+fn delete_all_samples(connection: &Connection) -> Result<(), String> {
+    connection
+        .execute_batch("DELETE FROM telemetry_samples; VACUUM;")
+        .map_err(|err| err.to_string())
+}
+
+/// Empties `store`, or deletes the file at `db_path` when the store never opened
+/// (a damaged file, say): no connection holds it then.
+fn clear_store(store: Option<&Mutex<Connection>>, db_path: &Path) -> Result<(), String> {
+    let Some(lock) = store else {
+        return match std::fs::remove_file(db_path) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.to_string()),
+            _ => Ok(()),
+        };
+    };
+    let connection = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    delete_all_samples(&connection)
 }
 
 /// Appends one sample for a server into `connection`. Best-effort.
@@ -247,6 +268,12 @@ pub(in crate::app) fn insert_sample(server_id: &str, sample: &TelemetrySample) {
     }
 }
 
+/// Deletes the statistics of every server ("Clear all data"). The store stays open,
+/// so later samples are recorded as before.
+pub(in crate::app) fn clear_statistics(db_path: &Path) -> Result<(), String> {
+    clear_store(STORE.get(), db_path)
+}
+
 /// Returns bucket-averaged history points over `[from_ts, to_ts]`, at most
 /// roughly `max_points` of them. Used by the history charts.
 pub(in crate::app) fn query_range(
@@ -358,6 +385,40 @@ mod tests {
         let first = &points[0];
         assert_eq!(first.timestamp, 5_000);
         assert!(first.online);
+    }
+
+    #[test]
+    fn clearing_empties_and_shrinks_the_file_and_keeps_recording() {
+        // BUG-119
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("telemetry.db");
+        let db = Connection::open(&path).expect("open db");
+        create_schema(&db).expect("create schema");
+        for ts in 0..2_000 {
+            write_sample(&db, "srv", &sample(ts, true, Some(1), Some(20.0)));
+        }
+        let size_before = std::fs::metadata(&path).expect("metadata").len();
+        let store = Mutex::new(db);
+
+        clear_store(Some(&store), &path).expect("clear");
+
+        let db = store.lock().expect("lock");
+        assert!(read_range(&db, "srv", 0, 10_000, 10).is_empty());
+        assert!(std::fs::metadata(&path).expect("metadata").len() < size_before);
+        write_sample(&db, "srv", &sample(5_000, true, Some(2), None));
+        assert_eq!(first_sample_ts(&db, "srv"), Some(5_000));
+    }
+
+    #[test]
+    fn clearing_deletes_the_file_of_a_store_that_never_opened() {
+        // BUG-119
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("telemetry.db");
+        std::fs::write(&path, b"not a database").expect("write");
+
+        clear_store(None, &path).expect("clear");
+        assert!(!path.exists());
+        clear_store(None, &path).expect("clearing again is fine");
     }
 
     #[test]

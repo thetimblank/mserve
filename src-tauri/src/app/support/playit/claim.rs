@@ -6,9 +6,18 @@ use super::{AGENT_VERSION, API_BASE, emit_claim};
 use playit_api_client::PlayitApi;
 use playit_api_client::api::{ClaimAgentType, ClaimSetupResponse, ReqClaimExchange, ReqClaimSetup};
 use rand::RngCore;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 const CLAIM_BASE: &str = "https://playit.gg/claim";
+
+/// Counts disconnects, so a claim from before one never saves its key.
+static DISCONNECTS: AtomicU64 = AtomicU64::new(0);
+
+/// Calls off every claim still waiting for approval.
+pub(in crate::app) fn cancel_pending_claims() {
+    DISCONNECTS.fetch_add(1, Ordering::SeqCst);
+}
 
 /// A fresh random claim code (10 hex chars, matching the official agent).
 pub(in crate::app) fn generate_claim_code() -> String {
@@ -28,11 +37,16 @@ pub(in crate::app) fn claim_url(code: &str) -> String {
 pub(in crate::app) async fn drive_claim(app: tauri::AppHandle, code: String) {
     let api = PlayitApi::create(API_BASE.to_string(), None);
     let url = claim_url(&code);
+    let started_at = DISCONNECTS.load(Ordering::SeqCst);
+    let canceled = || DISCONNECTS.load(Ordering::SeqCst) != started_at;
     emit_claim(&app, "pending", Some(url.clone()), None);
 
     // The user has to visit the URL and approve, so allow a generous wall-clock.
     let deadline = Instant::now() + Duration::from_secs(300);
     loop {
+        if canceled() {
+            return;
+        }
         if Instant::now() >= deadline {
             emit_claim(
                 &app,
@@ -71,6 +85,9 @@ pub(in crate::app) async fn drive_claim(app: tauri::AppHandle, code: String) {
     // Approved: exchange the code for the permanent secret (may briefly report
     // NotAccepted while the approval propagates).
     loop {
+        if canceled() {
+            return;
+        }
         if Instant::now() >= deadline {
             emit_claim(
                 &app,
@@ -85,6 +102,9 @@ pub(in crate::app) async fn drive_claim(app: tauri::AppHandle, code: String) {
             .await
         {
             Ok(secret) => {
+                if canceled() {
+                    return;
+                }
                 if let Err(err) = write_secret(&app, &secret.secret_key) {
                     emit_claim(
                         &app,
