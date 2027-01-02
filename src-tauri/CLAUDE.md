@@ -72,7 +72,8 @@ src/app/
 │   │                     config_files/ has server.properties updates, the server icon,
 │   │                     resolve_player_profiles (add a player-list row by name) and
 │   │                     player_lists.rs (an ops/ban list saved while running: live
-│   │                     commands, the rest staged)
+│   │                     commands, the rest staged), and disk_changes.rs (a file changed
+│   │                     on disk since the editor loaded it: rows merge, or a .bak)
 │   ├── modrinth.rs       Modrinth search/project/versions/tags, install_modrinth_file
 │   ├── modpack.rs        install_modrinth_modpack (.mrpack, + modpack-install-progress)
 │   ├── loader_install.rs install_loader_server: runs the Forge installer into a new

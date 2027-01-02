@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { Toaster } from 'sonner';
+import { toast, Toaster } from 'sonner';
 
 import type { Server } from '@/data/servers';
 import { buildCreatedServer } from '@/lib/mserve-server-mapper';
@@ -194,6 +194,22 @@ describe('ServerListSettingsSection on a Velocity proxy', () => {
 		expect(written.loadedContent).toBe(VELOCITY_TOML);
 		expect(written.content).toBe(VELOCITY_TOML.replace('"<#09add3>A Velocity Server"', '"<red>Hello"'));
 		expect(invokeMock).not.toHaveBeenCalledWith('apply_server_properties', expect.anything());
+	});
+
+	it('shows the warning of a save that kept a changed velocity.toml as a backup (BUG-125)', async () => {
+		const warning = vi.spyOn(toast, 'warning');
+		mockVelocity();
+		mockInvoke('write_managed_server_config_file', (args) => ({
+			fileName: 'velocity.toml',
+			content: (args as { payload: WrittenConfigFile }).payload.content,
+			warning: 'Kept as velocity.toml.bak.',
+		}));
+		renderSection(makeServer({ provider: createProvider('velocity') }));
+
+		await editFirstSourceLine('<#09add3>A Velocity Server', '<red>Hello');
+
+		await waitFor(() => expect(warning).toHaveBeenCalledWith('Kept as velocity.toml.bak.'));
+		warning.mockRestore();
 	});
 
 	it('locks the MOTD until the proxy wrote velocity.toml, but the icon already works', async () => {

@@ -144,7 +144,10 @@ the **run-debug** skill.
   list change is sent as `op`/`deop`/`ban`/`pardon`/`ban-ip`/`pardon-ip` with the
   rest staged row by row (`config_files/player_lists.rs`), and any other file is
   staged whole with the hash it was edited from (kept as `<file>.bak` if the
-  server changed it since). `start_server_internal` applies the set before it reads
+  server changed it since). A save that writes the file follows the same rules for
+  what changed on disk since the editor loaded it: list rows merge, any other file
+  is kept as `<file>.bak` with a warning (`config_files/disk_changes.rs`).
+  `start_server_internal` applies the set before it reads
   mserve.json, and a direct save applies it first. The Settings tab shows the
   pending values with a "Pending" badge (`components/pending-settings/`).
 - **Settings auto-save, no Save buttons:** server settings, the config-file
