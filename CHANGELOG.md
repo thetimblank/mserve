@@ -53,6 +53,7 @@ updating, so write what a server owner notices, in plain words.
 - The console says when something overrides the Memory setting, and a failed Forge or NeoForge install shows the real error.
 - Importing a copy of a server folder adds it as its own server, and importing a folder you moved updates the listed one.
 - Imported Paper, Folia and Purpur servers are offered newer builds.
+- Imported Fabric servers keep their loader version, and a newer Fabric loader is offered as an update.
 - A server starts again after a newer Java download renamed the folder it used.
 - A server no longer shows as online when another program is using its port, or as offline when Force Kill didn't work.
 - New proxies on older Velocity versions are checked on the port they really use.

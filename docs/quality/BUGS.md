@@ -1051,7 +1051,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: import a Fabric server with an older loader, then check for updates.
 - How to confirm: not run. Found by reading while fixing BUG-092.
 - Suggested test: importing a Fabric server jar keeps its loader version.
-- Status: open
+- Status: fixed in fix/fabric-import-loader, also for servers imported earlier. The update check never ordered two loader versions either, so it offered no newer loader to any Fabric server. `fabric-server-launch.jar` names no version and still can't be compared (tests: `a_fabric_jar_keeps_its_loader_version`, `an_already_imported_fabric_server_gets_its_loader_back`, "offers a newer loader on the same Minecraft version").
 
 ## BUG-133 [low] [likely] The ops.json editor accepts levels Minecraft doesn't have
 - Where: src/components/server-config-file-editor/json-config.ts (parseJsonCellValue)
