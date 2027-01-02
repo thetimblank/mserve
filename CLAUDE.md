@@ -146,7 +146,9 @@ the **run-debug** skill.
   staged whole with the hash it was edited from (kept as `<file>.bak` if the
   server changed it since). A save that writes the file follows the same rules for
   what changed on disk since the editor loaded it: list rows merge, any other file
-  is kept as `<file>.bak` with a warning (`config_files/disk_changes.rs`).
+  is kept as `<file>.bak` with a warning (`config_files/disk_changes.rs`). So is a
+  staged version that another save replaces without having loaded it. An earlier
+  backup is never replaced: the next one is `<file>.2.bak`.
   `start_server_internal` applies the set before it reads
   mserve.json, and a direct save applies it first. The Settings tab shows the
   pending values with a "Pending" badge (`components/pending-settings/`).

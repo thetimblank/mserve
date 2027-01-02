@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::State;
 
+pub(super) use disk_changes::keep_disk_changes;
 pub(in crate::app) use player_profiles::*;
 pub(in crate::app) use property_updates::*;
 pub(in crate::app) use server_icon::*;
@@ -80,10 +81,10 @@ pub(crate) struct ManagedConfigFileStatus {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ManagedConfigFileContent {
     file_name: String,
-    content: String,
+    pub(super) content: String,
     /// Set when the file was saved with something to tell: the running server
     /// did not reload it, or another version of it was kept as `<file>.bak`.
-    warning: Option<String>,
+    pub(super) warning: Option<String>,
     /// The server's JVM was running, so the change (or part of it) was staged
     /// for its next start. `content` then has it applied.
     pub(super) staged: bool,
@@ -256,6 +257,7 @@ fn stage_server_properties_text(
 /// Stages a whole edited file (a YAML, TOML or other JSON config) for the next
 /// start, with the hash of the text the editor loaded: if the server rewrites
 /// the file before then, its version is kept as `<file>.bak` when this applies.
+/// A version staged since the editor loaded the file is kept the same way now.
 pub(super) fn stage_text_file(
     directory: &Path,
     file_name: &str,
@@ -267,13 +269,18 @@ pub(super) fn stage_text_file(
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => return Err(file_read_error(file_name, &err)),
     };
-    let (staged, _) = update_pending_settings(directory, |pending| {
-        Ok(pending.stage_text_file(file_name, current.as_deref(), loaded, content.clone()))
+    let ((staged, warning), _) = update_pending_settings(directory, |pending| {
+        let before = pending.files.get(file_name);
+        let warning =
+            disk_changes::keep_staged_change(directory, file_name, before, loaded, &content)?;
+        let staged =
+            pending.stage_text_file(file_name, current.as_deref(), loaded, content.clone());
+        Ok((staged, warning))
     })?;
     Ok(ManagedConfigFileContent {
         file_name: file_name.to_string(),
         content,
-        warning: None,
+        warning,
         staged,
     })
 }
@@ -322,20 +329,19 @@ fn write_managed_server_config_file_blocking(
         }
     };
     let mut content = payload.content;
-    let mut kept_warning = None;
+    let loaded = payload.loaded_content.as_deref();
+    let directory = file_path.parent().unwrap_or(Path::new("."));
+    let kept_warning;
     if file_name == SERVER_PROPERTIES_FILE_NAME {
         let current = read_current_properties(&file_path)?;
-        let directory = file_path.parent().unwrap_or(Path::new("."));
-        let loaded = payload.loaded_content.as_deref();
         // Only the user's edits: a start, the server or another save may have
         // changed other keys since the editor loaded the file.
         if let Some(loaded) = loaded {
             content = merge_edited_properties(&current, loaded, &content);
         }
         (content, kept_warning) = keep_mserve_rcon_keys(directory, &current, loaded, content);
-    } else if let Some(loaded) = payload.loaded_content.as_deref() {
-        (content, kept_warning) =
-            disk_changes::keep_disk_changes(&file_path, file_name, loaded, content)?;
+    } else {
+        (content, kept_warning) = keep_disk_changes(directory, file_name, loaded, content)?;
     }
     // Save server.properties in the encoding it already has, so a Latin-1 file
     // edited here still reads the same on servers that read it as Latin-1.

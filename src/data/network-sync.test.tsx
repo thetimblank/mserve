@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { toast } from 'sonner';
 
 import type { Server } from '@/data/servers';
 import { createDefaultNetwork, type ManagedNetwork, type NetworkMember } from '@/lib/network-schema';
@@ -95,6 +96,24 @@ describe('NetworkSyncProvider', () => {
 		});
 		expect(fake.writes).toEqual(['C:/servers/lobby/server.properties']);
 		expect(result.current.saveStateOf(net.id).error).toBeNull();
+	});
+
+	it('says when a file changed meanwhile was kept as a backup, also when another write failed (BUG-136)', async () => {
+		const warned = vi.spyOn(toast, 'warning');
+		setFakeStores({ servers, networks: [net] });
+		fake.warnings.set('C:/servers/proxy/velocity.toml', 'Kept as velocity.toml.bak.');
+		fake.warnings.set('C:/servers/lobby/config/paper-global.yml', 'Kept as config/paper-global.yml.bak.');
+		fake.broken.add('C:/servers/sky/server.properties');
+		const { result } = render();
+
+		await act(async () => {
+			await expect(result.current.syncNetwork(net.id)).rejects.toThrow('access denied');
+		});
+
+		const shown = warned.mock.calls.map(([message]) => String(message)).join('\n');
+		expect(shown).toContain('proxy: Kept as velocity.toml.bak.');
+		expect(shown).toContain('lobby: Kept as config/paper-global.yml.bak.');
+		warned.mockRestore();
 	});
 
 	it('runs saves one after another, the second seeing the first', async () => {

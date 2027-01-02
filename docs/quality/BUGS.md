@@ -1083,21 +1083,21 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Suggested test: killing a process that may not be signaled returns an error.
 - Status: fixed in fix/failed-stop-status (tests: `a_refused_signal_is_an_error_and_the_rest_are_still_sent` with faked signals, `killing_a_tree_succeeds_also_once_it_is_gone` on Linux and macOS).
 
-## BUG-136 [low] [likely] A network change can overwrite a newer config file, and doesn't say when a backup was kept
+## BUG-136 [low] [confirmed] A network change can overwrite a newer config file, and doesn't say when a backup was kept
 - Where: src-tauri/src/app/commands/networks.rs (write_server_network_file_blocking), src/lib/network/plan.ts (writeChange)
 - What happens: the rest of BUG-125. With the server stopped, paper-global.yml, paper.yml and forwarding.secret are written without comparing them with the text they were planned from. For velocity.toml, a changed file is kept as `.bak`, but the network code drops the warning that says so.
 - Trigger: change one of the files between the moment the plan reads it and writes it. That window is short.
-- How to confirm: not run. Found by reading while fixing BUG-125.
+- How to confirm: reproduced with tests on the unfixed code. A network write over each of the three files left no `.bak`, and a warning from the backend was never shown. Found by reading while fixing BUG-125.
 - Suggested test: a network write over a changed file keeps a `.bak` and shows the warning.
-- Status: open
+- Status: fixed in fix/network-file-conflicts. The changed version is kept as `.bak`, also when the file was only created after the plan, and a toast names the server and the backup (tests: `a_file_changed_on_disk_since_it_was_planned_is_kept_as_a_backup`, `a_file_created_since_it_was_planned_is_kept_as_a_backup`, `the_network_s_own_writes_are_not_an_outside_change`, the "(BUG-136)" tests in network-sync.test.tsx and plan.test.ts).
 
-## BUG-137 [low] [likely] An open velocity.toml editor can undo a network change staged for the next start
+## BUG-137 [low] [confirmed] An open velocity.toml editor can undo a network change staged for the next start
 - Where: src-tauri/src/app/support/pending_settings.rs (stage_text_file)
 - What happens: while a server runs, a second staged version of a file replaces the first without comparing them, and no `.bak` is kept.
 - Trigger: with the proxy running, open the velocity.toml editor, change a server in the Network tab, then edit a field in the editor.
-- How to confirm: not run. Found by reading while fixing BUG-125.
+- How to confirm: reproduced with tests on the unfixed code. The network's staged text was gone with no `.bak`, both when the editor staged its own text and when it went back to the text on disk. Found by reading while fixing BUG-125.
 - Suggested test: staging text that was loaded before another staged change keeps that change or a `.bak`.
-- Status: open
+- Status: fixed in fix/network-file-conflicts. The other staged version is kept as `.bak` with a warning. A backup no longer replaces an earlier one (`.2.bak` is next), so the next start can't overwrite it (tests: `a_change_staged_since_the_editor_loaded_is_kept_as_a_backup`, `going_back_to_the_file_keeps_a_change_staged_since_the_editor_loaded`, `a_start_does_not_replace_the_backup_of_a_staged_change`, `a_backup_never_replaces_an_earlier_one`).
 
 ## BUG-138 [low] [confirmed] The message editor can drop a typed line in MiniMessage source view
 - Where: src/components/motd-editor/source-clamp.ts
