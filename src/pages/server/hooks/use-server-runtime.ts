@@ -212,13 +212,14 @@ export const useServerRuntime = ({
 	React.useEffect(() => {
 		if (!serverDirectory || !serverId) return;
 		let active = true;
-		runtimeRef.current.stateEventSeen = false;
+		const run = runtimeRef.current;
+		const seen = run.stateEvents;
 		void (async () => {
 			try {
 				const snapshot = await invoke<ServerRuntimeSnapshot>('get_server_runtime', {
 					directory: serverDirectory,
 				});
-				if (!active || runtimeRef.current.stateEventSeen) return;
+				if (!active || run.stateEvents !== seen) return;
 				setServerStatus(serverId, mapRuntimeStateToStatus(snapshot.state));
 				if (snapshot.serverPort != null && snapshot.serverPort !== serverRef.current?.telemetry_port) {
 					updateServer(serverId, { telemetry_port: snapshot.serverPort });
@@ -295,7 +296,7 @@ export const useServerRuntime = ({
 			if (!active) return;
 			if (event.payload.directory !== serverDirectory) return;
 			const { state, exitCode, startedAt, serverPort, stderrTail } = event.payload;
-			runtimeRef.current.stateEventSeen = true;
+			runtimeRef.current.stateEvents += 1;
 			cancelBootRecovery(serverId);
 
 			// The supervisor knows the port the server is actually bound to (it may

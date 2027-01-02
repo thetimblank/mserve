@@ -1021,7 +1021,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: click Stop for a server started outside mserve that has RCON off.
 - How to confirm: not run. Found by reading while fixing BUG-102, whose fix asks for the state first.
 - Suggested test: a refused stop shows the status the backend reports.
-- Status: open
+- Status: fixed in fix/failed-stop-status, also for a failed Start and a refused console `stop` on the server page. If the backend can't be asked, the page keeps the status it had (tests: the "(BUG-128)" block in use-server-runtime.test.tsx).
 
 ## BUG-129 [low] [likely] A select inside the backup settings drawer may close the drawer on click-away
 - Where: src/components/ui/drawer.tsx (DrawerContent), src/components/backup-settings-drawer.tsx
@@ -1075,4 +1075,84 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: Force Kill a server that belongs to another user.
 - How to confirm: not run. Found by reading while fixing BUG-102.
 - Suggested test: killing a process that may not be signaled returns an error.
+- Status: fixed in fix/failed-stop-status (tests: `a_refused_signal_is_an_error_and_the_rest_are_still_sent` with faked signals, `killing_a_tree_succeeds_also_once_it_is_gone` on Linux and macOS).
+
+## BUG-136 [low] [likely] A network change can overwrite a newer config file, and doesn't say when a backup was kept
+- Where: src-tauri/src/app/commands/networks.rs (write_server_network_file_blocking), src/lib/network/plan.ts (writeChange)
+- What happens: the rest of BUG-125. With the server stopped, paper-global.yml, paper.yml and forwarding.secret are written without comparing them with the text they were planned from. For velocity.toml, a changed file is kept as `.bak`, but the network code drops the warning that says so.
+- Trigger: change one of the files between the moment the plan reads it and writes it. That window is short.
+- How to confirm: not run. Found by reading while fixing BUG-125.
+- Suggested test: a network write over a changed file keeps a `.bak` and shows the warning.
+- Status: open
+
+## BUG-137 [low] [likely] An open velocity.toml editor can undo a network change staged for the next start
+- Where: src-tauri/src/app/support/pending_settings.rs (stage_text_file)
+- What happens: while a server runs, a second staged version of a file replaces the first without comparing them, and no `.bak` is kept.
+- Trigger: with the proxy running, open the velocity.toml editor, change a server in the Network tab, then edit a field in the editor.
+- How to confirm: not run. Found by reading while fixing BUG-125.
+- Suggested test: staging text that was loaded before another staged change keeps that change or a `.bak`.
+- Status: open
+
+## BUG-138 [low] [likely] The message editor can drop a typed line in MiniMessage source view
+- Where: src/components/motd-editor/source-clamp.ts
+- What happens: once the text before a `<newline>` or `<br>` is full, one more character there removes the tag and everything after it. Also, in `\x` only the `x` counts toward the length, though the game shows both characters.
+- Trigger: a full first line followed by `<newline>` and more text, then type one more character in the first line.
+- How to confirm: not run. Found by reading while fixing BUG-134.
+- Suggested test: an overfull line before `<newline>` is cut, and the text after the tag stays.
+- Status: open
+
+## BUG-139 [low] [likely] A failed Start from a card shows offline, and a failed Sleep shows online
+- Where: src/lib/server-controls.ts (startServer, sleepServer), src/pages/server/hooks/use-server-runtime-actions.ts (handleSleep)
+- What happens: the same fault as BUG-128. A sleeping server whose start fails shows as offline, and "Server is not running" on Sleep shows as online.
+- Trigger: start a sleeping server from its card with a Java that can't be used.
+- How to confirm: not run. Found by reading while fixing BUG-128, whose fix has `getStatusAfterFailure` for this.
+- Suggested test: both show the status the backend reports.
+- Status: open
+
+## BUG-140 [low] [likely] An interrupted world export leaves a cut-off zip under its final name
+- Where: src-tauri/src/app/commands/items/world_export.rs (write_world_zip)
+- What happens: the zip is written straight to the chosen name, so after a crash it looks like a finished export.
+- Trigger: a crash or power loss during an export.
+- How to confirm: not run. Found by reading while fixing BUG-126, which added `replace_file_with`.
+- Suggested test: a failed export leaves no file under the final name.
+- Status: open
+
+## BUG-141 [low] [likely] A garbage collector set in a `-XX:VMOptionsFile=` still gets Auto RAM's G1 flags
+- Where: src-tauri/src/app/commands/runtime/launch_args.rs (the collector check), support/jvm_options.rs (expand_vm_options_files, from fix/memory-override-figures)
+- What happens: the BUG-037 case for this kind of file. Java should then refuse to start with two collectors.
+- Trigger: Auto RAM, and `-XX:VMOptionsFile=opts.txt` where the file contains `-XX:+UseZGC`.
+- How to confirm: not run. Found by reading while fixing BUG-131.
+- Suggested test: with such a file, the start args contain no `-XX:+UseG1GC`.
+- Status: open
+
+## BUG-142 [low] [likely] Importing a Fabric folder can label it as Vanilla
+- Where: src-tauri/src/app/support/mserve_config.rs (find_first_jar_file_name)
+- What happens: without an mserve.json, the first jar in the folder decides the server type. In a Fabric folder that can be the vanilla `server.jar`.
+- Trigger: import a Fabric server folder that has both `server.jar` and a Fabric launcher jar.
+- How to confirm: not run. Found by reading while fixing BUG-132. `fabric-…` sorts before `server.jar` on Windows, so this needs another launcher name or Linux.
+- Suggested test: a folder with both jars is imported as Fabric.
+- Status: open
+
+## BUG-143 [low] [likely] One operator level stored as text turns every level into text
+- Where: src/components/server-config-file-editor/json-config.ts (inferJsonColumns)
+- What happens: if one entry in ops.json has `"level": "4"`, a save writes every level as text. What Minecraft does with that was not checked.
+- Trigger: a hand-edited ops.json with one level in quotes, then save any edit.
+- How to confirm: not run. Found by reading while fixing BUG-133.
+- Suggested test: levels are always saved as numbers.
+- Status: open
+
+## BUG-144 [low] [likely] On Linux as root, a Force Kill could signal every process
+- Where: src-tauri/src/app/support/process.rs (kill_process_tree)
+- What happens: the process group is signaled with the negative PID, and for PID 1 that is -1, which means every process. It needs mserve to run as root and PID 1 to hold the server's port, for example in a container.
+- Trigger: Force Kill in that setup.
+- How to confirm: follows from the code; not run. Found while fixing BUG-135.
+- Suggested test: PID 0 and 1 are refused before any signal is sent.
+- Status: open
+
+## BUG-145 [low] [likely] Two Java downloads of the same version at once share one folder
+- Where: src-tauri/src/app/commands/java_download.rs
+- What happens: both extract into the same staging folder, so they can mix.
+- Trigger: start the same Java download twice at once. Check whether the UI already prevents that.
+- How to confirm: not run. Found by reading while fixing BUG-126.
+- Suggested test: a second download of the same version is refused, or uses its own folder.
 - Status: open

@@ -537,3 +537,126 @@ describe('useServerRuntime — a Force Kill that fails (BUG-102)', () => {
 		]);
 	});
 });
+
+describe('useServerRuntime — a Stop or Restart that is refused (BUG-128)', () => {
+	const snapshot = (state: string) => ({ state, stderrTail: [], sample: null });
+
+	/** The page of a running server, past its startup snapshot. */
+	const renderOnline = async () => {
+		mockInvoke('get_server_runtime', () => snapshot('running-external'));
+		mockInvoke('scan_server_contents', () => ({ plugins: [], worlds: [], datapacks: [], backups: [] }));
+		const view = renderRuntime(makeServer({ status: 'online' }));
+		await waitFor(() => expect(view.spies.setServerStatus).toHaveBeenCalledWith('srv-1', 'online'));
+		view.spies.setServerStatus.mockClear();
+		view.spies.updateServerStats.mockClear();
+		return view;
+	};
+
+	const refused = [
+		['handleStop', 'stop_server'],
+		['handleRestart', 'restart_server'],
+	] as const;
+
+	it.each(refused)('%s shows what the backend reports', async (action, command) => {
+		mockInvoke(command, () => Promise.reject('Refused.'));
+		const { result, spies } = await renderOnline();
+
+		await act(async () => {
+			await result.current[action]();
+		});
+
+		expect(spies.setServerStatus.mock.calls).toEqual([
+			['srv-1', 'closing'],
+			['srv-1', 'online'],
+		]);
+		expect(spies.updateServerStats).not.toHaveBeenCalled();
+	});
+
+	it.each(refused)('%s keeps the earlier status when the backend cannot say', async (action, command) => {
+		mockInvoke(command, () => Promise.reject('Refused.'));
+		const { result, spies } = await renderOnline();
+		mockInvoke('get_server_runtime', () => Promise.reject('Runtime lock failed.'));
+
+		await act(async () => {
+			await result.current[action]();
+		});
+
+		expect(spies.setServerStatus).toHaveBeenLastCalledWith('srv-1', 'online');
+	});
+
+	it('does not let a late answer overwrite a newer runtime event', async () => {
+		mockInvoke('stop_server', () => Promise.reject('Refused.'));
+		const { result, spies } = await renderOnline();
+		let answer = (_: unknown) => {};
+		mockInvoke('get_server_runtime', () => new Promise((resolve) => (answer = resolve)));
+		invokeMock.mockClear();
+
+		let stopping = Promise.resolve();
+		act(() => {
+			stopping = result.current.handleStop();
+		});
+		await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('get_server_runtime', expect.anything()));
+		await act(async () => {
+			emitTauriEvent('server-runtime-state', {
+				directory: DIR,
+				state: 'offline',
+				pid: null,
+				startedAt: null,
+				exitCode: 0,
+				stderrTail: [],
+				stopRequested: true,
+			});
+			answer(snapshot('running-external'));
+			await stopping;
+		});
+
+		expect(spies.setServerStatus).toHaveBeenLastCalledWith('srv-1', 'offline');
+	});
+
+	it('leaves the server online when a restart finds no Java', async () => {
+		java.context = { runtimes: [], waitForRuntimes: async () => [] };
+		java.ensureJava.mockResolvedValue(null);
+		const { result, spies } = await renderOnline();
+
+		await act(async () => {
+			await result.current.handleRestart();
+		});
+
+		expect(invokeMock).not.toHaveBeenCalledWith('restart_server', expect.anything());
+		expect(spies.setServerStatus).toHaveBeenLastCalledWith('srv-1', 'online');
+	});
+
+	it('shows the backend status after a refused console stop', async () => {
+		mockInvoke('send_server_command', () => Promise.reject('Refused.'));
+		mockInvoke('get_server_runtime', () => snapshot('running-external'));
+		mockInvoke('scan_server_contents', () => ({ plugins: [], worlds: [], datapacks: [], backups: [] }));
+		const spies = { setServerStatus: vi.fn() };
+		const server = makeServer({ status: 'online' });
+		const { result } = renderHook(() =>
+			useServerRuntime({
+				server,
+				serverId: server.id,
+				isBusy: false,
+				setIsBusy: vi.fn(),
+				terminalInput: 'stop',
+				setTerminalInput: vi.fn(),
+				setErrorMessage: vi.fn(),
+				updateServer: vi.fn(),
+				updateServerStats: vi.fn(),
+				appendTerminalLine: vi.fn(),
+				...spies,
+			}),
+		);
+		await waitFor(() => expect(spies.setServerStatus).toHaveBeenCalledWith('srv-1', 'online'));
+		spies.setServerStatus.mockClear();
+
+		await act(async () => {
+			await result.current.handleTerminalCommandSubmit({ preventDefault: () => {} } as React.FormEvent<HTMLFormElement>);
+		});
+
+		expect(spies.setServerStatus.mock.calls).toEqual([
+			['srv-1', 'closing'],
+			['srv-1', 'online'],
+		]);
+	});
+});
