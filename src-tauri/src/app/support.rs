@@ -61,7 +61,7 @@ pub(super) use items::*;
 pub(super) use jar_downloads::*;
 pub(super) use jvm_options::{
     OPTIONS_WITH_SEPARATE_VALUE, OptionSource, collector_family, effective_jvm_options,
-    expand_vm_options_files, read_user_argfile, selected_collectors,
+    read_user_argfile, selected_collectors,
 };
 #[cfg(target_os = "linux")]
 pub(super) use linux_firewall::*;

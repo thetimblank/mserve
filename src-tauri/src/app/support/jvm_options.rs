@@ -52,13 +52,13 @@ pub(in crate::app) fn effective_jvm_options(
         }
     }
     options.extend(from_env("_JAVA_OPTIONS"));
-    options
+    expand_vm_options_files(directory, options)
 }
 
 /// `options` with each `-XX:VMOptionsFile=` replaced by what the file holds, as
 /// the JVM does wherever the option is given (Java 9+). Such a file is split like
 /// the environment variables: quotes, but no comments or escapes.
-pub(in crate::app) fn expand_vm_options_files(
+fn expand_vm_options_files(
     directory: &Path,
     options: Vec<(OptionSource, String)>,
 ) -> Vec<(OptionSource, String)> {

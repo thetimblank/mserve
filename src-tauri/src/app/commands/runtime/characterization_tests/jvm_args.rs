@@ -133,6 +133,22 @@ fn a_collector_picked_elsewhere_turns_off_the_one_in_user_jvm_args() {
 }
 
 #[test]
+fn a_collector_clash_through_a_vm_options_file_is_found_too() {
+    // Regression (BUG-141): Java reads a `-XX:VMOptionsFile` like typed options.
+    let options_file = "-XX:VMOptionsFile=opts.txt";
+
+    let (dir, config, _) = forge_server(options_file, &["-XX:+UseG1GC"]);
+    fs::write(dir.path().join("opts.txt"), "-XX:+UseZGC").unwrap();
+    let start = start_with(dir.path(), &config, &[]);
+    assert_eq!(start.args[1], "-XX:-UseZGC");
+
+    let (dir, config, _) = forge_server("-XX:+UseZGC", &[options_file]);
+    fs::write(dir.path().join("opts.txt"), "-XX:+UseG1GC").unwrap();
+    let start = start_with(dir.path(), &config, &[]);
+    assert_eq!(start.args[1], "-XX:-UseZGC");
+}
+
+#[test]
 fn an_unlock_flag_from_the_launch_flags_still_covers_user_jvm_args() {
     // (BUG-095) Java wants the unlock ahead of the option it unlocks.
     let unlock = "-XX:+UnlockExperimentalVMOptions";

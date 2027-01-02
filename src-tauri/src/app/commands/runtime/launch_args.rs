@@ -3,7 +3,7 @@
 use crate::app::RuntimeServerConfig;
 use crate::app::support::{
     HeapSettings, OPTIONS_WITH_SEPARATE_VALUE, OptionSource, collector_family,
-    effective_jvm_options, expand_vm_options_files, read_user_argfile, selected_collectors,
+    effective_jvm_options, read_user_argfile, selected_collectors,
 };
 use std::fs;
 use std::path::Path;
@@ -350,7 +350,8 @@ fn user_jvm_args(
     let others = effective_jvm_options(directory, launch_args, env);
     let others = selected_collectors(others.iter().map(|(_, option)| option.as_str()));
     if !others.is_empty() {
-        for flag in selected_collectors(options.iter().map(String::as_str)) {
+        let own = effective_jvm_options(directory, &options, |_| None);
+        for flag in selected_collectors(own.iter().map(|(_, option)| option.as_str())) {
             if others
                 .iter()
                 .any(|other| collector_family(other) == collector_family(flag))
@@ -453,7 +454,7 @@ pub(super) fn start_args_with_env(
     }
     let heap_args = heap.jvm_args();
     let mut args = [before_heap, heap_args.clone(), launch_args].concat();
-    let options = expand_vm_options_files(directory, effective_jvm_options(directory, &args, &env));
+    let options = effective_jvm_options(directory, &args, &env);
     notes.extend(describe_memory_overrides(&options, &heap_args));
     let overridden_max_gb = memory_override(&options, &heap_args, false)
         .map(|(_, _, bytes)| bytes as f64 / (1u64 << 30) as f64);
