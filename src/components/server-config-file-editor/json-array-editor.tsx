@@ -178,11 +178,21 @@ const JsonArrayConfigFileEditor: React.FC<ServerConfigFileEditorProps> = (props)
 				);
 			}
 
-			const records = jsonRowsToRecords(nextRows, columns);
-			validateJsonRecords(definition.fileName, records, (index) => {
-				const original = originalById.get(nextRows[index].id);
-				return !original || !sameStringRecord(original, nextRows[index].values);
-			});
+			// The number the row has on screen: empty rows above it aren't saved but still count.
+			const rowNumber = (index: number) => rows.findIndex((row) => row.id === nextRows[index].id) + 1;
+			const records = jsonRowsToRecords(nextRows, columns, rowNumber);
+			validateJsonRecords(
+				definition.fileName,
+				records,
+				(index, key) => {
+					const { id, values } = nextRows[index];
+					const original = originalById.get(id);
+					if (!original) return true;
+					// A level from the file doesn't block another edit to its row.
+					return key === 'level' ? original.level !== values.level : !sameStringRecord(original, values);
+				},
+				rowNumber,
+			);
 			return { content: `${JSON.stringify(records, null, 2)}\n`, snapshot };
 		},
 	});

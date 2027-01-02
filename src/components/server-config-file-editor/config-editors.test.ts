@@ -79,6 +79,32 @@ describe('JSON number cells', () => {
 	});
 });
 
+describe('op levels', () => {
+	const ops = (level: unknown, name = 'Notch') => [
+		{ uuid: '069a79f4-44e9-4726-a5be-fca90e38aaf5', name, level },
+	];
+
+	it.each([9, 5, -1, 1.5, '9', ''])('refuses the op level %j (BUG-133)', (level) => {
+		expect(() => validateJsonRecords('ops.json', ops(level))).toThrow(
+			'Level for Notch must be a whole number from 0 to 4.',
+		);
+	});
+
+	it('names the row of an op without a name (BUG-133)', () => {
+		expect(() => validateJsonRecords('ops.json', ops(9, ''), () => true, () => 3)).toThrow(
+			'Level for row 3 must be a whole number from 0 to 4.',
+		);
+	});
+
+	it.each([0, 4, '2'])('accepts the op level %j', (level) => {
+		expect(() => validateJsonRecords('ops.json', ops(level))).not.toThrow();
+	});
+
+	it('leaves the numbers of other files alone', () => {
+		expect(() => validateJsonRecords('whitelist.json', ops(9))).not.toThrow();
+	});
+});
+
 describe('JSON player lists: add by name', () => {
 	const NOTCH = '069a79f4-44e9-4726-a5be-fca90e38aaf5';
 
