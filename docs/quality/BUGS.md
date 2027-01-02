@@ -1162,3 +1162,67 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - How to confirm: can't happen within one mserve. `DownloadClaim` (added before this entry) refuses a second download of the same major and is held through download, extraction and swap; every UI path uses that one command, and nothing else writes the staging folder. A second running mserve would not share the claim (nothing limits mserve to one instance); that was not tried. Found by reading while fixing BUG-126.
 - Suggested test: a second download of the same version is refused, or uses its own folder.
 - Status: cannot-reproduce (test: `a_second_download_of_the_same_major_is_refused_until_the_first_ends`).
+
+## BUG-146 [low] [likely] A failed automatic restart after a crash always shows offline
+- Where: src/components/server-runtime-monitor.tsx (startWith), src/pages/server/hooks/use-server-runtime.ts (handleCrash)
+- What happens: the rest of BUG-139. When the retry after a boot crash can't start the server, both show `offline` without asking the backend.
+- Trigger: a boot crash whose retry is refused, for example because the server was started again in the meantime.
+- How to confirm: not run. Found by reading while fixing BUG-139.
+- Suggested test: a refused retry shows the status the backend reports.
+- Status: open
+
+## BUG-147 [medium] [likely] Two mserve windows can run at once and work on the same files
+- Where: src-tauri/src/app (no single-instance guard)
+- What happens: nothing stops a second mserve. Claims such as the backup slot and a Java download are kept per process, so the two don't see each other's.
+- Trigger: open mserve while it already runs, for example in the tray.
+- How to confirm: not run. There is no single-instance plugin or lock in the code. Found while checking BUG-145.
+- Suggested test: a second launch brings the first window forward and ends.
+- Status: open
+
+## BUG-148 [low] [likely] Quitting mserve doesn't wait for a world export
+- Where: src-tauri/src/app/commands/runtime/quit.rs
+- What happens: a quit waits for servers, backups and restores, but not for an export. The export is lost, and its temp file stays in the export folder.
+- Trigger: quit during the export of a big world.
+- How to confirm: not run. Found by reading while fixing BUG-140.
+- Suggested test: a running export counts as busy for a quit.
+- Status: open
+
+## BUG-149 [low] [likely] A world with a file over 4 GB can't be exported
+- Where: src-tauri/src/app/support/backups/file_ops.rs (add_path_to_zip), src-tauri/src/app/commands/items/world_export.rs
+- What happens: the zip entry is written without `large_file(true)`, which the zip crate needs for a file that big, so the export should fail.
+- Trigger: export a world that holds such a file.
+- How to confirm: not run. Found by reading while fixing BUG-140.
+- Suggested test: a file over 4 GB gets the option (checked on the options, not with a real file).
+- Status: open
+
+## BUG-150 [low] [likely] Importing a folder can pick a leftover installer as the server jar
+- Where: src-tauri/src/app/support/mserve_config.rs (find_first_jar_file_name)
+- What happens: without a Fabric launcher the first jar by name is taken, and `fabric-installer-….jar` or `forge-…-installer.jar` sorts before `server.jar`.
+- Trigger: import such a folder without an mserve.json.
+- How to confirm: not run. Found by reading while fixing BUG-142.
+- Suggested test: an installer is only picked when there is no other jar.
+- Status: open
+
+## BUG-151 [low] [likely] A Quilt server is imported as Vanilla
+- Where: src-tauri/src/app/support/mserve_config/provider.rs
+- What happens: mserve doesn't know Quilt, so the folder is labeled Vanilla and has no mods support. Quilt modpacks are already refused with a message.
+- Trigger: import a Quilt server folder.
+- How to confirm: not run. Found by reading while fixing BUG-142. Needs a decision: support Quilt, or say that it isn't supported.
+- Suggested test: a Quilt folder isn't labeled Vanilla.
+- Status: open
+
+## BUG-152 [medium] [likely] A network change during a seamless wake run can leave proxy-protocol on
+- Where: src-tauri/src/app/commands/networks.rs (read_server_network_file), src-tauri/src/app/support/wake_relay/server_files.rs
+- What happens: during such a run, Paper's config on disk holds mserve's temporary `proxy-protocol: true`. A network change reads and stages that text, so the next start writes it as the user's own value, and players may not be able to join.
+- Trigger: add a running Paper server that uses seamless wake to a network.
+- How to confirm: not run. Found by reading while fixing BUG-136.
+- Suggested test: the text read during a relayed run has the user's value.
+- Status: open
+
+## BUG-153 [low] [likely] A pending file that couldn't be applied later overwrites a newer save
+- Where: src-tauri/src/app/commands/settings/pending.rs (apply_pending_before_save), its callers in config_files.rs and networks.rs
+- What happens: a save on a stopped server applies the pending changes first. If a pending file fails to apply, it stays pending while the new save is written, and the next start puts the older text over it.
+- Trigger: save a file while another program briefly holds it locked.
+- How to confirm: not run. Found by reading while fixing BUG-137.
+- Suggested test: after such a save, the next start keeps the newer text.
+- Status: open
