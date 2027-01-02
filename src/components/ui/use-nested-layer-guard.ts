@@ -1,7 +1,7 @@
 import * as React from 'react';
 
 /**
- * For `Dialog` and `Sheet` content: keeps it open when a press lands while a modal
+ * For `Dialog`, `Sheet` and `Drawer` content: keeps it open when a press lands while a modal
  * menu or select (a higher Radix layer) is open. That layer sets `pointer-events: none`
  * on the content, so the press hits the body and Radix would read it as a click outside
  * once it completes. Clicking away from an open dropdown should only close the dropdown.
