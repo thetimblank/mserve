@@ -8,8 +8,8 @@ use crate::app::support::mc_protocol::{
 use crate::app::support::telemetry::collect_status_ping_via;
 use crate::app::support::testkit::join_like_a_client;
 use std::io::{Read, Write};
-use std::net::Ipv4Addr;
 use std::net::TcpStream;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicUsize;
 

@@ -4,7 +4,7 @@ use super::proxy_config::ProxyKind;
 use super::sleep_listener::resolve_bind_host;
 use socket2::{Domain, Socket, Type};
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, ToSocketAddrs};
 use std::path::Path;
 
 /// What a server without a `server-ip` listens on.
@@ -58,8 +58,45 @@ pub(in crate::app) fn can_bind_port(ip: IpAddr, port: u16) -> bool {
             Err(io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied)
         )
     };
-    // The JVM listens on both IP families when the server isn't pinned.
-    is_free(ip) && (!ip.is_unspecified() || is_free(Ipv6Addr::UNSPECIFIED.into()))
+    // The JVM listens on both IP families when the server isn't pinned, also
+    // with a `server-ip` of `::`.
+    if ip.is_unspecified() {
+        is_free(ALL_INTERFACES) && is_free(Ipv6Addr::UNSPECIFIED.into())
+    } else {
+        is_free(ip)
+    }
+}
+
+/// Holds `port` for a server on `bind_host` (its `server-ip`, see
+/// [`resolve_bind_host`]), accepting what the server itself would: both IP
+/// families when it isn't pinned, only its own address when it is.
+pub(in crate::app) fn bind_listener(bind_host: &str, port: u16) -> io::Result<TcpListener> {
+    match bind_host.trim_matches(['[', ']']).parse::<IpAddr>() {
+        // A PC without IPv6 still gets the plain IPv4 bind.
+        Ok(ip) if ip.is_unspecified() => {
+            bind_dual_stack(port).or_else(|_| TcpListener::bind(SocketAddr::new(ip, port)))
+        }
+        Ok(ip) => TcpListener::bind(SocketAddr::new(ip, port)),
+        Err(_) => TcpListener::bind((bind_host, port)),
+    }
+}
+
+/// A listener on every IPv4 and IPv6 address. IPv4 players arrive as mapped
+/// IPv6 addresses, which the relay's PROXY header turns back into IPv4.
+fn bind_dual_stack(port: u16) -> io::Result<TcpListener> {
+    let socket = Socket::new(Domain::IPV6, Type::STREAM, None)?;
+    socket.set_only_v6(false)?;
+    // Lets the server bind the port right after mserve hands it over, past
+    // connections left in TIME_WAIT (Windows ignores those already).
+    #[cfg(unix)]
+    socket.set_reuse_address(true)?;
+    // Without it Windows lets this socket and one on a single IP family share
+    // the port, so neither another program's nor this one counts as taken.
+    #[cfg(windows)]
+    set_exclusive_address_use(&socket)?;
+    socket.bind(&SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), port).into())?;
+    socket.listen(128)?;
+    Ok(socket.into())
 }
 
 /// Binds and releases `address` with the JVM's socket options. On Linux, address
@@ -105,7 +142,6 @@ fn set_exclusive_address_use(socket: &Socket) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
 
     fn directory_with(properties: &str) -> tempfile::TempDir {
         let directory = tempfile::tempdir().unwrap();
@@ -186,6 +222,48 @@ mod tests {
             let port = ipv6.local_addr().unwrap().port();
             assert!(!can_bind_port(ALL_INTERFACES, port));
         }
+    }
+
+    #[test]
+    fn a_server_ip_of_every_ipv6_address_needs_the_ipv4_port_too() {
+        // BUG-127: the server takes both families with `server-ip=::`.
+        let ipv4 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = ipv4.local_addr().unwrap().port();
+        assert!(!can_bind_port(Ipv6Addr::UNSPECIFIED.into(), port));
+    }
+
+    #[test]
+    fn a_port_held_by_mserves_own_listener_cannot_be_bound() {
+        // BUG-127: on Windows the checks per IP family missed a socket on both,
+        // so a wake would start Java before the port is free.
+        for bind_host in ["0.0.0.0", "::"] {
+            let Ok(listener) = bind_listener(bind_host, 0) else {
+                continue; // `::` without IPv6.
+            };
+            let port = listener.local_addr().unwrap().port();
+            for listen_ip in ["0.0.0.0", "::", "127.0.0.1"] {
+                assert!(!can_bind_port(ip(listen_ip), port), "{bind_host}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unpinned_listener_still_takes_ipv4_when_it_cannot_have_ipv6() {
+        // BUG-127. A PC without IPv6 can't be faked here, so another listener
+        // holds the IPv6 half. Skipped without IPv6.
+        let any_ipv6 = SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), 0);
+        let Ok(holder) = Socket::new(Domain::IPV6, Type::STREAM, None) else {
+            return;
+        };
+        holder.set_only_v6(true).unwrap();
+        if holder.bind(&any_ipv6.into()).is_err() {
+            return;
+        }
+        holder.listen(1).unwrap();
+        let port = holder.local_addr().unwrap().as_socket().unwrap().port();
+
+        let listener = bind_listener("0.0.0.0", port).unwrap();
+        assert_eq!(listener.local_addr().unwrap().ip(), ALL_INTERFACES);
     }
 
     #[test]
