@@ -109,11 +109,35 @@ fn infer_build(file_name: &str, provider_name: &str) -> Option<String> {
     (!build.is_empty() && build.chars().all(|ch| ch.is_ascii_digit())).then(|| build.to_string())
 }
 
+/// The Minecraft and loader versions in a Fabric launcher's name, from the meta
+/// API (`fabric-server-mc.1.21.1-loader.0.16.9-launcher.1.0.1.jar`) or from
+/// mserve (no `-launcher` part). The loader is `None` unless it is dotted digits.
+fn infer_fabric_launcher(file_name: &str) -> Option<(String, Option<String>)> {
+    let normalized = file_name.trim().to_lowercase();
+    let (minecraft, rest) = normalized
+        .strip_suffix(".jar")?
+        .strip_prefix("fabric-server-mc.")?
+        .split_once("-loader.")?;
+    let loader = rest
+        .split_once("-launcher.")
+        .map_or(rest, |(loader, _)| loader);
+    let is_version = loader
+        .split('.')
+        .all(|part| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit()));
+    Some((
+        minecraft.to_string(),
+        is_version.then(|| loader.to_string()),
+    ))
+}
+
 pub(in crate::app) fn default_provider_for_file(file_name: &str) -> MserveProvider {
     let provider_name =
         infer_provider_from_jar_file(file_name).unwrap_or_else(|| "vanilla".to_string());
     let inferred_version = infer_version_from_jar_file(file_name).unwrap_or_default();
-    let minecraft_version = if provider_name == "velocity" || provider_name == "bungeecord" {
+    let fabric = infer_fabric_launcher(file_name);
+    let minecraft_version = if let Some((minecraft, _)) = &fabric {
+        minecraft.clone()
+    } else if provider_name == "velocity" || provider_name == "bungeecord" {
         if inferred_version.is_empty() {
             "proxy".to_string()
         } else {
@@ -123,11 +147,14 @@ pub(in crate::app) fn default_provider_for_file(file_name: &str) -> MserveProvid
         inferred_version.clone()
     };
     let provider_version = match provider_name.as_str() {
-        "velocity" => infer_velocity_build(file_name),
-        "paper" | "folia" | "purpur" => infer_build(file_name, &provider_name),
-        _ => None,
-    }
-    .unwrap_or(inferred_version);
+        // Fabric's is the loader version, never the Minecraft version in the name.
+        "fabric" => fabric.and_then(|(_, loader)| loader).unwrap_or_default(),
+        "velocity" => infer_velocity_build(file_name).unwrap_or(inferred_version),
+        "paper" | "folia" | "purpur" => {
+            infer_build(file_name, &provider_name).unwrap_or(inferred_version)
+        }
+        _ => inferred_version,
+    };
 
     MserveProvider {
         name: provider_name.clone(),
@@ -187,11 +214,13 @@ pub(in crate::app) fn normalize_provider(
         .filter(|value| !value.is_empty())
         .map(std::string::ToString::to_string);
 
-    // Imports used to store the Minecraft version where the build goes.
-    let lost_build = matches!(name.as_str(), "paper" | "folia" | "purpur")
+    // Imports used to store the Minecraft version where the build (or Fabric's
+    // loader version) goes.
+    let named_version = infer_version_from_jar_file(fallback_file).unwrap_or_default();
+    let lost_build = matches!(name.as_str(), "paper" | "folia" | "purpur" | "fabric")
         && name == fallback.name
-        && provider_version == fallback.minecraft_version
-        && minecraft_version == fallback.minecraft_version;
+        && provider_version == named_version
+        && minecraft_version == named_version;
 
     MserveProvider {
         name,
@@ -496,6 +525,65 @@ mod tests {
         // An update keeps the jar's old name, so a stored build always wins.
         assert_eq!(version_for("3.4.0-SNAPSHOT-520"), "3.4.0-SNAPSHOT-520");
         assert_eq!(version_for("3.5.0"), "3.5.0");
+    }
+
+    #[test]
+    fn a_fabric_jar_keeps_its_loader_version() {
+        // BUG-132: import kept the Minecraft version where the loader goes.
+        for (file, loader, minecraft) in [
+            (
+                "fabric-server-mc.1.21.1-loader.0.16.9-launcher.1.0.1.jar",
+                "0.16.9",
+                "1.21.1",
+            ),
+            ("Fabric-Server-MC.26.2-Loader.0.19.3.jar", "0.19.3", "26.2"),
+            (
+                "fabric-server-mc.24w14a-loader.0.16.9-launcher.1.0.1.jar",
+                "0.16.9",
+                "24w14a",
+            ),
+            (
+                "fabric-server-mc.1.21.11-rc3-loader.0.18.1.jar",
+                "0.18.1",
+                "1.21.11-rc3",
+            ),
+            // No loader version to read: unknown, never the Minecraft version.
+            (
+                "fabric-server-mc.1.21.1-loader.0.16.9 (1).jar",
+                "",
+                "1.21.1",
+            ),
+            ("fabric-server-1.20.1.jar", "", "1.20.1"),
+            ("fabric-server-launch.jar", "", ""),
+            ("fabric-server-launcher.jar", "", ""),
+        ] {
+            let provider = default_provider_for_file(file);
+            assert_eq!(provider.name, "fabric", "{file}");
+            assert_eq!(provider.provider_version, loader, "{file}");
+            assert_eq!(provider.minecraft_version, minecraft, "{file}");
+        }
+    }
+
+    #[test]
+    fn an_already_imported_fabric_server_gets_its_loader_back() {
+        // BUG-132: servers imported before the fix have `1.21.1` stored.
+        let version_for = |stored: &str, minecraft: &str| {
+            let raw = json!({
+                "name": "fabric",
+                "provider_version": stored,
+                "minecraft_version": minecraft,
+            });
+            sanitize_provider(
+                Some(&raw),
+                "fabric-server-mc.1.21.1-loader.0.16.9-launcher.1.0.1.jar",
+            )
+            .provider_version
+        };
+        assert_eq!(version_for("1.21.1", "1.21.1"), "0.16.9");
+        // An update keeps the jar's old name, so a stored loader always wins.
+        assert_eq!(version_for("0.16.10", "1.21.1"), "0.16.10");
+        assert_eq!(version_for("0.16.10", "1.21.4"), "0.16.10");
+        assert_eq!(version_for("1.21.4", "1.21.4"), "1.21.4");
     }
 
     #[test]
