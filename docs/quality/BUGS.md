@@ -1013,7 +1013,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: let a server sleep, then join it over IPv6.
 - How to confirm: partly checked while looking into BUG-108: an IPv4 client can't connect to a Rust listener on `[::]` on Windows.
 - Suggested test: a listener with no `server-ip` answers on both 127.0.0.1 and ::1.
-- Status: open
+- Status: fixed in fix/sleep-dual-stack. The sleep listener and the wake relay share `bind_listener` in ports.rs (tests: `an_unpinned_listener_answers_over_both_ip_versions`, `a_wake_waits_for_the_port_on_both_ip_versions`, `a_port_held_by_mserves_own_listener_cannot_be_bound`).
 
 ## BUG-128 [low] [likely] A failed Stop or Restart on the server page always shows offline
 - Where: src/pages/server/hooks/use-server-runtime-actions.ts (handleStop, handleRestart)
