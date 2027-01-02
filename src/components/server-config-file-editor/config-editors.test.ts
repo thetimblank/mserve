@@ -6,8 +6,10 @@ import {
 	buildNewJsonRowValues,
 	findRowsNeedingProfiles,
 	formatMinecraftDate,
+	createJsonRows,
 	inferJsonColumns,
 	jsonColumnDefaultValue,
+	jsonRowsToRecords,
 	parseOpPermissionLevel,
 	validateJsonRecords,
 } from './json-config';
@@ -52,6 +54,28 @@ describe('JSON list files', () => {
 		expect(() => validateJsonRecords('banned-ips.json', [{ ip: '1.2.3.4' }])).not.toThrow();
 		// Rows the user didn't touch aren't checked.
 		expect(() => validateJsonRecords('whitelist.json', [{ name: 'Steve' }], () => false)).not.toThrow();
+	});
+});
+
+describe('JSON number cells', () => {
+	const columns = inferJsonColumns([], 'ops.json');
+	const rowsOf = (...records: Record<string, unknown>[]) => createJsonRows(records, columns);
+
+	it('refuses to save a cleared op level instead of writing 0 (BUG-078)', () => {
+		const [notch, unnamed] = rowsOf({ name: 'Notch', level: 4 }, { name: '', level: 2 });
+		const cleared = (row: typeof notch) => ({ ...row, values: { ...row.values, level: '' } });
+
+		expect(() => jsonRowsToRecords([cleared(notch)], columns)).toThrow('Level for Notch must be a number.');
+		expect(() => jsonRowsToRecords([notch, cleared(unnamed)], columns)).toThrow(
+			'Level for row 2 must be a number.',
+		);
+		expect(jsonRowsToRecords([{ ...notch, values: { ...notch.values, level: '0' } }], columns)[0].level).toBe(0);
+	});
+
+	it('still saves an entry that had no level in the file (BUG-078)', () => {
+		const rows = rowsOf({ name: 'Notch' }, { name: 'jeb_', level: null });
+
+		expect(() => jsonRowsToRecords(rows, columns)).not.toThrow();
 	});
 });
 
@@ -242,6 +266,31 @@ try = ["lobby"]
 
 		expect(save(blank)).toBe(blank);
 		expect(save(blank, { bind: '0.0.0.0:25577' })).toBe(blank.replace('25565', '25577'));
+	});
+
+	it('refuses to save a cleared bind (BUG-080)', () => {
+		for (const cleared of ['', '   ']) {
+			expect(() => save(content, { bind: cleared })).toThrow(
+				'Bind must be an address and port, like 0.0.0.0:25565.',
+			);
+		}
+	});
+
+	it('does not ask for a bind the file never had, or had blank (BUG-080)', () => {
+		const missing = 'show-max-players = 500\n';
+		expect(save(missing, { bind: '' })).toBe(missing);
+		expect(save(missing, { bind: '', 'show-max-players': '20' })).toBe('show-max-players = 20\n');
+
+		for (const blank of ['', '  ']) {
+			const source = `bind = "${blank}"\nshow-max-players = 500\n`;
+			expect(save(source, { 'show-max-players': '20' })).toBe(source.replace('500', '20'));
+		}
+	});
+
+	it('appends a missing table and keeps the rest of the file as written (BUG-089)', () => {
+		const next = save(content, { 'log-command-executions': 'true' });
+
+		expect(next).toBe(`${content}\n[advanced]\nlog-command-executions = true\n`);
 	});
 
 	// The featured keys and their tables in Velocity's generated velocity.toml (config-version 2.8).

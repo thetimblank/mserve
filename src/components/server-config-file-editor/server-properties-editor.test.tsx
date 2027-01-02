@@ -163,3 +163,14 @@ describe('ServerPropertiesFileEditor cleared fields (BUG-033)', () => {
 		expect(invokeMock).not.toHaveBeenCalledWith('write_managed_server_config_file', expect.anything());
 	});
 });
+
+describe('ServerPropertiesFileEditor refused saves (BUG-079)', () => {
+	it('keeps the reason in view wherever the form is scrolled', async () => {
+		await renderEditor({ content: `${CONTENT}\nserver-port=25570` });
+
+		fireEvent.change(screen.getByLabelText('Server port'), { target: { value: '' } });
+
+		// jsdom has no layout, so this checks what makes the message stick.
+		expect(await screen.findByText('Server port must be a whole number.')).toHaveClass('sticky', 'bottom-4');
+	});
+});
