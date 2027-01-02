@@ -27,6 +27,51 @@ use super::core::no_window_command;
 pub(in crate::app) use bounded_output::*;
 pub(in crate::app) use lifetime::*;
 
+/// The PIDs of every process listening on local TCP `port`, on any address.
+/// Empty as well when the listener can't be looked up (on Unix, another user's).
+pub(in crate::app) fn pids_listening_on_port(port: u16) -> Vec<u32> {
+    #[cfg(windows)]
+    {
+        // Without `-p TCP`, which leaves out sockets that only listen on IPv6.
+        no_window_command("netstat")
+            .arg("-ano")
+            .output()
+            .map(|output| {
+                listening_pids_in_netstat(&String::from_utf8_lossy(&output.stdout), port).collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let inodes = linux_proc::listening_socket_inodes(port);
+        if inodes.is_empty() {
+            return Vec::new();
+        }
+        linux_proc::pids_owning_socket_inodes(&inodes).collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        no_window_command("lsof")
+            .args(["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN", "-t"])
+            .output()
+            .map(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .filter_map(|line| line.trim().parse::<u32>().ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = port;
+        Vec::new()
+    }
+}
+
 /// Resolves the PID of the process listening on local TCP `port`, if any.
 pub(in crate::app) fn pid_listening_on_port(port: u16) -> Option<u32> {
     #[cfg(windows)]
@@ -35,7 +80,7 @@ pub(in crate::app) fn pid_listening_on_port(port: u16) -> Option<u32> {
             .args(["-ano", "-p", "TCP"])
             .output()
             .ok()?;
-        find_listening_pid_in_netstat(&String::from_utf8_lossy(&output.stdout), port)
+        listening_pids_in_netstat(&String::from_utf8_lossy(&output.stdout), port).next()
     }
 
     #[cfg(target_os = "linux")]
@@ -44,7 +89,7 @@ pub(in crate::app) fn pid_listening_on_port(port: u16) -> Option<u32> {
         if inodes.is_empty() {
             return None;
         }
-        linux_proc::pid_owning_socket_inode(&inodes)
+        linux_proc::pids_owning_socket_inodes(&inodes).next()
     }
 
     #[cfg(target_os = "macos")]
@@ -65,32 +110,29 @@ pub(in crate::app) fn pid_listening_on_port(port: u16) -> Option<u32> {
     }
 }
 
-/// Parses `netstat -ano -p TCP` output for the PID listening on `port`.
+/// Parses `netstat -ano` output for the PIDs listening on `port`.
 ///
 /// The state column ("LISTENING") is localized (e.g. German "ABHÖREN"), so a
 /// listener is recognized by its unspecified foreign address instead, which
 /// netstat never translates: `0.0.0.0:0` (IPv4) or `[::]:0` (IPv6).
 #[cfg_attr(not(windows), allow(dead_code))]
-fn find_listening_pid_in_netstat(stdout: &str, port: u16) -> Option<u32> {
+fn listening_pids_in_netstat(stdout: &str, port: u16) -> impl Iterator<Item = u32> {
     let suffix = format!(":{port}");
 
-    for line in stdout.lines() {
+    stdout.lines().filter_map(move |line| {
         // "  TCP  0.0.0.0:25565  0.0.0.0:0  LISTENING  12345"
         let columns: Vec<&str> = line.split_whitespace().collect();
         let [proto, local, foreign, _state, pid] = columns.as_slice() else {
-            continue;
+            return None;
         };
-        if !proto.eq_ignore_ascii_case("TCP") {
-            continue;
+        if !proto.eq_ignore_ascii_case("TCP")
+            || !matches!(*foreign, "0.0.0.0:0" | "[::]:0")
+            || !local.ends_with(&suffix)
+        {
+            return None;
         }
-        if !matches!(*foreign, "0.0.0.0:0" | "[::]:0") {
-            continue;
-        }
-        if local.ends_with(&suffix) {
-            return pid.parse::<u32>().ok().filter(|pid| *pid > 4);
-        }
-    }
-    None
+        pid.parse::<u32>().ok().filter(|pid| *pid > 4)
+    })
 }
 
 /// Force-terminates `pid` and its whole child tree. Best-effort.
@@ -218,35 +260,28 @@ mod linux_proc {
     }
 
     /// Scans `/proc/<pid>/fd` symlinks for `socket:[<inode>]` to find which
-    /// process owns one of `inodes`. Only readable for same-user processes,
+    /// processes own one of `inodes`. Only readable for same-user processes,
     /// which covers every server mserve manages.
-    pub(super) fn pid_owning_socket_inode(inodes: &[u64]) -> Option<u32> {
+    pub(super) fn pids_owning_socket_inodes(inodes: &[u64]) -> impl Iterator<Item = u32> {
         let targets: Vec<String> = inodes
             .iter()
             .map(|inode| format!("socket:[{inode}]"))
             .collect();
 
-        for entry in fs::read_dir("/proc").ok()?.flatten() {
+        let entries = fs::read_dir("/proc").into_iter().flatten().flatten();
+        entries.filter_map(move |entry| {
             let name = entry.file_name();
-            let Some(pid) = name.to_str().and_then(|value| value.parse::<u32>().ok()) else {
-                continue;
-            };
+            let pid = name.to_str()?.parse::<u32>().ok()?;
 
             let fd_dir = Path::new("/proc").join(pid.to_string()).join("fd");
-            let Ok(fds) = fs::read_dir(&fd_dir) else {
-                continue;
-            };
-            for fd in fds.flatten() {
-                if let Ok(link) = fs::read_link(fd.path())
-                    && let Some(link) = link.to_str()
-                    && targets.iter().any(|target| target == link)
-                {
-                    return Some(pid);
-                }
-            }
-        }
-
-        None
+            let owns_one = fs::read_dir(&fd_dir).ok()?.flatten().any(|fd| {
+                fs::read_link(fd.path()).is_ok_and(|link| {
+                    link.to_str()
+                        .is_some_and(|link| targets.iter().any(|target| target == link))
+                })
+            });
+            owns_one.then_some(pid)
+        })
     }
 
     /// Transitive children of `pid` via one pass over `/proc/*/stat` ppids.
@@ -297,8 +332,11 @@ mod linux_proc {
 
 #[cfg(test)]
 mod tests {
+    use super::{listening_pids_in_netstat, pids_listening_on_port};
 
-    use crate::app::support::process::find_listening_pid_in_netstat;
+    fn find_listening_pid_in_netstat(stdout: &str, port: u16) -> Option<u32> {
+        listening_pids_in_netstat(stdout, port).next()
+    }
 
     const NETSTAT_EN: &str = "
 Active Connections
@@ -336,5 +374,20 @@ Aktive Verbindungen
         assert_eq!(find_listening_pid_in_netstat(NETSTAT_EN, 25570), None);
         // Port 5565 must not match ":25565".
         assert_eq!(find_listening_pid_in_netstat(NETSTAT_EN, 5565), None);
+    }
+
+    #[test]
+    fn every_listener_on_a_port_is_found() {
+        let netstat = "
+  TCP    192.168.1.10:25565     0.0.0.0:0              LISTENING       4321
+  TCP    127.0.0.1:25565        0.0.0.0:0              LISTENING       77
+";
+        let pids: Vec<u32> = listening_pids_in_netstat(netstat, 25565).collect();
+        assert_eq!(pids, [4321, 77]);
+
+        // The real lookup, on a listener of this test's own.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(pids_listening_on_port(port).contains(&std::process::id()));
     }
 }

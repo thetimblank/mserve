@@ -10,7 +10,7 @@ use super::reservation::{
     REAP_WAIT, WakeHandoff, check_start_over_existing, new_runtime, release_reservation,
     wait_for_supervisor_reap,
 };
-use super::start_ports::resolve_start_port;
+use super::start_ports::{find_port_holders, resolve_start_port};
 use super::tunnel::launch_tunnel;
 use super::{
     Processes, ensure_java_executable_exists, provider_is_proxy, resolve_java_executable,
@@ -315,6 +315,18 @@ pub(in crate::app) fn start_server_internal(
             (access.has_tunnel(), access.has_upnp())
         });
 
+        // The relay picked the server's internal port free itself.
+        let port_holders = if relay_run.is_none() {
+            find_port_holders(
+                &directory_path,
+                config.provider_name(),
+                listen_ip,
+                server_port,
+            )
+        } else {
+            None
+        };
+
         let mut command = no_window_command(&java_executable);
         command
             .args(args)
@@ -356,6 +368,7 @@ pub(in crate::app) fn start_server_internal(
             }
             runtime.rcon = rcon.map(|config| RconSession::new(runtime.host.clone(), config));
             runtime.server_port = server_port;
+            runtime.port_holders = port_holders;
             if let Some(access) = public_access.take() {
                 access.attach(runtime);
             }

@@ -4,6 +4,7 @@ import { act, renderHook, screen, waitFor } from '@testing-library/react';
 import { emitTauriEvent, invokeMock, listenMock, mockInvoke } from '@/test/tauri-mock';
 import { createProvider } from '@/lib/server-provider';
 import { stopServer } from '@/lib/server-controls';
+import { claimServerRuntime, releaseServerRuntime } from '@/lib/server-runtime-registry';
 import { ServersProvider, useServers, type Server } from '@/data/servers';
 import { UserProvider } from '@/data/user';
 import { JavaRuntimesProvider } from '@/data/java-runtimes';
@@ -303,6 +304,78 @@ describe('ServerRuntimeMonitor boot failures of a server with no page open (BUG-
 			emitTauriEvent('server-runtime-state', { ...state, state: 'offline', exitCode: 0, stopRequested: false });
 		});
 		await waitFor(() => expect(startCalls()).toHaveLength(1));
+	});
+});
+
+describe('ServerRuntimeMonitor after a server page had the server (BUG-086)', () => {
+	const send = (state: string, exitCode: number | null = null) =>
+		emitTauriEvent('server-runtime-state', {
+			directory: 'C:/servers/a',
+			state,
+			pid: null,
+			startedAt: null,
+			exitCode,
+			stderrTail: [],
+			serverPort: null,
+			stopRequested: false,
+		});
+	const flagError = () =>
+		emitTauriEvent('server-output', {
+			directory: 'C:/servers/a',
+			stream: 'stderr',
+			line: 'Unrecognized option: --nogui',
+		});
+
+	const mountRunningServer = async () => {
+		window.localStorage.setItem(
+			STORAGE_KEY,
+			JSON.stringify([{ ...storedServer('a'), custom_flags: ['--nogui'] }]),
+		);
+		mockInvoke('detect_java_runtimes', () => ({
+			runtimes: [{ executablePath: 'C:/jdk21/bin/java.exe', majorVersion: 21, version: '21', source: 'path' }],
+			errors: [],
+			scannedCandidates: 1,
+		}));
+		mockInvoke('get_server_runtime', () => ({ state: 'online', stderrTail: [], sample: null }));
+		mockInvoke('set_server_custom_flags', () => undefined);
+		mockInvoke('start_server', () => undefined);
+		const { result } = renderHook(() => useServers(), { wrapper });
+		await waitFor(() => expect(result.current.servers[0]?.status).toBe('online'));
+		await waitFor(() => expect(listenMock).toHaveBeenCalledWith('server-runtime-state', expect.any(Function)));
+	};
+
+	const startCalls = () => invokeMock.mock.calls.filter(([command]) => command === 'start_server');
+
+	afterEach(() => releaseServerRuntime('a'));
+
+	it('recovers a boot crash after a stop that happened on the page', async () => {
+		await mountRunningServer();
+		await act(async () => {
+			claimServerRuntime('a');
+			send('stopping');
+			send('offline', 0);
+			releaseServerRuntime('a');
+
+			send('starting');
+			flagError();
+			send('crashed', 1);
+		});
+		await waitFor(() => expect(startCalls()).toHaveLength(1));
+	});
+
+	it('leaves a crash alone when the server came online on the page', async () => {
+		await mountRunningServer();
+		await act(async () => {
+			claimServerRuntime('a');
+			send('offline', 0);
+			send('starting');
+			send('online');
+			releaseServerRuntime('a');
+
+			flagError();
+			send('crashed', 1);
+		});
+		expect(startCalls()).toEqual([]);
 	});
 });
 

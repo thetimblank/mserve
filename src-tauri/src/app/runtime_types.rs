@@ -156,6 +156,10 @@ pub(super) struct ServerRuntime {
     /// The loopback port a relayed run's server listens on (seamless wake), or
     /// `None` when the server holds `server_port` itself.
     pub(super) internal_port: Option<u16>,
+    /// Set while something else held this run's port as it launched: the PIDs
+    /// that listened on it then (empty when they can't be looked up). Until
+    /// another process listens there, an answering port isn't this server.
+    pub(super) port_holders: Option<Vec<u32>>,
     /// The seamless-wake relay holding `server_port` for this run, also while
     /// the server sleeps. Dropping it lets go of the port.
     pub(super) wake_relay: Option<support::WakeRelay>,

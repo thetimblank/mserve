@@ -21,6 +21,7 @@ use super::super::{
     LifecycleState, ServerRuntime, ServerRuntimeStateEvent, ServerTelemetryEvent, TelemetrySample,
 };
 use super::auto_backup::{AutoBackupReason, AutoBackupSettings, spawn_auto_backup};
+use super::process::pids_listening_on_port;
 use super::quit_state::track_run_end;
 use super::runtime_io::{emit_system_line, stop_request};
 use super::sleep_listener::SleepSettings;
@@ -36,7 +37,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
 
-use decisions::{next_state, should_sleep};
+use decisions::{answered_by_port_holder, next_state, should_sleep};
 pub(in crate::app) use events::*;
 pub(in crate::app) use run_end::STOP_LIMIT;
 use run_end::{Phase1, SLOW_STOP_LINE, StopLimits, enter_sleep, finish_exit, read_runtime};
@@ -118,7 +119,14 @@ pub(in crate::app) fn spawn_supervisor(
 
             // Phase 2: slow work without the lock — probe + sample. Behind the
             // wake relay that is the server's internal port, not the relay's.
-            let accepting = probe_port(&snapshot.host, snapshot.backend_port, PROBE_TIMEOUT);
+            let answering = probe_port(&snapshot.host, snapshot.backend_port, PROBE_TIMEOUT);
+            // Another program's answer on a port it held before the launch says
+            // nothing about this server (BUG-074).
+            let held_by_other = answering
+                && snapshot.port_holders.as_ref().is_some_and(|holders| {
+                    answered_by_port_holder(holders, &pids_listening_on_port(snapshot.backend_port))
+                });
+            let accepting = answering && !held_by_other;
             let status: StatusPingResult = if accepting {
                 collect_status_ping_via(
                     &snapshot.host,
@@ -252,6 +260,10 @@ pub(in crate::app) fn spawn_supervisor(
                 }
 
                 runtime.tps_state = local_tps_state;
+                // The port went quiet or is the server's now: no more lookups.
+                if !held_by_other {
+                    runtime.port_holders = None;
+                }
                 if let Some(ref sample) = sample {
                     runtime.latest_sample = Some(sample.clone());
                 }
