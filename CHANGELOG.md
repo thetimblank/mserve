@@ -43,11 +43,11 @@ updating, so write what a server owner notices, in plain words.
 - Restoring a backup first saves everything it replaces, and uploaded worlds and datapacks land in the right folder.
 - Editing server.properties and velocity.toml no longer loses, blanks or invents settings.
 - Starting, stopping, sleeping and port conflicts behave more reliably.
-- When Stop, Restart or Start fails on a server's page, the page shows what the server is really doing instead of "offline". On Linux, a Force Kill that isn't allowed says so.
+- When Stop, Restart, Start or Sleep fails on a server's page or card, it shows what the server is really doing instead of "offline" or "online". On Linux, a Force Kill that isn't allowed says so.
 - Paper, Folia and Velocity builds marked as recommended count as stable.
 - The right Java is picked, and Forge and NeoForge start their newest installed version.
 - Update checks, downloads and firewall setup report problems instead of claiming success.
-- A crash, a full disk or a dropped connection no longer leaves a damaged server jar, restored config file or playit.gg key behind, and a failed download keeps the file it was replacing.
+- A crash, a full disk or a dropped connection no longer leaves a damaged server jar, restored config file, exported world or playit.gg key behind, and a failed download keeps the file it was replacing.
 - The server.properties editor saves only the settings you change. Comments, order and anything the server changed in the meantime stay.
 - Saving a player list or another config file no longer loses what changed in it while its editor was open. Player list changes are merged. For other files, the changed version is kept as a .bak file.
 - When a network edit, or a save while the server runs, replaces a newer version of a config file, that version is now kept as a .bak file and MSERVE tells you.

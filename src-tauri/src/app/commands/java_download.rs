@@ -367,6 +367,19 @@ mod tests {
     }
 
     #[test]
+    fn a_second_download_of_the_same_major_is_refused_until_the_first_ends() {
+        // BUG-145. Majors no other test uses: the claims are process-wide.
+        let first = DownloadClaim::take(901).ok().unwrap();
+        assert_eq!(
+            DownloadClaim::take(901).err().as_deref(),
+            Some("Java 901 is already being downloaded.")
+        );
+        assert!(DownloadClaim::take(902).is_ok());
+        drop(first);
+        assert!(DownloadClaim::take(901).is_ok());
+    }
+
+    #[test]
     fn redownload_keeps_pinned_java_path_working() {
         let root = tempfile::tempdir().unwrap();
         let install_dir = root.path().join("temurin-21");
