@@ -37,13 +37,15 @@ pub(super) fn utf16_error() -> String {
 /// Decodes `server.properties` the way Minecraft reads it: as UTF-8 when it is
 /// valid, otherwise as ISO-8859-1. Every byte is an ISO-8859-1 character
 /// (U+0000 to U+00FF), so the fallback is lossless and `encode_properties`
-/// turns the text back into the same bytes.
+/// turns the text back into the same bytes. A UTF-8 byte order mark is left out:
+/// it isn't part of the first key, and no write puts it back.
 pub(in crate::app) fn decode_properties(
     bytes: &[u8],
 ) -> Result<(String, PropertiesEncoding), String> {
     if is_utf16(bytes) {
         return Err(utf16_error());
     }
+    let bytes = without_bom(bytes);
     Ok(match std::str::from_utf8(bytes) {
         Ok(text) => (text.to_string(), PropertiesEncoding::Utf8),
         Err(_) => (
@@ -87,14 +89,9 @@ pub(in crate::app) fn encode_properties_like_file(
     Ok(encode_properties(text, encoding))
 }
 
-/// `bytes` split after a UTF-8 byte order mark, if there is one.
-pub(super) fn split_bom(bytes: &[u8]) -> (&[u8], &[u8]) {
-    let bom_len = if bytes.starts_with(UTF8_BOM) {
-        UTF8_BOM.len()
-    } else {
-        0
-    };
-    bytes.split_at(bom_len)
+/// `bytes` after a UTF-8 byte order mark, if there is one.
+pub(super) fn without_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(UTF8_BOM).unwrap_or(bytes)
 }
 
 #[cfg(test)]

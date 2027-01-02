@@ -328,12 +328,15 @@ const stringifyJsonRow = (record: JsonRecord, columns: JsonColumn[]) => {
 	return values;
 };
 
-const parseJsonCellValue = (kind: JsonColumnKind, value: string) => {
+const parseJsonCellValue = (kind: JsonColumnKind, value: string, fieldName: string) => {
 	switch (kind) {
 		case 'number': {
-			const parsed = Number(value.trim());
-			if (!Number.isFinite(parsed)) {
-				throw new Error('Numeric values must contain a valid number.');
+			const trimmed = value.trim();
+			const parsed = Number(trimmed);
+			// Number('') is 0, so a cleared cell has to be caught separately. A loaded
+			// number cell is never blank (it shows the column's default).
+			if (!trimmed || !Number.isFinite(parsed)) {
+				throw new Error(`${fieldName} must be a number.`);
 			}
 			return parsed;
 		}
@@ -372,11 +375,16 @@ export const areJsonRowsEqual = (left: JsonRow[], right: JsonRow[]) => {
 export const jsonRowsToRecords = (rows: JsonRow[], columns: JsonColumn[]) => {
 	const columnKeys = new Set(columns.map((column) => column.key));
 
-	return rows.map((row) => {
+	return rows.map((row, index) => {
 		const record: JsonRecord = {};
+		const rowName = row.values.name?.trim() || `row ${index + 1}`;
 
 		for (const column of columns) {
-			record[column.key] = parseJsonCellValue(column.kind, row.values[column.key] ?? '');
+			record[column.key] = parseJsonCellValue(
+				column.kind,
+				row.values[column.key] ?? '',
+				`${column.label} for ${rowName}`,
+			);
 		}
 
 		for (const [key, value] of Object.entries(row.values)) {

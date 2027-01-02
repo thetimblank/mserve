@@ -53,6 +53,8 @@ pub(super) struct Snapshot {
     /// The server takes PROXY protocol (it runs behind the relay), so mserve's
     /// own status pings need a header too.
     pub(super) proxy_protocol: bool,
+    /// See `ServerRuntime::port_holders`.
+    pub(super) port_holders: Option<Vec<u32>>,
     pub(super) rcon: Option<RconSession>,
     pub(super) is_proxy: bool,
     pub(super) server_id: String,
@@ -213,6 +215,7 @@ pub(super) fn read_runtime(
                     host: runtime.host.clone(),
                     backend_port: runtime.backend_port(),
                     proxy_protocol: runtime.internal_port.is_some(),
+                    port_holders: runtime.port_holders.clone(),
                     rcon: runtime.rcon.clone(),
                     is_proxy: runtime.is_proxy,
                     server_id: runtime.server_id.clone(),

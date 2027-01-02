@@ -7,6 +7,7 @@
 //! concrete Wry runtime and a real JVM; see the e2e matrix for those paths.
 
 mod heap;
+mod jvm_args;
 mod launch_args;
 mod lifecycle;
 mod ports;

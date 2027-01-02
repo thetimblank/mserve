@@ -1,4 +1,5 @@
 import React from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { isStoppedStatus, useServers } from '../data/servers';
 import { useNetworks } from '../data/networks';
 import { useUser } from '../data/user';
@@ -9,6 +10,7 @@ import { ThirdPartyLicenses } from '@/components/third-party-licenses';
 import { type SettingsGroup, type SettingsSection, SettingsLayout } from '@/components/settings/settings-layout';
 import { PRIVACY_POLICY, TERMS_OF_SERVICE } from '@/lib/legal-documents';
 import { clearAppStorage } from '@/lib/local-storage';
+import { getErrorMessage } from '@/lib/utils';
 import { toast } from 'sonner';
 import SettingsAppearanceSection from './settings/settings-appearance-section';
 import SettingsBehaviorSection from './settings/settings-behavior-section';
@@ -24,6 +26,12 @@ const SETTINGS_GROUPS: SettingsGroup[] = [
 	{ id: 'servers', title: 'Servers' },
 	{ id: 'data', title: 'Data' },
 	{ id: 'legal', title: 'Legal' },
+];
+
+/** What "Clear all data" removes outside the webview. Both are safe to run again. */
+const BACKEND_DATA = [
+	{ command: 'disconnect_playit_account', label: 'the playit.gg account key' },
+	{ command: 'clear_server_statistics', label: 'server statistics' },
 ];
 
 const Settings: React.FC = () => {
@@ -50,17 +58,33 @@ const Settings: React.FC = () => {
 		.filter((server) => !isStoppedStatus(server.status) && server.status !== 'sleeping')
 		.map((server) => server.name);
 
-	const handleClearAllData = () => {
+	const handleClearAllData = async () => {
 		if (hasRunningServers) {
 			toast.error('Stop every server before clearing all data.');
 			return;
 		}
+		// Everything here runs before the first await, so no server can start in between and then be
+		// dropped from the list while running.
 		// Storage first: the resets below then persist their defaults.
 		clearAppStorage();
 		resetServers();
 		for (const network of networks) removeNetwork(network.id);
 		resetUser();
 		setTheme('dark');
+
+		const results = await Promise.allSettled(BACKEND_DATA.map(({ command }) => invoke(command)));
+		const failures = results.flatMap((result, index) =>
+			result.status === 'rejected'
+				? [`${BACKEND_DATA[index].label} (${getErrorMessage(result.reason, 'unknown error')})`]
+				: [],
+		);
+		if (failures.length > 0) {
+			toast.error('Some data was not cleared', {
+				description: `Not cleared: ${failures.join(' and ')}. Everything else was cleared. Use Clear all data again to retry.`,
+				duration: Infinity,
+			});
+			return;
+		}
 		toast.success('All data has been cleared!');
 	};
 
@@ -162,7 +186,7 @@ const Settings: React.FC = () => {
 			group: 'data',
 			title: 'Data & storage',
 			description: 'Where your servers live, where exports go, and the data mserve stores and sends.',
-			keywords: ['data', 'storage', 'privacy', 'root', 'path', 'folder', 'directory', 'export', 'downloads', 'clear', 'reset', 'error', 'crash', 'report', 'sentry', 'public ip', 'address', 'ipify'],
+			keywords: ['data', 'storage', 'privacy', 'root', 'path', 'folder', 'directory', 'export', 'downloads', 'clear', 'reset', 'statistics', 'playit', 'error', 'crash', 'report', 'sentry', 'public ip', 'address', 'ipify'],
 			render: () => (
 				<SettingsDataSection onClearAllData={handleClearAllData} canClearAllData={!hasRunningServers} />
 			),

@@ -4,6 +4,7 @@ import { Dialog as DialogPrimitive } from 'radix-ui';
 
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { useNestedLayerGuard } from '@/components/ui/use-nested-layer-guard';
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
 	return <DialogPrimitive.Root data-slot='dialog' {...props} />;
@@ -37,60 +38,25 @@ const DialogOverlay = React.forwardRef<
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
-/**
- * True when a press landed while a modal menu or select (a higher Radix layer) was
- * open. That layer sets `pointer-events: none` on this content, so the press hits
- * the body and Radix would read it as a click outside the dialog once it completes.
- * Clicking away from an open dropdown should only close the dropdown.
- * Relies on Radix's inline `pointer-events` style on the layer; the tests catch a change.
- */
-function useNestedLayerPress(contentRef: React.RefObject<HTMLElement | null>) {
-	const pressedWhileNestedOpen = React.useRef(false);
-
-	React.useEffect(() => {
-		// Capture phase, so it runs before Radix's handlers and the dropdown's own dismissal.
-		const record = () => {
-			pressedWhileNestedOpen.current = contentRef.current?.style.pointerEvents === 'none';
-		};
-		document.addEventListener('pointerdown', record, true);
-		return () => document.removeEventListener('pointerdown', record, true);
-	}, [contentRef]);
-
-	return pressedWhileNestedOpen;
-}
-
 const DialogContent = React.forwardRef<
 	React.ElementRef<typeof DialogPrimitive.Content>,
 	React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
 		showCloseButton?: boolean;
 	}
 >(({ className, children, showCloseButton = true, onPointerDownOutside, ...props }, ref) => {
-	const contentRef = React.useRef<HTMLDivElement | null>(null);
-	const pressedWhileNestedOpen = useNestedLayerPress(contentRef);
-	const setRefs = React.useCallback(
-		(node: HTMLDivElement | null) => {
-			contentRef.current = node;
-			if (typeof ref === 'function') ref(node);
-			else if (ref) ref.current = node;
-		},
-		[ref],
-	);
+	const guard = useNestedLayerGuard(ref, onPointerDownOutside);
 
 	return (
 		<DialogPortal data-slot='dialog-portal'>
 			<DialogOverlay />
 			<DialogPrimitive.Content
-				ref={setRefs}
 				data-slot='dialog-content'
 				className={cn(
 					'bg-background data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border-2 p-6 shadow-lg duration-200 outline-none sm:max-w-lg',
 					className,
 				)}
 				{...props}
-				onPointerDownOutside={(event) => {
-					onPointerDownOutside?.(event);
-					if (pressedWhileNestedOpen.current) event.preventDefault();
-				}}>
+				{...guard}>
 				{children}
 				{showCloseButton && (
 					<DialogPrimitive.Close

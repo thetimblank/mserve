@@ -3,7 +3,7 @@
 use super::*;
 use crate::app::LifecycleState;
 use crate::app::commands::runtime::start_ports::{
-    find_next_available_port, is_port_claimed, resolve_start_port,
+    find_next_available_port, find_port_holders, is_port_claimed, resolve_start_port,
 };
 use crate::app::support::{ALL_INTERFACES, can_bind_port};
 
@@ -215,4 +215,33 @@ fn a_waking_server_can_be_moved_to_the_port_its_own_listener_holds() {
             != 25566),
         Ok(25566)
     );
+}
+
+#[test]
+fn a_start_notes_who_holds_the_servers_own_port() {
+    // BUG-074
+    let holder = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = holder.local_addr().unwrap().port();
+    let directory = tempfile::tempdir().unwrap();
+    let properties = directory.path().join("server.properties");
+    let find = || find_port_holders(directory.path(), "paper", ALL_INTERFACES, port);
+
+    fs::write(&properties, format!("server-port={port}\n")).unwrap();
+    assert!(find().unwrap().contains(&std::process::id()));
+
+    // Telemetry points somewhere else than the server's port: not its business.
+    let other = if port == 25565 { 25566 } else { 25565 };
+    fs::write(&properties, format!("server-port={other}\n")).unwrap();
+    assert_eq!(find(), None);
+
+    // Retried: a parallel test may grab the port in between.
+    drop(holder);
+    let free = (0..5).any(|_| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        fs::write(&properties, format!("server-port={port}\n")).unwrap();
+        find_port_holders(directory.path(), "paper", ALL_INTERFACES, port).is_none()
+    });
+    assert!(free);
 }

@@ -1,6 +1,15 @@
 /** Keeps raw source lines within the width the game shows. */
 
-import { motdCharAdvance, MOTD_LINE_PIXEL_BUDGET, MOTD_MAX_LINES, type MotdFormat } from '@/lib/motd-format';
+import {
+	applyMiniMessageTag,
+	createMiniMessageStack,
+	type MiniMessageFrame,
+	motdCharAdvance,
+	MOTD_LINE_PIXEL_BUDGET,
+	MOTD_MAX_LINES,
+	type MotdFormat,
+	MINI_MESSAGE_LINE_TAG,
+} from '@/lib/motd-format';
 import { SECTION_SIGN } from './serialize';
 
 // A legacy color/reset code clears active formatting; `§l` turns bold on. Track
@@ -47,10 +56,11 @@ const clampRawLegacyLine = (line: string, isFirstLine: boolean) => {
 	return output;
 };
 
-const clampRawMiniMessageLine = (line: string) => {
+// `stack` holds the open tags and is shared by both lines, as in the preview.
+const clampRawMiniMessageLine = (line: string, stack: MiniMessageFrame[]) => {
 	let output = '';
 	let used = 0;
-	let bold = false;
+	const isBold = () => Boolean(stack[stack.length - 1].style.bold);
 
 	for (let index = 0; index < line.length; index += 1) {
 		const char = line[index];
@@ -59,7 +69,7 @@ const clampRawMiniMessageLine = (line: string) => {
 			if (used >= MOTD_LINE_PIXEL_BUDGET) break;
 
 			output += `${char}${line[index + 1]}`;
-			used += motdCharAdvance(line[index + 1], bold);
+			used += motdCharAdvance(line[index + 1], isBold());
 			index += 1;
 			continue;
 		}
@@ -68,9 +78,8 @@ const clampRawMiniMessageLine = (line: string) => {
 			const closeIndex = line.indexOf('>', index + 1);
 			if (closeIndex !== -1) {
 				const token = line.slice(index, closeIndex + 1);
-				const tag = token.slice(1, -1).trim().toLowerCase();
-				if (tag === 'bold' || tag === 'b') bold = true;
-				else if (tag === '/bold' || tag === '/b' || tag === 'reset') bold = false;
+				if (MINI_MESSAGE_LINE_TAG.test(token)) used = 0;
+				else applyMiniMessageTag(stack, token.slice(1, -1).trim());
 				output += token;
 				index = closeIndex;
 				continue;
@@ -80,18 +89,20 @@ const clampRawMiniMessageLine = (line: string) => {
 		if (used >= MOTD_LINE_PIXEL_BUDGET) break;
 
 		output += char;
-		used += motdCharAdvance(char, bold);
+		used += motdCharAdvance(char, isBold());
 	}
 
 	return output;
 };
 
-export const clampRawSourceValue = (value: string, format: MotdFormat) =>
-	value
+export const clampRawSourceValue = (value: string, format: MotdFormat) => {
+	const stack = createMiniMessageStack();
+	return value
 		.replace(/\r\n?/g, '\n')
 		.split('\n')
 		.slice(0, MOTD_MAX_LINES)
 		.map((line, index) =>
-			format === 'legacy' ? clampRawLegacyLine(line, index === 0) : clampRawMiniMessageLine(line),
+			format === 'legacy' ? clampRawLegacyLine(line, index === 0) : clampRawMiniMessageLine(line, stack),
 		)
 		.join('\n');
+};

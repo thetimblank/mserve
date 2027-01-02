@@ -78,7 +78,7 @@ src/app/
 │   ├── loader_install.rs install_loader_server: runs the Forge installer into a new
 │   │                     server's directory (+ the installer/fresh-directory helpers
 │   │                     modpack.rs shares)
-│   ├── telemetry.rs      get_server_telemetry_history
+│   ├── telemetry.rs      get_server_telemetry_history, clear_server_statistics
 │   ├── toybox.rs         get/set_server_toybox: the Toybox data (pins) in .mserve-toybox.json;
 │   │                     get/set_server_toybox_schedules (announcements, timers, schedules,
 │   │                     custom buttons),

@@ -514,3 +514,26 @@ describe('useServerRuntime — stopping a server that is still starting (BUG-085
 		await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('start_server', expect.anything()));
 	});
 });
+
+describe('useServerRuntime — a Force Kill that fails (BUG-102)', () => {
+	it.each([
+		['running-external', 'online'],
+		['offline', 'offline'],
+	])('shows what the backend reports: %s', async (state, status) => {
+		mockInvoke('force_kill_server', () => Promise.reject('Access is denied.'));
+		mockInvoke('get_server_runtime', () => ({ state, stderrTail: [], sample: null }));
+		mockInvoke('scan_server_contents', () => ({ plugins: [], worlds: [], datapacks: [], backups: [] }));
+		const { result, spies } = renderRuntime(makeServer({ status: 'online' }));
+		await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('get_server_runtime', expect.anything()));
+		spies.setServerStatus.mockClear();
+
+		await act(async () => {
+			await result.current.handleForceKill();
+		});
+
+		expect(spies.setServerStatus.mock.calls).toEqual([
+			['srv-1', 'closing'],
+			['srv-1', status],
+		]);
+	});
+});

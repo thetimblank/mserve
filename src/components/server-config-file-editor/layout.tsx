@@ -87,5 +87,13 @@ export const LoadingFileContents = () => (
 	</div>
 );
 
+/**
+ * Why the last change was not saved. It sticks to the bottom of the scroll area,
+ * so it shows while a field far above it is being edited.
+ */
 export const EditorError = ({ message }: { message: string | null }) =>
-	message ? <p className='text-sm text-destructive'>{message}</p> : null;
+	message ? (
+		<p className='sticky bottom-4 z-10 rounded-md border-2 border-destructive bg-background p-3 text-sm font-medium text-destructive'>
+			{message}
+		</p>
+	) : null;

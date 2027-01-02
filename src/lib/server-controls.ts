@@ -87,11 +87,8 @@ export const stopServer = async (context: ServerControlContext): Promise<boolean
 	}
 };
 
-export const forceKillServer = async ({
-	server,
-	setServerStatus,
-	updateServerStats,
-}: ServerControlContext): Promise<boolean> => {
+export const forceKillServer = async (context: ServerControlContext): Promise<boolean> => {
+	const { server, setServerStatus, updateServerStats } = context;
 	cancelBootRecovery(server.id);
 	setServerStatus(server.id, 'closing');
 	try {
@@ -100,9 +97,8 @@ export const forceKillServer = async ({
 		updateServerStats(server.id, offlineServerStats());
 		return true;
 	} catch (err) {
-		setServerStatus(server.id, 'offline');
-		updateServerStats(server.id, offlineServerStats());
 		toast.error(getErrorMessage(err, 'Failed to force kill server process.'));
+		await refreshStatus(context);
 		return false;
 	}
 };

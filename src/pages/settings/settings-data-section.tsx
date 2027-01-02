@@ -259,7 +259,7 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 				title='Clear all data'
 				description={
 					canClearAllData
-						? 'Remove every server and network from mserve and restore all settings to their defaults. Error reports and the public IP lookup stay off if you turned them off. Server files on disk are not deleted.'
+						? 'Remove every server and network from mserve, disconnect playit.gg, delete all server statistics and restore all settings to their defaults. Error reports and the public IP lookup stay off if you turned them off. Server folders, backups and downloaded Java versions are not deleted.'
 						: 'Stop every server before clearing all data.'
 				}
 				control={
@@ -275,7 +275,9 @@ const SettingsDataSection: React.FC<SettingsDataSectionProps> = ({ onClearAllDat
 								<AlertDialogTitle>Are you sure?</AlertDialogTitle>
 								<AlertDialogDescription>
 									This removes every server and network from mserve and restores all settings to their
-									defaults. Server files on disk are not deleted.
+									defaults. It also disconnects playit.gg and deletes the statistics of every server, so
+									their charts start empty. Your account and tunnels on the playit.gg website stay.
+									Server folders, backups and downloaded Java versions are not deleted.
 								</AlertDialogDescription>
 							</AlertDialogHeader>
 							<AlertDialogFooter>
