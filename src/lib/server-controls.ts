@@ -9,6 +9,7 @@
  * {@link waitForServerStopped} to sequence on the real outcome.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 
 import type { Server, ServerStatus } from '@/data/servers';
@@ -18,7 +19,7 @@ import type { ServerRuntimeSnapshot } from '@/pages/server/server-types';
 import { getErrorMessage } from './utils';
 
 export type ServerControlContext = {
-	server: Pick<Server, 'id' | 'directory' | 'provider'>;
+	server: Pick<Server, 'id' | 'directory' | 'provider' | 'status'>;
 	/** The already-resolved java executable path (from useServerJavaResolver). */
 	javaExecutable?: string;
 	setServerStatus: (id: string, status: ServerStatus) => void;
@@ -32,25 +33,42 @@ export const getServerRuntimeState = (directory: string) =>
 	invoke<ServerRuntimeSnapshot>('get_server_runtime', { directory }).then((runtime) => runtime.state);
 
 /** What to show after a refused command: what the backend says, or `fallback` if it can't say. */
-export const getStatusAfterFailure = (directory: string, fallback: ServerStatus) =>
+export const getStatusAfterFailure = <T>(directory: string, fallback: T) =>
 	getServerRuntimeState(directory).then(mapRuntimeStateToStatus, () => fallback);
 
-/** After a failed command, show whatever the backend says the server is doing. */
-const refreshStatus = async ({ server, setServerStatus, updateServerStats }: ServerControlContext) => {
-	const status = await getStatusAfterFailure(server.directory, 'offline');
-	setServerStatus(server.id, status);
-	if (status === 'offline' || status === 'crashed') updateServerStats(server.id, offlineServerStats());
+/** Counts a server's runtime events from now until `stop`. */
+const watchRuntimeState = async (directory: string) => {
+	let count = 0;
+	const stop = await listen<{ directory: string }>('server-runtime-state', (event) => {
+		if (event.payload.directory === directory) count += 1;
+	}).catch(() => () => {});
+	return { count: () => count, stop };
 };
 
-export const startServer = async ({
-	server,
-	javaExecutable,
-	setServerStatus,
-	updateServerStats,
-}: ServerControlContext): Promise<boolean> => {
+type RuntimeWatch = Awaited<ReturnType<typeof watchRuntimeState>>;
+
+/** After a failed command, show whatever the backend says the server is doing. */
+const refreshStatus = async (
+	{ server, setServerStatus, updateServerStats }: ServerControlContext,
+	events: RuntimeWatch,
+) => {
+	const seen = events.count();
+	// With an event since the command, the status from before it is out of date.
+	const status = await getStatusAfterFailure(server.directory, seen ? null : server.status);
+	// An event that arrived meanwhile is newer than this answer, and already shown.
+	if (status === null || events.count() !== seen) return;
+	setServerStatus(server.id, status);
+	if (status !== 'online' && status !== 'starting' && status !== 'closing') {
+		updateServerStats(server.id, offlineServerStats());
+	}
+};
+
+export const startServer = async (context: ServerControlContext): Promise<boolean> => {
+	const { server, javaExecutable, setServerStatus, updateServerStats } = context;
 	cancelBootRecovery(server.id);
 	setServerStatus(server.id, 'starting');
 	updateServerStats(server.id, startingServerStats());
+	const events = await watchRuntimeState(server.directory);
 	try {
 		await invoke('start_server', {
 			directory: server.directory,
@@ -61,10 +79,11 @@ export const startServer = async ({
 		// reports ready, or to `crashed`/`offline` if it never comes up.
 		return true;
 	} catch (err) {
-		setServerStatus(server.id, 'offline');
-		updateServerStats(server.id, offlineServerStats());
 		toast.error(getErrorMessage(err, 'Failed to start server.'));
+		await refreshStatus(context, events);
 		return false;
+	} finally {
+		events.stop();
 	}
 };
 
@@ -80,13 +99,16 @@ export const stopServer = async (context: ServerControlContext): Promise<boolean
 		return true;
 	}
 	context.setServerStatus(context.server.id, 'closing');
+	const events = await watchRuntimeState(context.server.directory);
 	try {
 		await invoke('stop_server', { directory: context.server.directory });
 		return true;
 	} catch (err) {
 		toast.error(getErrorMessage(err, 'Failed to stop server.'));
-		await refreshStatus(context);
+		await refreshStatus(context, events);
 		return false;
+	} finally {
+		events.stop();
 	}
 };
 
@@ -94,6 +116,7 @@ export const forceKillServer = async (context: ServerControlContext): Promise<bo
 	const { server, setServerStatus, updateServerStats } = context;
 	cancelBootRecovery(server.id);
 	setServerStatus(server.id, 'closing');
+	const events = await watchRuntimeState(server.directory);
 	try {
 		await invoke('force_kill_server', { directory: server.directory });
 		setServerStatus(server.id, 'offline');
@@ -101,8 +124,10 @@ export const forceKillServer = async (context: ServerControlContext): Promise<bo
 		return true;
 	} catch (err) {
 		toast.error(getErrorMessage(err, 'Failed to force kill server process.'));
-		await refreshStatus(context);
+		await refreshStatus(context, events);
 		return false;
+	} finally {
+		events.stop();
 	}
 };
 
@@ -113,15 +138,19 @@ export const forceKillServer = async (context: ServerControlContext): Promise<bo
  * if the server couldn't be spawned into sleep mode) corrects it once the process
  * actually exits.
  */
-export const sleepServer = async ({ server, setServerStatus }: ServerControlContext): Promise<boolean> => {
+export const sleepServer = async (context: ServerControlContext): Promise<boolean> => {
+	const { server, setServerStatus } = context;
 	setServerStatus(server.id, 'closing');
+	const events = await watchRuntimeState(server.directory);
 	try {
 		await invoke('sleep_server', { directory: server.directory });
 		return true;
 	} catch (err) {
-		setServerStatus(server.id, 'online');
 		toast.error(getErrorMessage(err, 'Failed to put server to sleep.'));
+		await refreshStatus(context, events);
 		return false;
+	} finally {
+		events.stop();
 	}
 };
 
@@ -129,6 +158,7 @@ export const restartServer = async (context: ServerControlContext): Promise<bool
 	const { server, javaExecutable, setServerStatus } = context;
 	cancelBootRecovery(server.id);
 	setServerStatus(server.id, 'closing');
+	const events = await watchRuntimeState(server.directory);
 	try {
 		// The backend stops, waits for exit, then starts again; authoritative state
 		// transitions arrive via the `server-runtime-state` event.
@@ -136,8 +166,10 @@ export const restartServer = async (context: ServerControlContext): Promise<bool
 		return true;
 	} catch (err) {
 		toast.error(getErrorMessage(err, 'Failed to restart server.'));
-		await refreshStatus(context);
+		await refreshStatus(context, events);
 		return false;
+	} finally {
+		events.stop();
 	}
 };
 

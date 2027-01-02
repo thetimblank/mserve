@@ -209,11 +209,7 @@ describe('useServerRuntime — event-driven lifecycle', () => {
 
 		// The jar rejects the flag, then dies without ever coming online.
 		await act(async () => {
-			emitTauriEvent('server-output', {
-				directory: DIR,
-				stream: 'stderr',
-				line: 'Unrecognized option: --nogui',
-			});
+			emitTauriEvent('server-output', { directory: DIR, stream: 'stderr', line: 'Unrecognized option: --nogui' });
 			emitTauriEvent('server-runtime-state', {
 				directory: DIR,
 				state: 'crashed',
@@ -257,11 +253,7 @@ describe('useServerRuntime — event-driven lifecycle', () => {
 		invokeMock.mockClear();
 
 		await act(async () => {
-			emitTauriEvent('server-output', {
-				directory: DIR,
-				stream: 'stderr',
-				line: 'Unrecognized option: --nogui',
-			});
+			emitTauriEvent('server-output', { directory: DIR, stream: 'stderr', line: 'Unrecognized option: --nogui' });
 			emitTauriEvent('server-runtime-state', {
 				directory: DIR,
 				state: 'crashed',
@@ -291,11 +283,7 @@ describe('useServerRuntime — event-driven lifecycle', () => {
 		invokeMock.mockClear();
 
 		await act(async () => {
-			emitTauriEvent('server-output', {
-				directory: DIR,
-				stream: 'stderr',
-				line: 'Unrecognized option: --nogui',
-			});
+			emitTauriEvent('server-output', { directory: DIR, stream: 'stderr', line: 'Unrecognized option: --nogui' });
 			emitTauriEvent('server-runtime-state', {
 				directory: DIR,
 				state: 'online',
@@ -658,5 +646,60 @@ describe('useServerRuntime — a Stop or Restart that is refused (BUG-128)', () 
 			['srv-1', 'closing'],
 			['srv-1', 'online'],
 		]);
+	});
+});
+
+describe('useServerRuntime — a refused Sleep or failed Start (BUG-139)', () => {
+	const snapshot = (state: string) => ({ state, stderrTail: [], sample: null });
+
+	const renderOnline = async () => {
+		mockInvoke('get_server_runtime', () => snapshot('running-external'));
+		mockInvoke('scan_server_contents', () => ({
+			plugins: [],
+			worlds: [],
+			datapacks: [],
+			backups: [],
+		}));
+		const view = renderRuntime(makeServer({ status: 'online' }));
+		await waitFor(() => expect(view.spies.setServerStatus).toHaveBeenCalledWith('srv-1', 'online'));
+		view.spies.setServerStatus.mockClear();
+		return view;
+	};
+
+	it('shows a server that is not running as offline after Sleep', async () => {
+		mockInvoke('sleep_server', () => Promise.reject('Server is not running.'));
+		const { result, spies } = await renderOnline();
+		mockInvoke('get_server_runtime', () => snapshot('offline'));
+
+		await act(async () => {
+			await result.current.handleSleep();
+		});
+
+		expect(spies.setServerStatus).toHaveBeenLastCalledWith('srv-1', 'offline');
+	});
+
+	it.each([
+		['handleStop', 'stop_server'],
+		['handleSleep', 'sleep_server'],
+	] as const)('%s does not guess over an event that arrived while failing', async (action, command) => {
+		const { result, spies } = await renderOnline();
+		mockInvoke(command, () => {
+			emitTauriEvent('server-runtime-state', {
+				directory: DIR,
+				state: 'sleeping',
+				pid: null,
+				startedAt: null,
+				exitCode: null,
+				stderrTail: [],
+			});
+			return Promise.reject('Refused.');
+		});
+		mockInvoke('get_server_runtime', () => Promise.reject('Runtime lock failed.'));
+
+		await act(async () => {
+			await result.current[action]();
+		});
+
+		expect(spies.setServerStatus).toHaveBeenLastCalledWith('srv-1', 'sleeping');
 	});
 });

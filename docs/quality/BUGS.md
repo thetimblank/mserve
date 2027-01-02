@@ -1107,13 +1107,13 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Suggested test: an overfull line before `<newline>` is cut, and the text after the tag stays.
 - Status: fixed in fix/motd-newline-vmoptions-gc. Only the text that doesn't fit is left out (tests: the "a full MiniMessage line (BUG-138)" block in source-clamp.test.ts).
 
-## BUG-139 [low] [likely] A failed Start from a card shows offline, and a failed Sleep shows online
+## BUG-139 [low] [confirmed] A failed Start from a card shows offline, and a failed Sleep shows online
 - Where: src/lib/server-controls.ts (startServer, sleepServer), src/pages/server/hooks/use-server-runtime-actions.ts (handleSleep)
 - What happens: the same fault as BUG-128. A sleeping server whose start fails shows as offline, and "Server is not running" on Sleep shows as online.
 - Trigger: start a sleeping server from its card with a Java that can't be used.
-- How to confirm: not run. Found by reading while fixing BUG-128, whose fix has `getStatusAfterFailure` for this.
+- How to confirm: reproduced with tests that fail `start_server` and `sleep_server` and report another state: the card showed `offline` for a sleeping server and the page `online` for a stopped one. Card Stop, Restart and Force Kill also guessed `offline` when the status request failed. Found by reading while fixing BUG-128.
 - Suggested test: both show the status the backend reports.
-- Status: open
+- Status: fixed in fix/card-action-status (`a refused card action (BUG-139)` in server-controls.test.ts, `a refused Sleep or failed Start (BUG-139)` in use-server-runtime.test.tsx)
 
 ## BUG-140 [low] [likely] An interrupted world export leaves a cut-off zip under its final name
 - Where: src-tauri/src/app/commands/items/world_export.rs (write_world_zip)
