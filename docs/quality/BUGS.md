@@ -1059,7 +1059,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: type 9 as an op's level.
 - How to confirm: follows from the code; not run. Found while fixing BUG-078.
 - Suggested test: a level outside 0 to 4 is refused with a message naming the player.
-- Status: open
+- Status: fixed in fix/ops-levels-motd-width. A level outside 0 to 4 that was already in the file doesn't block other edits (tests: the "ops.json levels (BUG-133)" block in json-array-editor.test.tsx).
 
 ## BUG-134 [low] [likely] The message editor miscounts an escaped color code and an escaped `<newline>`
 - Where: src/components/motd-editor/source-clamp.ts (clampRawLegacyLine), src/lib/motd-preview.ts
@@ -1067,7 +1067,7 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Trigger: type `\u00A7a` before a long line in source view.
 - How to confirm: not run. Found by reading while fixing BUG-098 and BUG-100.
 - Suggested test: `\u00A7a` takes no width in the length limit.
-- Status: open
+- Status: fixed in fix/ops-levels-motd-width. The length limit already handled an escaped `<newline>`; the preview and alignment didn't (tests: "legacy source length limit with typed escapes (BUG-134)", "escaped MiniMessage line tags (BUG-134)").
 
 ## BUG-135 [low] [likely] On Linux, a refused kill is reported as a success
 - Where: src-tauri/src/app/support/process.rs (kill_process_tree)
