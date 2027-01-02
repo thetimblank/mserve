@@ -63,3 +63,29 @@ describe('MiniMessage source length limit with escaped line tags', () => {
 		);
 	});
 });
+
+describe('a full MiniMessage line (BUG-138)', () => {
+	const full = 'x'.repeat(44);
+	const clamp = (value: string) => clampRawSourceValue(value, 'minimessage');
+
+	it.each(['<newline>', '<br>'])('loses only what does not fit before %s, not the line after it', (tag) => {
+		expect(clamp(`${full}${tag}World`)).toBe(`${full}${tag}World`);
+		expect(clamp(`${full}y${tag}World`)).toBe(`${full}${tag}World`);
+	});
+
+	it.each(['<', '<bold'])('keeps the next line while the tag %s is being typed before it', (typed) => {
+		expect(clamp(`${full}${typed}<newline>World`)).toBe(`${full}${typed}<newline>World`);
+	});
+
+	it('keeps the tags after the cut, so the text after them looks the same', () => {
+		expect(clamp(`<bold>${long}</bold><newline>${long}`)).toBe(
+			`<bold>${'x'.repeat(38)}</bold><newline>${full}`,
+		);
+	});
+
+	it('counts both characters of a backslash that escapes nothing', () => {
+		expect(clamp(`\\a${long}`)).toBe(`\\a${'x'.repeat(42)}`);
+		expect(clamp(`\\<${long}`)).toBe(`\\<${'x'.repeat(43)}`);
+		expect(clamp(`\\\\${long}`)).toBe(`\\\\${'x'.repeat(43)}`);
+	});
+});
