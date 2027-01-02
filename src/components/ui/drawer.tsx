@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Drawer as DrawerPrimitive } from 'vaul';
 
 import { cn } from '@/lib/utils';
+import { useNestedLayerGuard } from '@/components/ui/use-nested-layer-guard';
 
 function Drawer({ ...props }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
 	return <DrawerPrimitive.Root data-slot='drawer' {...props} />;
@@ -19,24 +20,31 @@ function DrawerClose({ ...props }: React.ComponentProps<typeof DrawerPrimitive.C
 	return <DrawerPrimitive.Close data-slot='drawer-close' {...props} />;
 }
 
-function DrawerOverlay({ className, ...props }: React.ComponentProps<typeof DrawerPrimitive.Overlay>) {
-	return (
-		<DrawerPrimitive.Overlay
-			data-slot='drawer-overlay'
-			className={cn(
-				'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-black/50',
-				className,
-			)}
-			{...props}
-		/>
-	);
-}
+const DrawerOverlay = React.forwardRef<
+	React.ElementRef<typeof DrawerPrimitive.Overlay>,
+	React.ComponentPropsWithoutRef<typeof DrawerPrimitive.Overlay>
+>(({ className, ...props }, ref) => (
+	<DrawerPrimitive.Overlay
+		ref={ref}
+		data-slot='drawer-overlay'
+		className={cn(
+			'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-black/50',
+			className,
+		)}
+		{...props}
+	/>
+));
+DrawerOverlay.displayName = DrawerPrimitive.Overlay.displayName;
 
 function DrawerContent({
 	className,
 	children,
+	onPointerDownOutside,
 	...props
-}: React.ComponentProps<typeof DrawerPrimitive.Content>) {
+}: React.ComponentPropsWithoutRef<typeof DrawerPrimitive.Content>) {
+	// vaul wraps Radix Dialog and calls this from its own handler, which honours preventDefault.
+	const guard = useNestedLayerGuard(undefined, onPointerDownOutside);
+
 	return (
 		<DrawerPortal data-slot='drawer-portal'>
 			<DrawerOverlay />
@@ -50,7 +58,8 @@ function DrawerContent({
 					'data-[vaul-drawer-direction=left]:inset-y-0 data-[vaul-drawer-direction=left]:left-0 data-[vaul-drawer-direction=left]:w-3/4 data-[vaul-drawer-direction=left]:border-r-2 data-[vaul-drawer-direction=left]:sm:max-w-sm',
 					className,
 				)}
-				{...props}>
+				{...props}
+				{...guard}>
 				<div className='bg-muted mx-auto mt-4 hidden h-2 w-[100px] shrink-0 rounded-full group-data-[vaul-drawer-direction=bottom]/drawer-content:block' />
 				{children}
 			</DrawerPrimitive.Content>

@@ -55,6 +55,7 @@ updating, so write what a server owner notices, in plain words.
 - Importing a copy of a server folder adds it as its own server, and importing a folder you moved updates the listed one.
 - Imported Paper, Folia and Purpur servers are offered newer builds.
 - A server starts again after a newer Java download renamed the folder it used.
+- Clicking away from an open dropdown in the backup settings closes only the dropdown, not the whole panel.
 - A server no longer shows as online when another program is using its port, or as offline when Force Kill didn't work.
 - New proxies on older Velocity versions are checked on the port they really use.
 - Color codes, line length and alignment in the server list message editor match what players see.
