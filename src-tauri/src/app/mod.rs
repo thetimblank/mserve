@@ -6,6 +6,7 @@ pub mod e2e_support;
 mod provider_types;
 mod runtime_types;
 mod session_end;
+mod single_instance;
 mod support;
 mod update_rescue;
 mod window;
@@ -97,6 +98,9 @@ fn init_tracing() {
 
 pub fn run() {
     init_tracing();
+    let context = tauri::generate_context!();
+    // Before the builder: a second launch must not touch anything.
+    let instance = single_instance::claim_or_exit(&context.config().identifier);
     tauri::Builder::default()
         .manage(RuntimeState::default())
         .on_window_event(on_main_window_event)
@@ -111,7 +115,12 @@ pub fn run() {
                 )
                 .build(),
         )
-        .setup(setup_app)
+        .setup(move |app| {
+            setup_app(app)?;
+            let handle = app.handle().clone();
+            instance.on_later_launch(move || show_for_later_launch(&handle));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             forward_port_firewall,
             validate_path,
@@ -219,7 +228,7 @@ pub fn run() {
             stop_servers_for_update,
             resume_after_failed_update
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|_app_handle, event| {
             // When the main window is destroyed for background mode, the last

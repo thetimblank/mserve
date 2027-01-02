@@ -30,6 +30,7 @@ src/app/
 ├── provider_types.rs # provider versions, Java runtimes
 ├── runtime_types.rs  # LifecycleState, ServerRuntime, RuntimeState, telemetry + event payloads
 ├── window.rs         # main window, tray, close handling (app-close-requested, quit progress)
+├── single_instance.rs  # one mserve at a time: a second launch ends before any setup
 ├── session_end.rs    # Windows shutdown/sign-out and Linux SIGTERM start the quit
 │                     # (session_end/win.rs, unix.rs)
 ├── commands/         # #[tauri::command] IPC handlers — the frontend-facing API

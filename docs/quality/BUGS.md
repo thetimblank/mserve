@@ -1171,13 +1171,13 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Suggested test: a refused retry shows the status the backend reports.
 - Status: open
 
-## BUG-147 [medium] [likely] Two mserve windows can run at once and work on the same files
+## BUG-147 [medium] [confirmed] Two mserve windows can run at once and work on the same files
 - Where: src-tauri/src/app (no single-instance guard)
 - What happens: nothing stops a second mserve. Claims such as the backup slot and a Java download are kept per process, so the two don't see each other's.
 - Trigger: open mserve while it already runs, for example in the tray.
-- How to confirm: not run. There is no single-instance plugin or lock in the code. Found while checking BUG-145.
+- How to confirm: reproduced with a debug build under its own app identifier. Launched twice, 10 s apart: two processes stayed up, each with a visible MSERVE window. Found while checking BUG-145.
 - Suggested test: a second launch brings the first window forward and ends.
-- Status: open
+- Status: fixed in fix/single-instance (tests in src-tauri/src/app/single_instance.rs and single_instance/win.rs, chiefly `a_second_launch_is_turned_away_and_shows_the_first`, `of_launches_at_the_same_moment_one_starts` and `a_launch_takes_over_from_an_mserve_that_is_ending`). They cover the lock and the signal. Only run by hand on Windows: the real second launch ending, the window coming forward, during startup and from the tray, and a launch right after a force kill. Not run: one of the two as administrator, and the whole app on Linux.
 
 ## BUG-148 [low] [likely] Quitting mserve doesn't wait for a world export
 - Where: src-tauri/src/app/commands/runtime/quit.rs
