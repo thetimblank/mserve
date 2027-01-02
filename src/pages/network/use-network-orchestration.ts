@@ -21,6 +21,7 @@ import {
 	type ServerControlContext,
 } from '@/lib/server-controls';
 import type { ManagedNetwork } from '@/lib/network-schema';
+import { mapRuntimeStateToStatus } from '@/lib/server-telemetry';
 import { getErrorMessage } from '@/lib/utils';
 
 export type OrchestrationMode = 'sequential' | 'staged';
@@ -60,7 +61,9 @@ export const useNetworkOrchestration = (network: ManagedNetwork | null, servers:
 			if (!javaExecutable) {
 				throw new Error(`No Java runtime available for ${server.name}.`);
 			}
-			if (!(await startServer({ ...context(server), javaExecutable }))) {
+			// The live state, not the list's, is what a failed start falls back to.
+			const current = { ...server, status: mapRuntimeStateToStatus(state) };
+			if (!(await startServer({ ...context(current), javaExecutable }))) {
 				throw new Error(`${server.name} failed to start.`);
 			}
 		},
