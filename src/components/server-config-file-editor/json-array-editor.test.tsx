@@ -301,3 +301,46 @@ describe('banned-ips.json', () => {
 		expect(invokeMock).not.toHaveBeenCalledWith('resolve_player_profiles', expect.anything());
 	});
 });
+
+describe('ops.json levels (BUG-133)', () => {
+	const op = (level: number, bypassesPlayerLimit = false) => ({
+		uuid: NOTCH_UUID,
+		name: 'Notch',
+		level,
+		bypassesPlayerLimit,
+	});
+
+	it('refuses a level the game does not have, naming the player', async () => {
+		await renderEditor('ops.json', JSON.stringify([op(4)]));
+		const level = screen.getByRole('spinbutton', { name: /Level/ });
+		act(() => level.focus());
+		typeAndLeaveRow(level, '9');
+
+		expect(await screen.findByText('Level for Notch must be a whole number from 0 to 4.')).toBeInTheDocument();
+		expect(invokeMock).not.toHaveBeenCalledWith('write_managed_server_config_file', expect.anything());
+	});
+
+	it('keeps an untouched level from the file when something else in the row is edited', async () => {
+		await renderEditor('ops.json', JSON.stringify([op(9)]));
+		const written = captureSave();
+		fireEvent.click(screen.getByRole('checkbox', { name: /Bypasses the player limit/ }));
+		act(() => screen.getByRole('checkbox', { name: /Bypasses the player limit/ }).blur());
+
+		expect(await written()).toEqual([op(9, true)]);
+	});
+
+	it('numbers a row as shown when an empty row sits above it', async () => {
+		await renderEditor('ops.json', '[]');
+		fireEvent.click(screen.getByRole('button', { name: 'Add player' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Add player' }));
+		fireEvent.click(screen.getByRole('button', { name: 'Show details for row 2' }));
+		const uuid = screen.getByLabelText('UUID');
+		act(() => uuid.focus());
+		fireEvent.change(uuid, { target: { value: NOTCH_UUID } });
+		const level = screen.getByRole('spinbutton', { name: 'Level, row 2' });
+		act(() => level.focus());
+		typeAndLeaveRow(level, '9');
+
+		expect(await screen.findByText('Level for row 2 must be a whole number from 0 to 4.')).toBeInTheDocument();
+	});
+});

@@ -49,6 +49,7 @@ updating, so write what a server owner notices, in plain words.
 - The server.properties editor saves only the settings you change. Comments, order and anything the server changed in the meantime stay.
 - A server.properties saved as "UTF-8 with BOM", or with a space after the port, is read by Minecraft the way MSERVE shows it.
 - When a config change can't be saved, the reason stays in view. Clearing an operator's level or Velocity's bind address is refused instead of saved.
+- The ops.json editor accepts only the operator levels Minecraft has, 0 to 4.
 - Forge and NeoForge servers use the options in user_jvm_args.txt. The Memory setting still decides the memory.
 - The console says when something overrides the Memory setting, and a failed Forge or NeoForge install shows the real error.
 - Importing a copy of a server folder adds it as its own server, and importing a folder you moved updates the listed one.

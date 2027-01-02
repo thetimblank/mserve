@@ -22,6 +22,27 @@ import {
 /** `<newline>` and `<br>`, which also start a new line in a MiniMessage MOTD. */
 export const MINI_MESSAGE_LINE_TAG = /<\s*(?:newline|br)\s*>/i;
 
+// An escaped `\<` or `\\` (matched so it is skipped), or a line break (captured).
+const MINI_MESSAGE_LINE_BREAK = new RegExp(`\\\\[\\\\<]|(\n|${MINI_MESSAGE_LINE_TAG.source})`, 'gi');
+
+/**
+ * Splits MiniMessage text at its line breaks: real ones, `<newline>` and `<br>`.
+ * `\<newline>` is plain text, while in `\\<newline>` the backslash is the escaped one
+ * and the tag still breaks the line. The breaks are kept, at the odd positions.
+ */
+export const splitMiniMessageLines = (value: string) => {
+	const parts: string[] = [];
+	let start = 0;
+	for (const match of value.matchAll(MINI_MESSAGE_LINE_BREAK)) {
+		const lineBreak = match[1];
+		if (!lineBreak) continue;
+		parts.push(value.slice(start, match.index), lineBreak);
+		start = (match.index ?? 0) + lineBreak.length;
+	}
+	parts.push(value.slice(start));
+	return parts;
+};
+
 export type MiniMessageFrame = { kind: string; style: MotdPreviewStyle; effect?: MotdPreviewEffect };
 
 const getActiveEffect = (stack: MiniMessageFrame[]) => {
@@ -341,7 +362,9 @@ export const parseMotdPreviewLines = (value: string, format: MotdFormat): MotdPr
 	const normalized = format === 'legacy' ? decodeLegacyMotdText(value) : value;
 	const previewValue =
 		format === 'minimessage'
-			? normalized.replace(new RegExp(MINI_MESSAGE_LINE_TAG, 'gi'), '\n')
+			? splitMiniMessageLines(normalized)
+					.filter((_, index) => index % 2 === 0)
+					.join('\n')
 			: normalized;
 	const lines = clampMotdLines(previewValue).split('\n');
 

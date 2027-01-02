@@ -166,22 +166,37 @@ const BAN_FILES = new Set(['banned-players.json', 'banned-ips.json']);
 /** True for the files whose rows are players, added by name. */
 export const isPlayerListFile = (fileName: string) => UUID_KEYED_FILES.has(fileName.trim().toLowerCase());
 
+/** A permission level the game has: a whole number from 0 to 4. */
+const isOpLevel = (value: unknown) => {
+	const text = String(value ?? '').trim();
+	const level = Number(text);
+	return text !== '' && Number.isInteger(level) && level >= 0 && level <= 4;
+};
+
 /**
- * Throws when a row would be silently dropped by the server on load. `shouldCheck`
- * limits it to rows the user touched, so an old hand-written entry doesn't block saving.
- * Rows added by name get their UUID before this runs (see {@link findRowsNeedingProfiles}).
+ * Throws when a row would be silently dropped by the server on load, or an op has a
+ * level the game doesn't. `shouldCheck` limits it to what the user touched, so an
+ * old hand-written entry doesn't block saving. `rowNumber` is the row's number on
+ * screen. Rows added by name get their UUID before this runs
+ * (see {@link findRowsNeedingProfiles}).
  */
 export const validateJsonRecords = (
 	fileName: string,
 	records: JsonRecord[],
-	shouldCheck: (index: number) => boolean = () => true,
+	shouldCheck: (index: number, key: 'uuid' | 'level') => boolean = () => true,
+	rowNumber: (index: number) => number = (index) => index + 1,
 ) => {
 	if (!isPlayerListFile(fileName)) return;
+	const hasLevels = fileName.trim().toLowerCase() === 'ops.json';
 	records.forEach((record, index) => {
-		if (shouldCheck(index) && !UUID_PATTERN.test(String(record.uuid ?? '').trim())) {
+		if (shouldCheck(index, 'uuid') && !UUID_PATTERN.test(String(record.uuid ?? '').trim())) {
 			throw new Error(
-				`Row ${index + 1} has an invalid UUID; the server ignores entries without a valid one. Clear it to look the player up by name.`,
+				`Row ${rowNumber(index)} has an invalid UUID; the server ignores entries without a valid one. Clear it to look the player up by name.`,
 			);
+		}
+		if (hasLevels && record.level !== undefined && shouldCheck(index, 'level') && !isOpLevel(record.level)) {
+			const name = String(record.name ?? '').trim() || `row ${rowNumber(index)}`;
+			throw new Error(`Level for ${name} must be a whole number from 0 to 4.`);
 		}
 	});
 };
@@ -204,10 +219,7 @@ export const DEFAULT_BAN_REASON = 'Banned by an operator.';
 /** The server's `op-permission-level` (0–4) from server.properties text, else 4. */
 export const parseOpPermissionLevel = (propertiesContent: string | null | undefined) => {
 	const raw = propertiesContent ? parsePropertiesMap(propertiesContent).get('op-permission-level') : undefined;
-	const level = Number((raw ?? '').trim());
-	return Number.isInteger(level) && level >= 0 && level <= 4 && (raw ?? '').trim() !== ''
-		? level
-		: DEFAULT_OP_PERMISSION_LEVEL;
+	return isOpLevel(raw) ? Number(raw) : DEFAULT_OP_PERMISSION_LEVEL;
 };
 
 /** The values a new row starts with: ops get the server's op level, bans the vanilla ban fields. */
@@ -372,12 +384,16 @@ export const areJsonRowsEqual = (left: JsonRow[], right: JsonRow[]) => {
 	return true;
 };
 
-export const jsonRowsToRecords = (rows: JsonRow[], columns: JsonColumn[]) => {
+export const jsonRowsToRecords = (
+	rows: JsonRow[],
+	columns: JsonColumn[],
+	rowNumber: (index: number) => number = (index) => index + 1,
+) => {
 	const columnKeys = new Set(columns.map((column) => column.key));
 
 	return rows.map((row, index) => {
 		const record: JsonRecord = {};
-		const rowName = row.values.name?.trim() || `row ${index + 1}`;
+		const rowName = row.values.name?.trim() || `row ${rowNumber(index)}`;
 
 		for (const column of columns) {
 			record[column.key] = parseJsonCellValue(
