@@ -120,7 +120,8 @@ src/app/
     │                      run and relays to the server on a loopback port with a PROXY v2 header; holds a
     │                      join made while asleep until the server answers. wake_relay/ has connection.rs
     │                      (one client), server_files.rs (the server.properties + Paper proxy-protocol
-    │                      rewrite, its .mserve-wake-relay.json sidecar and the restore), yaml_keys.rs
+    │                      rewrite, its .mserve-wake-relay.json sidecar, the restore, and the user's values
+    │                      for anything that reads those files meanwhile), yaml_keys.rs
     │                      and runtime_glue.rs (hooks into the supervisor and sleep listener)
     ├── content_meta.rs    .mserve-content.json provenance sidecar for installed content
     ├── toybox.rs          .mserve-toybox.json sidecar (versioned, unknown keys kept on rewrite): the

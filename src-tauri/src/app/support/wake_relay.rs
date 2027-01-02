@@ -26,8 +26,8 @@ mod yaml_keys;
 
 pub(in crate::app) use runtime_glue::*;
 pub(in crate::app) use server_files::{
-    BACKEND_HOST, ProxyProtocolKey, plan_server_files, restore_server_files, rewrite_server_files,
-    user_values_in_copy, user_view_of_properties,
+    BACKEND_HOST, ProxyProtocolKey, plan_server_files, read_user_config_file, restore_server_files,
+    rewrite_server_files, user_values_in_copy, user_view_of_properties,
 };
 
 use super::ports::bind_listener;

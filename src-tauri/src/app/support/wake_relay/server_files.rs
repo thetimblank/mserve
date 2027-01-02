@@ -349,6 +349,19 @@ fn yaml_restore(text: &str, path: &[&str], original: Option<&str>) -> Option<Str
     set_scalar(text, path, original.unwrap_or("false")).ok()
 }
 
+/// The Paper configs a relayed run turned `proxy-protocol` on in, each with the
+/// path of its key.
+fn rewritten_yaml_keys(sidecar: &RelaySidecar) -> Vec<(&str, Vec<&str>)> {
+    let rewrite = &sidecar.proxy_protocol;
+    let path = rewrite.path.iter().map(String::as_str).collect();
+    let mut keys = vec![(rewrite.file.as_str(), path)];
+    // A Paper update since moved paper.yml's value into the global config.
+    if rewrite.file == LEGACY_PAPER_FILE {
+        keys.push((PAPER_GLOBAL_FILE, MODERN_KEY.path.to_vec()));
+    }
+    keys
+}
+
 /// Undoes the rewrite in the copies of the server's files under `target` (the
 /// server directory itself, or a backup of it).
 fn put_back_values(target: &Path, sidecar: &RelaySidecar) -> Result<(), String> {
@@ -364,26 +377,15 @@ fn put_back_values(target: &Path, sidecar: &RelaySidecar) -> Result<(), String> 
         }
     }
 
-    let path: Vec<&str> = sidecar
-        .proxy_protocol
-        .path
-        .iter()
-        .map(String::as_str)
-        .collect();
     let original = sidecar.proxy_protocol.original.as_deref();
-    let mut files = vec![(sidecar.proxy_protocol.file.clone(), path.clone())];
-    // A Paper update since moved paper.yml's value into the global config.
-    if sidecar.proxy_protocol.file == LEGACY_PAPER_FILE {
-        files.push((PAPER_GLOBAL_FILE.to_string(), MODERN_KEY.path.to_vec()));
-    }
-    for (file, key_path) in files {
-        let file_path = relative_path(target, &file);
-        let Some(text) = read_text(&file_path, &file)? else {
+    for (file, key_path) in rewritten_yaml_keys(sidecar) {
+        let file_path = relative_path(target, file);
+        let Some(text) = read_text(&file_path, file)? else {
             continue;
         };
         if let Some(updated) = yaml_restore(&text, &key_path, original) {
             replace_file(&file_path, updated.as_bytes())
-                .map_err(|err| file_write_error(&file, &err))?;
+                .map_err(|err| file_write_error(file, &err))?;
         }
     }
     Ok(())
@@ -407,6 +409,35 @@ pub(in crate::app) fn user_view_of_properties(directory: &Path, text: &str) -> S
         return text.to_string();
     };
     with_properties(text, &property_restores(text, &sidecar))
+}
+
+/// The config file `name` (relative to the server directory) as the user set it:
+/// during a relayed run, Paper's config has their `proxy-protocol` rather than
+/// the one mserve turned on. These are the exact bytes the end of the run puts
+/// back, so an edit made from them still matches the file then. With an
+/// unreadable sidecar, the file is returned as it is.
+pub(in crate::app) fn read_user_config_file(directory: &Path, name: &str) -> io::Result<Vec<u8>> {
+    let path = relative_path(directory, name);
+    if ![PAPER_GLOBAL_FILE, LEGACY_PAPER_FILE].contains(&name) {
+        return fs::read(path);
+    }
+    // Held for both reads: a run that ends in between would remove the sidecar
+    // and leave mserve's value looking like the user's.
+    let _guard = SIDECAR_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let bytes = fs::read(path)?;
+    let Ok(Some(sidecar)) = read_sidecar(directory) else {
+        return Ok(bytes);
+    };
+    let original = sidecar.proxy_protocol.original.as_deref();
+    let restored = std::str::from_utf8(&bytes).ok().and_then(|text| {
+        rewritten_yaml_keys(&sidecar)
+            .into_iter()
+            .find(|(file, _)| *file == name)
+            .and_then(|(_, path)| yaml_restore(text, &path, original))
+    });
+    Ok(restored.map_or(bytes, String::into_bytes))
 }
 
 #[cfg(test)]

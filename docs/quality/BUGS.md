@@ -1211,13 +1211,13 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Suggested test: a Quilt folder isn't labeled Vanilla.
 - Status: open
 
-## BUG-152 [medium] [likely] A network change during a seamless wake run can leave proxy-protocol on
+## BUG-152 [medium] [confirmed] A network change during a seamless wake run can leave proxy-protocol on
 - Where: src-tauri/src/app/commands/networks.rs (read_server_network_file), src-tauri/src/app/support/wake_relay/server_files.rs
 - What happens: during such a run, Paper's config on disk holds mserve's temporary `proxy-protocol: true`. A network change reads and stages that text, so the next start writes it as the user's own value, and players may not be able to join.
 - Trigger: add a running Paper server that uses seamless wake to a network.
-- How to confirm: not run. Found by reading while fixing BUG-136.
+- How to confirm: reproduced with tests on the unfixed code. After a relayed run, a staged network change and the next start, paper-global.yml and paper.yml had `proxy-protocol: true` where the user had `false` or nothing. Found by reading while fixing BUG-136.
 - Suggested test: the text read during a relayed run has the user's value.
-- Status: open
+- Status: fixed in fix/wake-relay-network-edit. Paper's config is read, staged and compared with the user's value, in the exact bytes the end of the run puts back (tests: `a_network_change_during_a_relayed_run_keeps_the_users_proxy_protocol`, `a_relayed_run_that_moved_paper_yml_keeps_the_users_proxy_protocol`, `undoing_a_network_change_during_a_relayed_run_leaves_nothing_staged`, `a_network_change_after_a_relayed_run_mserve_never_saw_end_keeps_no_backup`, `proxy_protocol_the_user_turned_on_stays_on`, `an_unreadable_relay_sidecar_leaves_the_text_as_it_is`).
 
 ## BUG-153 [low] [likely] A pending file that couldn't be applied later overwrites a newer save
 - Where: src-tauri/src/app/commands/settings/pending.rs (apply_pending_before_save), its callers in config_files.rs and networks.rs

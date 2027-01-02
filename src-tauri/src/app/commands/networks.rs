@@ -1,6 +1,7 @@
 use super::super::support::{
-    PendingFile, patch_mserve_json, read_optional_file, read_pending_settings, replace_file,
-    update_pending_settings, write_file_creating_dirs,
+    PendingFile, file_read_error, not_utf8_text_error, patch_mserve_json, read_optional_file,
+    read_pending_settings, read_user_config_file, replace_file, update_pending_settings,
+    write_file_creating_dirs,
 };
 use super::super::{Deserialize, RuntimeState, Serialize, ServerRuntime};
 use super::config_files::{
@@ -10,6 +11,7 @@ use super::{SettingsSaveOutcome, apply_pending_before_save, run_blocking};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::State;
@@ -153,25 +155,29 @@ pub(in crate::app) fn write_networks_config(
 }
 
 /// The file as it will be on the server's next start: a staged copy while one
-/// waits, else what is on disk.
+/// waits, else what is on disk (without what a seamless-wake run changed in it).
 #[tauri::command]
 pub(in crate::app) fn read_server_network_file(
     payload: ServerNetworkFileReadPayload,
 ) -> Result<ServerNetworkFileContent, String> {
-    let (file_path, relative) =
-        resolve_server_network_file_path(&payload.directory, &payload.relative)?;
+    let (_, relative) = resolve_server_network_file_path(&payload.directory, &payload.relative)?;
+    let directory = Path::new(payload.directory.trim());
 
     // An unreadable sidecar shows the file as it is; the next start reports it.
-    let staged = read_pending_settings(Path::new(payload.directory.trim()))
-        .ok()
-        .and_then(|pending| match pending.files.get(relative) {
+    let staged = read_pending_settings(directory).ok().and_then(|pending| {
+        match pending.files.get(relative) {
             Some(PendingFile::Text { content, .. }) => Some(content.clone()),
             _ => None,
-        });
+        }
+    });
     let is_staged = staged.is_some();
     let content = match staged {
         Some(content) => Some(content),
-        None => read_optional_file(&file_path)?,
+        None => match read_user_config_file(directory, relative) {
+            Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| not_utf8_text_error(relative))?),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+            Err(err) => return Err(file_read_error(relative, &err)),
+        },
     };
     Ok(ServerNetworkFileContent {
         relative: relative.to_string(),
@@ -307,7 +313,10 @@ pub(in crate::app) async fn set_server_network_port(
 mod tests {
     use super::*;
     use crate::app::commands::new_runtime;
-    use crate::app::support::{PENDING_SETTINGS_FILE, apply_pending_settings, server_key};
+    use crate::app::support::{
+        PENDING_SETTINGS_FILE, apply_pending_settings, plan_server_files, restore_server_files,
+        rewrite_server_files, server_key,
+    };
     use crate::app::{LifecycleState, RuntimeServerConfig};
 
     const PAPER_GLOBAL: &str = "config/paper-global.yml";
@@ -528,6 +537,227 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.path().join(format!("{PAPER_GLOBAL}.bak"))).unwrap(),
             "first: 1\n"
+        );
+    }
+
+    /// Starts a seamless-wake run of a Paper server with `text` in `relative`:
+    /// its file then has mserve's `proxy-protocol: true`, which this returns.
+    fn start_relayed_run(directory: &Path, relative: &str, text: &str) -> String {
+        let path = directory.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        let version = if relative == PAPER_GLOBAL {
+            "1.21.4"
+        } else {
+            "1.18.2"
+        };
+        let key = plan_server_files(directory, version, &[]).unwrap();
+        rewrite_server_files(directory, key, 25565, 51234).unwrap();
+        let rewritten = fs::read_to_string(&path).unwrap();
+        assert!(
+            rewritten.contains("proxy-protocol: true"),
+            "{relative}: {rewritten}"
+        );
+        rewritten
+    }
+
+    /// Plans a network change the way the Network tab does (from the text it
+    /// reads) and saves it. Returns the planned text.
+    fn turn_forwarding_on(directory: &Path, relative: &str, processes: &Processes) -> String {
+        let loaded = read(directory, relative).content.unwrap();
+        let planned = loaded.replace("enabled: false", "enabled: true");
+        assert_ne!(planned, loaded);
+        let saved = write_server_network_file_blocking(
+            ServerNetworkFileWritePayload {
+                directory: directory.to_string_lossy().to_string(),
+                relative: relative.to_string(),
+                content: planned.clone(),
+                loaded_content: Some(loaded),
+            },
+            processes,
+            None,
+        )
+        .unwrap();
+        assert_eq!(saved.warning, None);
+        planned
+    }
+
+    fn has_backup(directory: &Path, relative: &str) -> bool {
+        directory.join(format!("{relative}.bak")).exists()
+    }
+
+    #[test]
+    fn a_network_change_during_a_relayed_run_keeps_the_users_proxy_protocol() {
+        // BUG-152: the value before the run, and after the next start.
+        for (relative, before, after) in [
+            (
+                PAPER_GLOBAL,
+                "proxies:\n  proxy-protocol: false\n  velocity:\n    enabled: false\n",
+                "proxies:\n  proxy-protocol: false\n  velocity:\n    enabled: true\n",
+            ),
+            (
+                PAPER_GLOBAL,
+                "proxies:\r\n  proxy-protocol: 'false' # mine\r\n  velocity:\r\n    enabled: false\r\n",
+                "proxies:\r\n  proxy-protocol: false # mine\r\n  velocity:\r\n    enabled: true\r\n",
+            ),
+            // The key was missing, which means off.
+            (
+                PAPER_GLOBAL,
+                "proxies:\n  velocity:\n    enabled: false\n",
+                "proxies:\n  proxy-protocol: false\n  velocity:\n    enabled: true\n",
+            ),
+            (
+                "paper.yml",
+                "settings:\n  velocity-support:\n    enabled: false\n  proxy-protocol: false\n",
+                "settings:\n  velocity-support:\n    enabled: true\n  proxy-protocol: false\n",
+            ),
+            (
+                "paper.yml",
+                "settings:\n  velocity-support:\n    enabled: false\n",
+                "settings:\n  proxy-protocol: false\n  velocity-support:\n    enabled: true\n",
+            ),
+        ] {
+            let dir = server();
+            let running_file = start_relayed_run(dir.path(), relative, before);
+
+            let planned = turn_forwarding_on(dir.path(), relative, &online(dir.path()));
+
+            let view = read(dir.path(), relative);
+            assert!(view.staged);
+            assert_eq!(view.content.as_deref(), Some(planned.as_str()));
+            // The running server still needs its own file.
+            let path = dir.path().join(relative);
+            assert_eq!(fs::read_to_string(&path).unwrap(), running_file);
+
+            restore_server_files(dir.path()).unwrap();
+            let report = apply_pending_settings(dir.path());
+
+            assert_eq!(fs::read_to_string(&path).unwrap(), after, "{before}");
+            assert_eq!(report.notes, Vec::<String>::new(), "{before}");
+            assert_eq!(report.failures, Vec::<String>::new());
+            assert!(!has_backup(dir.path(), relative), "{before}");
+        }
+    }
+
+    #[test]
+    fn a_relayed_run_that_moved_paper_yml_keeps_the_users_proxy_protocol() {
+        // BUG-152: a Paper update copied mserve's value into the global config.
+        let dir = server();
+        start_relayed_run(
+            dir.path(),
+            "paper.yml",
+            "settings:\n  proxy-protocol: false\n",
+        );
+        let path = dir.path().join(PAPER_GLOBAL);
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "proxies:\n  proxy-protocol: true\n  velocity:\n    enabled: false\n",
+        )
+        .unwrap();
+
+        turn_forwarding_on(dir.path(), PAPER_GLOBAL, &online(dir.path()));
+        restore_server_files(dir.path()).unwrap();
+        let report = apply_pending_settings(dir.path());
+
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "proxies:\n  proxy-protocol: false\n  velocity:\n    enabled: true\n"
+        );
+        assert_eq!(report.notes, Vec::<String>::new());
+        assert!(!has_backup(dir.path(), PAPER_GLOBAL));
+    }
+
+    #[test]
+    fn undoing_a_network_change_during_a_relayed_run_leaves_nothing_staged() {
+        // BUG-152
+        let dir = server();
+        start_relayed_run(
+            dir.path(),
+            PAPER_GLOBAL,
+            "proxies:\n  proxy-protocol: false\n  velocity:\n    enabled: false\n",
+        );
+        let processes = online(dir.path());
+        let planned = turn_forwarding_on(dir.path(), PAPER_GLOBAL, &processes);
+
+        let undone = planned.replace("enabled: true", "enabled: false");
+        let saved = write(dir.path(), PAPER_GLOBAL, &undone, &processes).unwrap();
+
+        assert!(!saved.staged);
+        assert!(!dir.path().join(PENDING_SETTINGS_FILE).exists());
+        assert_eq!(
+            read(dir.path(), PAPER_GLOBAL).content.as_deref(),
+            Some("proxies:\n  proxy-protocol: false\n  velocity:\n    enabled: false\n")
+        );
+    }
+
+    #[test]
+    fn a_network_change_after_a_relayed_run_mserve_never_saw_end_keeps_no_backup() {
+        // BUG-152: the sidecar and its rewrite are still there, with a change
+        // staged during the run.
+        let before = "proxies:\n  velocity:\n    enabled: false\n    secret: ''\n";
+        let dir = server();
+        start_relayed_run(dir.path(), PAPER_GLOBAL, before);
+        let staged = turn_forwarding_on(dir.path(), PAPER_GLOBAL, &online(dir.path()));
+
+        let changed = staged.replace("secret: ''", "secret: abc");
+        let saved = write_planned(dir.path(), PAPER_GLOBAL, Some(&staged), &changed);
+        restore_server_files(dir.path()).unwrap();
+
+        assert_eq!(saved.warning, None);
+        assert!(!has_backup(dir.path(), PAPER_GLOBAL));
+        assert_eq!(
+            read(dir.path(), PAPER_GLOBAL).content.as_deref(),
+            Some(
+                "proxies:\n  proxy-protocol: false\n  velocity:\n    enabled: true\n    secret: abc\n"
+            )
+        );
+
+        // The same with nothing staged: the save compares with the file itself.
+        let dir = server();
+        start_relayed_run(dir.path(), PAPER_GLOBAL, before);
+        let planned = turn_forwarding_on(dir.path(), PAPER_GLOBAL, &Processes::default());
+        assert!(!has_backup(dir.path(), PAPER_GLOBAL));
+        assert!(planned.contains("proxy-protocol: false"), "{planned}");
+    }
+
+    #[test]
+    fn proxy_protocol_the_user_turned_on_stays_on() {
+        // BUG-152: such a server is never relayed, so nothing was rewritten.
+        let text = "proxies:\n  proxy-protocol: true\n  velocity:\n    enabled: false\n";
+        let dir = server();
+        let path = dir.path().join(PAPER_GLOBAL);
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        assert!(plan_server_files(dir.path(), "1.21.4", &[]).is_err());
+        assert_eq!(
+            read(dir.path(), PAPER_GLOBAL).content.as_deref(),
+            Some(text)
+        );
+
+        turn_forwarding_on(dir.path(), PAPER_GLOBAL, &online(dir.path()));
+        apply_pending_settings(dir.path());
+
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            text.replace("enabled: false", "enabled: true")
+        );
+        assert!(!has_backup(dir.path(), PAPER_GLOBAL));
+    }
+
+    #[test]
+    fn an_unreadable_relay_sidecar_leaves_the_text_as_it_is() {
+        let dir = server();
+        let rewritten = start_relayed_run(
+            dir.path(),
+            PAPER_GLOBAL,
+            "proxies:\n  proxy-protocol: false\n",
+        );
+        fs::write(dir.path().join(".mserve-wake-relay.json"), "{ cut off").unwrap();
+
+        assert_eq!(
+            read(dir.path(), PAPER_GLOBAL).content.as_deref(),
+            Some(rewritten.as_str())
         );
     }
 

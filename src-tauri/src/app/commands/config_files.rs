@@ -11,8 +11,8 @@ mod test_support;
 use super::super::support::{
     PlayerList, decode_properties, encode_properties_like_file, file_read_error, file_write_error,
     keep_managed_properties, keep_rcon_credentials, merge_edited_properties, not_utf8_text_error,
-    read_pending_settings, replace_file, server_key, update_pending_settings,
-    user_view_of_properties, with_properties,
+    read_pending_settings, read_user_config_file, replace_file, server_key,
+    update_pending_settings, user_view_of_properties, with_properties,
 };
 use super::super::{Deserialize, RuntimeState, Serialize, ServerRuntime};
 use super::{
@@ -264,7 +264,8 @@ pub(super) fn stage_text_file(
     content: String,
     loaded: Option<&str>,
 ) -> Result<ManagedConfigFileContent, String> {
-    let current = match fs::read(directory.join(file_name)) {
+    // Compared with what the caller was shown, not a seamless-wake run's version.
+    let current = match read_user_config_file(directory, file_name) {
         Ok(bytes) => Some(String::from_utf8(bytes).map_err(|_| not_utf8_text_error(file_name))?),
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => return Err(file_read_error(file_name, &err)),
