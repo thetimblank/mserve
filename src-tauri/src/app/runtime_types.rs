@@ -103,7 +103,8 @@ pub(super) struct TelemetrySample {
     /// Resident set size in bytes (for absolute graphs).
     pub(super) ram_bytes: Option<u64>,
     /// The max heap (`-Xmx`) this run started with, in GB: the live cap auto
-    /// RAM picked, or the fixed manual heap. Live only (not stored).
+    /// RAM picked, the fixed manual heap, or the size that overrides either
+    /// (an argfile, `_JAVA_OPTIONS`). Live only (not stored).
     pub(super) heap_max_gb: Option<f64>,
     /// Process CPU percent.
     pub(super) cpu_used: Option<f64>,

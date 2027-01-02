@@ -54,6 +54,7 @@ updating, so write what a server owner notices, in plain words.
 - The ops.json editor accepts only the operator levels Minecraft has, 0 to 4.
 - Forge and NeoForge servers use the options in user_jvm_args.txt. The Memory setting still decides the memory.
 - The console says when something overrides the Memory setting, and a failed Forge or NeoForge install shows the real error.
+- When something overrides the Memory setting, the RAM percentage uses the real limit, and Auto RAM doesn't learn from that run.
 - Importing a copy of a server folder adds it as its own server, and importing a folder you moved updates the listed one.
 - Imported Paper, Folia and Purpur servers are offered newer builds.
 - Imported Fabric servers keep their loader version, and a newer Fabric loader is offered as an update.

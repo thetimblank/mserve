@@ -3,7 +3,7 @@
 use crate::app::RuntimeServerConfig;
 use crate::app::support::{
     HeapSettings, OPTIONS_WITH_SEPARATE_VALUE, OptionSource, collector_family,
-    effective_jvm_options, read_user_argfile, selected_collectors,
+    effective_jvm_options, expand_vm_options_files, read_user_argfile, selected_collectors,
 };
 use std::fs;
 use std::path::Path;
@@ -248,31 +248,36 @@ fn is_overridden_memory_option(option: &str, heap_args: &[String]) -> bool {
     heap_size(&option).is_some_and(|size| !heap_args.iter().any(|arg| heap_size(arg) == Some(size)))
 }
 
-/// The console lines for heap sizes Java applies after mserve's own, so the
-/// server does not run with the Memory setting.
+/// The starting or largest heap size Java applies instead of mserve's own, with
+/// its bytes. `None` when the server runs with the Memory setting.
+fn memory_override<'a>(
+    options: &'a [(OptionSource, String)],
+    heap_args: &[String],
+    initial: bool,
+) -> Option<(&'a OptionSource, &'a str, u64)> {
+    let (source, option, size) = options.iter().rev().find_map(|(source, option)| {
+        let size = heap_size(option).filter(|size| size.0 == initial)?;
+        Some((source, option, size))
+    })?;
+    // The command line's heap sizes are mserve's own (typed ones are skipped).
+    let own = *source == OptionSource::CommandLine
+        || heap_args.iter().any(|arg| heap_size(arg) == Some(size));
+    (!own).then_some((source, option, size.1))
+}
+
+/// The console lines for heap sizes Java applies after mserve's own.
 fn describe_memory_overrides(
     options: &[(OptionSource, String)],
     heap_args: &[String],
 ) -> Vec<String> {
     let mut winners: Vec<(&OptionSource, Vec<String>)> = Vec::new();
     for initial in [false, true] {
-        let matches = |option: &str| heap_size(option).filter(|size| size.0 == initial);
-        let Some((source, option, size)) = options
-            .iter()
-            .rev()
-            .find_map(|(source, option)| Some((source, option, matches(option)?)))
-        else {
+        let Some((source, option, _)) = memory_override(options, heap_args, initial) else {
             continue;
         };
-        // The command line's heap sizes are mserve's own (typed ones are skipped).
-        if *source == OptionSource::CommandLine
-            || heap_args.iter().any(|arg| heap_size(arg) == Some(size))
-        {
-            continue;
-        }
         match winners.iter_mut().find(|(known, _)| *known == source) {
-            Some((_, found)) => found.push(option.clone()),
-            None => winners.push((source, vec![option.clone()])),
+            Some((_, found)) => found.push(option.to_string()),
+            None => winners.push((source, vec![option.to_string()])),
         }
     }
     winners
@@ -379,6 +384,9 @@ fn user_jvm_args(
 pub(super) struct StartArgs {
     pub(super) args: Vec<String>,
     pub(super) notes: Vec<String>,
+    /// The largest heap Java really uses, in GB, when an argfile or the
+    /// environment overrides the one in `HeapSettings`.
+    pub(super) overridden_max_gb: Option<f64>,
 }
 
 pub(super) fn resolve_server_start(
@@ -445,10 +453,16 @@ pub(super) fn start_args_with_env(
     }
     let heap_args = heap.jvm_args();
     let mut args = [before_heap, heap_args.clone(), launch_args].concat();
-    let options = effective_jvm_options(directory, &args, &env);
+    let options = expand_vm_options_files(directory, effective_jvm_options(directory, &args, &env));
     notes.extend(describe_memory_overrides(&options, &heap_args));
+    let overridden_max_gb = memory_override(&options, &heap_args, false)
+        .map(|(_, _, bytes)| bytes as f64 / (1u64 << 30) as f64);
     args.extend(server_flags);
-    StartArgs { args, notes }
+    StartArgs {
+        args,
+        notes,
+        overridden_max_gb,
+    }
 }
 
 pub(super) fn build_server_start_command(
