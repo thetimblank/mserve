@@ -87,7 +87,8 @@ fn auto_start_uses_g1(
         env.iter()
             .find(|(key, _)| *key == name)
             .map(|(_, value)| value.to_string())
-    });
+    })
+    .args;
     let g1 = args.contains(&"-XX:+UseG1GC".to_string());
     let periodic = args.contains(&"-XX:G1PeriodicGCInterval=60000".to_string());
     assert_eq!(g1, periodic, "{args:?}");
@@ -116,6 +117,23 @@ fn auto_heap_leaves_out_g1_when_the_forge_argfile_picks_another_collector() {
     let file = write_args_file(dir.path(), NEOFORGE, "21.1.77");
     fs::write(dir.path().join(file), "-XX:+UseZGC\ncpw.Launcher").unwrap();
     assert!(!auto_start_uses_g1(dir.path(), &[], Some("neoforge"), &[]));
+}
+
+#[test]
+fn auto_heap_follows_the_collector_in_user_jvm_args() {
+    // (BUG-095) The file is passed now, so auto RAM's G1 flags yield to it, and
+    // stay when the launch flags pick G1 over it.
+    let dir = tempfile::tempdir().unwrap();
+    write_args_file(dir.path(), NEOFORGE, "21.1.77");
+    fs::write(dir.path().join("user_jvm_args.txt"), "-XX:+UseZGC").unwrap();
+    let neoforge = Some("neoforge");
+    assert!(!auto_start_uses_g1(dir.path(), &[], neoforge, &[]));
+    assert!(auto_start_uses_g1(
+        dir.path(),
+        &["-XX:+UseG1GC"],
+        neoforge,
+        &[]
+    ));
 }
 
 #[test]

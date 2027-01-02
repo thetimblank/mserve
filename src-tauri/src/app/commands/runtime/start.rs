@@ -2,7 +2,7 @@
 
 use super::heap::{describe_auto_heap, read_auto_ram_inputs, resolve_heap};
 use super::launch_args::{
-    build_server_start_command, describe_ignored_heap_flags, resolve_server_start_args,
+    StartArgs, build_server_start_command, describe_ignored_heap_flags, resolve_server_start,
     split_config_flags,
 };
 use super::relay_start::{RelayStart, start_relay};
@@ -180,7 +180,7 @@ pub(in crate::app) fn start_server_internal(
             }
             None => forget_auto_run(&directory_path),
         }
-        let args = resolve_server_start_args(&directory_path, &config, &heap);
+        let StartArgs { args, notes } = resolve_server_start(&directory_path, &config, &heap);
         let command_str =
             build_server_start_command(&directory_path, &config, &java_executable, &heap);
         eprintln!("[Server] Executing: {command_str}");
@@ -188,6 +188,9 @@ pub(in crate::app) fn start_server_internal(
             emit_system_line(&app, &directory, describe_auto_heap(plan, &heap));
         }
         if let Some(line) = describe_ignored_heap_flags(&split_config_flags(&config).ignored_heap) {
+            emit_system_line(&app, &directory, line);
+        }
+        for line in notes {
             emit_system_line(&app, &directory, line);
         }
 

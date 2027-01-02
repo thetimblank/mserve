@@ -1,9 +1,15 @@
 //! Builds the Java command line: loader argfiles and the split of the extra flags.
 
 use crate::app::RuntimeServerConfig;
-use crate::app::support::{HeapSettings, effective_jvm_options};
+use crate::app::support::{
+    HeapSettings, OPTIONS_WITH_SEPARATE_VALUE, OptionSource, collector_family,
+    effective_jvm_options, read_user_argfile, selected_collectors,
+};
 use std::fs;
 use std::path::Path;
+
+/// Forge and NeoForge's installers create this for the user's own JVM options.
+const USER_JVM_ARGS: &str = "user_jvm_args.txt";
 
 /// Modern Forge/NeoForge servers are not launched with `-jar`; their installer
 /// generates a JVM `@argfile` under `libraries/` that wires up the module path.
@@ -88,22 +94,6 @@ fn compare_loader_versions(left: &str, right: &str) -> std::cmp::Ordering {
         .then_with(|| left.cmp(right))
 }
 
-/// JVM options that take their value as the next token (`--add-opens x=y`).
-const JVM_OPTIONS_WITH_SEPARATE_VALUE: &[&str] = &[
-    "--add-opens",
-    "--add-exports",
-    "--add-reads",
-    "--add-modules",
-    "--enable-native-access",
-    "--module-path",
-    "--upgrade-module-path",
-    "--patch-module",
-    "--limit-modules",
-    "-cp",
-    "-classpath",
-    "--class-path",
-];
-
 /// True for a flag the JVM reads (it must come before `-jar`). Everything else,
 /// like `--nogui` or Paper's `-o false`, is an argument for the server itself.
 /// Case matters: `-D`/`-X` are Java's, lowercase `-d`/`-x` are not. Java's
@@ -180,7 +170,7 @@ pub(super) fn split_custom_flags(flags: &[String]) -> SplitFlags {
             split.ignored_heap.push(flag.clone());
         } else if is_jvm_flag(flag) {
             split.jvm.push(flag.clone());
-            if JVM_OPTIONS_WITH_SEPARATE_VALUE.contains(&flag.as_str())
+            if OPTIONS_WITH_SEPARATE_VALUE.contains(&flag.as_str())
                 && let Some(value) = tokens.next()
             {
                 split.jvm.push(value.clone());
@@ -198,27 +188,208 @@ pub(super) fn split_config_flags(config: &RuntimeServerConfig) -> SplitFlags {
 
 /// The `system` console line for heap sizes left out of the extra flags.
 pub(super) fn describe_ignored_heap_flags(ignored: &[String]) -> Option<String> {
-    (!ignored.is_empty()).then(|| {
+    describe_skipped_memory(ignored, "the extra launch flags")
+}
+
+fn describe_skipped_memory(skipped: &[String], from: &str) -> Option<String> {
+    (!skipped.is_empty()).then(|| {
         format!(
-            "Skipped {} from the extra launch flags: memory is set by the server's Memory setting.",
-            ignored.join(" ")
+            "Skipped {} from {from}: memory is set by the server's Memory setting.",
+            skipped.join(" ")
         )
     })
 }
 
-/// Flags that pick a garbage collector other than G1. HotSpot refuses to start
-/// with two collectors, so auto RAM's G1 flags yield to one of these.
-fn selects_non_g1_collector(flag: &str) -> bool {
-    [
-        "-XX:+UseSerialGC",
-        "-XX:+UseParallelGC",
-        "-XX:+UseParallelOldGC",
-        "-XX:+UseConcMarkSweepGC",
-        "-XX:+UseZGC",
-        "-XX:+UseShenandoahGC",
-        "-XX:+UseEpsilonGC",
+/// A heap size option as (whether it is the starting size, its bytes).
+fn heap_size(option: &str) -> Option<(bool, u64)> {
+    let (initial, size) = [
+        ("-Xmx", false),
+        ("-XX:MaxHeapSize=", false),
+        ("-Xms", true),
+        ("-XX:InitialHeapSize=", true),
     ]
-    .contains(&flag)
+    .iter()
+    .find_map(|(prefix, initial)| Some((*initial, option.strip_prefix(prefix)?)))?;
+    let digits = size.trim_end_matches(|ch: char| ch.is_ascii_alphabetic());
+    let shift = match size[digits.len()..].to_ascii_lowercase().as_str() {
+        "" => 0,
+        "k" => 10,
+        "m" => 20,
+        "g" => 30,
+        "t" => 40,
+        _ => return None,
+    };
+    Some((
+        initial,
+        digits.parse::<u64>().ok()?.checked_mul(1 << shift)?,
+    ))
+}
+
+/// Whether a memory option read before mserve's `heap_args` ends up unused.
+fn is_overridden_memory_option(option: &str, heap_args: &[String]) -> bool {
+    // Percentages only apply when no heap size is given.
+    const SIZED_BY_MACHINE: &[&str] = &[
+        "-XX:MaxRAM=",
+        "-XX:MaxRAMPercentage=",
+        "-XX:MinRAMPercentage=",
+        "-XX:InitialRAMPercentage=",
+        "-XX:MaxRAMFraction=",
+        "-XX:MinRAMFraction=",
+        "-XX:InitialRAMFraction=",
+    ];
+    if SIZED_BY_MACHINE
+        .iter()
+        .any(|prefix| option.starts_with(prefix))
+    {
+        return true;
+    }
+    // `-Xms` sets the smallest heap as well as the starting one.
+    let option = option.replacen("-XX:MinHeapSize=", "-Xms", 1);
+    heap_size(&option).is_some_and(|size| !heap_args.iter().any(|arg| heap_size(arg) == Some(size)))
+}
+
+/// The console lines for heap sizes Java applies after mserve's own, so the
+/// server does not run with the Memory setting.
+fn describe_memory_overrides(
+    options: &[(OptionSource, String)],
+    heap_args: &[String],
+) -> Vec<String> {
+    let mut winners: Vec<(&OptionSource, Vec<String>)> = Vec::new();
+    for initial in [false, true] {
+        let matches = |option: &str| heap_size(option).filter(|size| size.0 == initial);
+        let Some((source, option, size)) = options
+            .iter()
+            .rev()
+            .find_map(|(source, option)| Some((source, option, matches(option)?)))
+        else {
+            continue;
+        };
+        // The command line's heap sizes are mserve's own (typed ones are skipped).
+        if *source == OptionSource::CommandLine
+            || heap_args.iter().any(|arg| heap_size(arg) == Some(size))
+        {
+            continue;
+        }
+        match winners.iter_mut().find(|(known, _)| *known == source) {
+            Some((_, found)) => found.push(option.clone()),
+            None => winners.push((source, vec![option.clone()])),
+        }
+    }
+    winners
+        .into_iter()
+        .map(|(source, found)| {
+            let from = match source {
+                OptionSource::Variable(name) => format!("the {name} environment variable"),
+                OptionSource::ArgFile(file) => format!("{file} in the extra launch flags"),
+                OptionSource::CommandLine => "the extra launch flags".to_string(),
+            };
+            format!(
+                "The server's Memory setting is overridden by {} from {from}.",
+                found.join(" ")
+            )
+        })
+        .collect()
+}
+
+/// What Forge/NeoForge's `user_jvm_args.txt` puts ahead of the memory flags, so
+/// that the Memory setting wins over it. `launch_args` are the arguments after
+/// those flags; an `@` for the same file is taken out of them.
+fn user_jvm_args(
+    directory: &Path,
+    launch_args: &mut Vec<String>,
+    heap_args: &[String],
+    env: &impl Fn(&str) -> Option<String>,
+    notes: &mut Vec<String>,
+) -> Vec<String> {
+    let path = directory.join(USER_JVM_ARGS);
+    let Some(file) = path
+        .is_file()
+        .then(|| dunce::canonicalize(&path).ok())
+        .flatten()
+    else {
+        return Vec::new();
+    };
+    let names_file = |arg: &String| {
+        arg.strip_prefix('@').is_some_and(|name| {
+            dunce::canonicalize(directory.join(name)).is_ok_and(|named| named == file)
+        })
+    };
+    let options = match read_user_argfile(&path) {
+        Ok(options) => options,
+        Err(reason) => {
+            // Added by hand, it stays where the user put it.
+            if !launch_args.iter().any(names_file) {
+                notes.push(format!("{reason} It was left out of this start."));
+            }
+            return Vec::new();
+        }
+    };
+    launch_args.retain(|arg| !names_file(arg));
+
+    // An unlock flag only counts for the options after it.
+    let mut before: Vec<String> = launch_args
+        .iter()
+        .filter(|arg| {
+            [
+                "-XX:+UnlockExperimentalVMOptions",
+                "-XX:+UnlockDiagnosticVMOptions",
+                "-XX:+IgnoreUnrecognizedVMOptions",
+            ]
+            .contains(&arg.as_str())
+        })
+        .cloned()
+        .collect();
+    before.push(format!("@{USER_JVM_ARGS}"));
+
+    // A collector picked anywhere else wins: two stop Java from starting.
+    let others = effective_jvm_options(directory, launch_args, env);
+    let others = selected_collectors(others.iter().map(|(_, option)| option.as_str()));
+    if !others.is_empty() {
+        for flag in selected_collectors(options.iter().map(String::as_str)) {
+            if others
+                .iter()
+                .any(|other| collector_family(other) == collector_family(flag))
+            {
+                continue;
+            }
+            before.push(format!("-XX:-{flag}"));
+            notes.push(format!(
+                "Skipped -XX:+{flag} from {USER_JVM_ARGS}: another garbage collector is already selected."
+            ));
+        }
+    }
+
+    let (memory, rest): (Vec<_>, Vec<_>) = options.into_iter().partition(|option| {
+        heap_size(option).is_some() || is_overridden_memory_option(option, heap_args)
+    });
+    if !rest.is_empty() {
+        notes.push(format!(
+            "Using the JVM options in {USER_JVM_ARGS}. If Java refuses to start, check that file."
+        ));
+    }
+    let skipped: Vec<String> = memory
+        .into_iter()
+        .filter(|option| is_overridden_memory_option(option, heap_args))
+        .collect();
+    notes.extend(describe_skipped_memory(&skipped, USER_JVM_ARGS));
+    before
+}
+
+/// The Java arguments of one start, and the `system` console lines about them.
+pub(super) struct StartArgs {
+    pub(super) args: Vec<String>,
+    pub(super) notes: Vec<String>,
+}
+
+pub(super) fn resolve_server_start(
+    directory: &Path,
+    config: &RuntimeServerConfig,
+    heap: &HeapSettings,
+) -> StartArgs {
+    // The child inherits mserve's environment, including Java's option variables.
+    start_args_with_env(directory, config, heap, |name| {
+        std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+    })
 }
 
 pub(super) fn resolve_server_start_args(
@@ -226,10 +397,7 @@ pub(super) fn resolve_server_start_args(
     config: &RuntimeServerConfig,
     heap: &HeapSettings,
 ) -> Vec<String> {
-    // The child inherits mserve's environment, including Java's option variables.
-    start_args_with_env(directory, config, heap, |name| {
-        std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
-    })
+    resolve_server_start(directory, config, heap).args
 }
 
 pub(super) fn start_args_with_env(
@@ -237,17 +405,26 @@ pub(super) fn start_args_with_env(
     config: &RuntimeServerConfig,
     heap: &HeapSettings,
     env: impl Fn(&str) -> Option<String>,
-) -> Vec<String> {
+) -> StartArgs {
     let SplitFlags {
         jvm: mut launch_args,
         server: server_flags,
         ..
     } = split_config_flags(config);
+    let mut notes = Vec::new();
+    let mut before_heap = Vec::new();
 
     // Forge/NeoForge installations launch through their generated argfile;
     // everything else is a plain executable jar.
     if let Some(argfile) = resolve_launch_argfile(directory, config) {
         launch_args.push(argfile);
+        before_heap = user_jvm_args(
+            directory,
+            &mut launch_args,
+            &heap.jvm_args(),
+            &env,
+            &mut notes,
+        );
     } else {
         let file = if config.file.trim().is_empty() {
             "server.jar".to_string()
@@ -260,14 +437,18 @@ pub(super) fn start_args_with_env(
 
     let mut heap = *heap;
     if heap.periodic_uncommit {
-        heap.periodic_uncommit = !effective_jvm_options(directory, &launch_args, env)
+        let options =
+            effective_jvm_options(directory, &[&before_heap[..], &launch_args].concat(), &env);
+        heap.periodic_uncommit = selected_collectors(options.iter().map(|(_, o)| o.as_str()))
             .iter()
-            .any(|option| selects_non_g1_collector(option));
+            .all(|collector| *collector == "UseG1GC");
     }
-    let mut args = heap.jvm_args();
-    args.extend(launch_args);
+    let heap_args = heap.jvm_args();
+    let mut args = [before_heap, heap_args.clone(), launch_args].concat();
+    let options = effective_jvm_options(directory, &args, &env);
+    notes.extend(describe_memory_overrides(&options, &heap_args));
     args.extend(server_flags);
-    args
+    StartArgs { args, notes }
 }
 
 pub(super) fn build_server_start_command(
