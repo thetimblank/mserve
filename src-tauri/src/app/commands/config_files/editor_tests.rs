@@ -158,6 +158,52 @@ fn a_save_writes_an_rcon_port_or_password_the_user_edited() {
 }
 
 #[test]
+fn a_save_keeps_what_changed_on_disk_since_the_editor_loaded() {
+    // BUG-088: a start moved the port, and the server rewrote the file.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("server.properties");
+    std::fs::write(dir.path().join("mserve.json"), r#"{"rcon_enabled": false}"#).unwrap();
+    std::fs::write(
+        &path,
+        b"#Minecraft\r\nmotd=Caf\xe9 \r\nserver-port=25566\r\npvp=true\r\nadded=1\r\n",
+    )
+    .unwrap();
+
+    // The editor sorts the keys and drops comments in the text it sends.
+    let saved = save_loaded_server_properties(
+        dir.path(),
+        Some("#Old\nmotd=Caf\u{e9} \nserver-port=25565\npvp=true\n"),
+        "motd=Caf\u{e9} \npvp=false\nserver-port=25565\n",
+    );
+
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"#Minecraft\r\nmotd=Caf\xe9 \r\nserver-port=25566\r\npvp=false\r\nadded=1\r\n"
+    );
+    // The editor gets the file's values back.
+    assert!(saved.content.contains("server-port=25566"));
+}
+
+#[test]
+fn a_save_drops_a_utf8_bom() {
+    // BUG-075: the server would not see the first key.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("server.properties");
+    std::fs::write(&path, b"\xEF\xBB\xBFserver-port=25570\nmotd=Caf\xc3\xa9\n").unwrap();
+    let read =
+        read_managed_server_config_file(managed_request(dir.path(), "server.properties")).unwrap();
+    assert_eq!(read.content, "server-port=25570\nmotd=Caf\u{e9}\n");
+
+    let edited = read.content.replace("25570", "25571");
+    save_loaded_server_properties(dir.path(), Some(&read.content), &edited);
+
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"server-port=25571\nmotd=Caf\xc3\xa9\n"
+    );
+}
+
+#[test]
 fn the_editor_saves_a_file_mserve_has_not_provisioned_yet() {
     let dir = tempfile::tempdir().unwrap();
     // An imported server that was never started by mserve.

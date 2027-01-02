@@ -1,7 +1,5 @@
 //! The .properties format: entries, line continuations and escapes.
 
-use super::encoding::split_bom;
-
 /// `ch` as Java `.properties` `\uXXXX` escapes (a surrogate pair outside the BMP).
 pub(super) fn java_unicode_escape(ch: char) -> String {
     let mut units = [0u16; 2];
@@ -112,7 +110,7 @@ pub(super) fn logical_lines(bytes: &[u8]) -> impl Iterator<Item = LogicalLine<'_
 /// `server.properties` text: keys are case-sensitive, the last entry of a
 /// repeated key wins, escapes are decoded and trailing whitespace is kept.
 pub(in crate::app) fn property_value(text: &str, key: &str) -> Option<String> {
-    logical_lines(split_bom(text.as_bytes()).1)
+    logical_lines(text.as_bytes())
         .filter_map(|line| line.entry())
         .filter(|(found_key, _)| found_key == key)
         .last()
