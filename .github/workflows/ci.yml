@@ -103,7 +103,7 @@ jobs:
                 libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
 
          - name: Setup Rust
-           uses: dtolnay/rust-toolchain@stable
+           uses: dtolnay/rust-toolchain@1.101.0
 
          # Shared with e2e-nightly (same profile + env), so the daily nightly keeps
          # the Windows dependency cache warm. Only main writes caches: PR runs
@@ -143,7 +143,7 @@ jobs:
                 libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
 
          - name: Setup Rust
-           uses: dtolnay/rust-toolchain@stable
+           uses: dtolnay/rust-toolchain@1.101.0
            with:
               components: rustfmt, clippy
 
