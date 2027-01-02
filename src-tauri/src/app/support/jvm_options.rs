@@ -10,7 +10,7 @@ use std::path::Path;
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::app) enum OptionSource {
     CommandLine,
-    /// The `@file` argument that names it.
+    /// The `@file` or `-XX:VMOptionsFile=` argument that names it.
     ArgFile(String),
     /// An environment variable Java reads.
     Variable(&'static str),
@@ -53,6 +53,34 @@ pub(in crate::app) fn effective_jvm_options(
     }
     options.extend(from_env("_JAVA_OPTIONS"));
     options
+}
+
+/// `options` with each `-XX:VMOptionsFile=` replaced by what the file holds, as
+/// the JVM does wherever the option is given (Java 9+). Such a file is split like
+/// the environment variables: quotes, but no comments or escapes.
+pub(in crate::app) fn expand_vm_options_files(
+    directory: &Path,
+    options: Vec<(OptionSource, String)>,
+) -> Vec<(OptionSource, String)> {
+    let mut expanded = Vec::with_capacity(options.len());
+    for (source, option) in options {
+        let Some(file) = option.strip_prefix("-XX:VMOptionsFile=") else {
+            expanded.push((source, option));
+            continue;
+        };
+        // Unreadable: java refuses to start and says why.
+        let text = fs::read(directory.join(file)).unwrap_or_default();
+        let source = match source {
+            OptionSource::CommandLine => OptionSource::ArgFile(option),
+            outer => outer,
+        };
+        expanded.extend(
+            split_options(&String::from_utf8_lossy(&text), false)
+                .into_iter()
+                .map(|option| (source.clone(), option)),
+        );
+    }
+    expanded
 }
 
 /// The garbage collector flags still on after `options`, such as `UseZGC`.

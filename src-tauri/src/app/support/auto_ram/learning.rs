@@ -299,14 +299,15 @@ pub(in crate::app) fn prepare_lesson(directory: &Path, footprint: &ServerFootpri
     }
 }
 
-/// Saves a lesson and records the run about to start, then clears the old GC
+/// Saves a lesson and records the run about to start (`None` when its heap isn't
+/// auto RAM's, so the next start doesn't learn from it), then clears the old GC
 /// log so the JVM starts a fresh one. Returns the console line to show, if the
 /// lesson changed the cap. Call it after the start has claimed the server and
 /// before the JVM is spawned.
 pub(in crate::app) fn commit_lesson(
     directory: &Path,
     lesson: &Lesson,
-    this_run: AutoRun,
+    this_run: Option<AutoRun>,
 ) -> Option<String> {
     let _guard = lock();
     let current = read_learning(directory);
@@ -316,11 +317,11 @@ pub(in crate::app) fn commit_lesson(
         RamLearning {
             learned_gb: lesson.learned_gb,
             learned_estimate_gb: lesson.learned_estimate_gb,
-            last_run: Some(this_run),
+            last_run: this_run,
         }
     } else {
         RamLearning {
-            last_run: Some(this_run),
+            last_run: this_run,
             ..current.clone()
         }
     };
@@ -514,13 +515,16 @@ mod tests {
         // First start: nothing to learn yet.
         let lesson = prepare_lesson(dir, &paper);
         assert_eq!(lesson.target_gb(), None);
-        assert_eq!(commit_lesson(dir, &lesson, AutoRun::new(3.0, true)), None);
+        assert_eq!(
+            commit_lesson(dir, &lesson, Some(AutoRun::new(3.0, true))),
+            None
+        );
 
         // The run kept 2.6 of 3 GB in use (87%).
         write_gc_log(dir, &[2000, 2662]);
         let lesson = prepare_lesson(dir, &paper);
         assert_eq!(lesson.target_gb(), Some(4.5));
-        let line = commit_lesson(dir, &lesson, AutoRun::new(4.5, true)).unwrap();
+        let line = commit_lesson(dir, &lesson, Some(AutoRun::new(4.5, true))).unwrap();
         assert!(line.contains("up to 4608 MB"), "{line}");
         // The log was consumed and the new run recorded.
         assert!(!dir.join(GC_LOG_DIR).join("mserve-gc.log").exists());
@@ -530,7 +534,7 @@ mod tests {
         note_heap_oom(dir);
         let lesson = prepare_lesson(dir, &paper);
         assert_eq!(lesson.target_gb(), Some(7.0));
-        assert!(commit_lesson(dir, &lesson, AutoRun::new(7.0, true)).is_some());
+        assert!(commit_lesson(dir, &lesson, Some(AutoRun::new(7.0, true))).is_some());
 
         // Half an hour at 1 GB of 7: down a step.
         write_gc_log(dir, &[1024; 6]);
@@ -543,14 +547,17 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path();
         let paper = footprint(ServerKind::Plugin);
-        commit_lesson(dir, &Lesson::default(), AutoRun::new(3.0, false));
+        commit_lesson(dir, &Lesson::default(), Some(AutoRun::new(3.0, false)));
         note_heap_oom(dir);
 
         // Two starts read the same OOM; only the first one saves it.
         let first = prepare_lesson(dir, &paper);
         let second = prepare_lesson(dir, &paper);
-        assert!(commit_lesson(dir, &first, AutoRun::new(4.5, false)).is_some());
-        assert_eq!(commit_lesson(dir, &second, AutoRun::new(4.5, false)), None);
+        assert!(commit_lesson(dir, &first, Some(AutoRun::new(4.5, false))).is_some());
+        assert_eq!(
+            commit_lesson(dir, &second, Some(AutoRun::new(4.5, false))),
+            None
+        );
         assert_eq!(learned_target_gb(dir, 3.0), Some(4.5));
         assert_eq!(read_learning(dir).last_run, Some(AutoRun::new(4.5, false)));
     }
@@ -560,10 +567,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path();
         let paper = footprint(ServerKind::Plugin);
-        commit_lesson(dir, &Lesson::default(), AutoRun::new(3.0, false));
+        commit_lesson(dir, &Lesson::default(), Some(AutoRun::new(3.0, false)));
         note_heap_oom(dir);
         let lesson = prepare_lesson(dir, &paper);
-        commit_lesson(dir, &lesson, AutoRun::new(4.5, true));
+        commit_lesson(dir, &lesson, Some(AutoRun::new(4.5, true)));
         write_gc_log(dir, &[4000, 4000]);
 
         forget_auto_run(dir);
@@ -571,6 +578,25 @@ mod tests {
         note_heap_oom(dir);
         assert_eq!(read_learning(dir).last_run, None);
         assert!(!dir.join(GC_LOG_DIR).join("mserve-gc.log").exists());
+        let lesson = prepare_lesson(dir, &paper);
+        assert_eq!(lesson.target_gb(), Some(4.5));
+        assert_eq!(lesson.line, None);
+    }
+
+    #[test]
+    fn a_run_with_an_overridden_heap_is_not_learned_from() {
+        // (BUG-131) The last auto run still teaches; the overridden one doesn't.
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let paper = footprint(ServerKind::Plugin);
+        commit_lesson(dir, &Lesson::default(), Some(AutoRun::new(3.0, true)));
+        write_gc_log(dir, &[2000, 2662]);
+        let lesson = prepare_lesson(dir, &paper);
+        assert!(commit_lesson(dir, &lesson, None).is_some());
+
+        // 7 GB in use is no reason to go above 4.5: that run had an 8 GB heap.
+        write_gc_log(dir, &[7000; 6]);
+        note_heap_oom(dir);
         let lesson = prepare_lesson(dir, &paper);
         assert_eq!(lesson.target_gb(), Some(4.5));
         assert_eq!(lesson.line, None);

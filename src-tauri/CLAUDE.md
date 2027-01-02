@@ -176,8 +176,8 @@ src/app/
     │                      moves the cap from the last run's GC log (learning/gc_log.rs,
     │                      `logs/mserve-gc.log`) and heap OOMs, kept in .mserve-auto-ram.json.
     │                      Worked out before the start's claim, saved after it (commit_lesson)
-    ├── jvm_options.rs     the JVM options a start really uses: typed flags, @argfiles and
-    │                      Java's environment variables
+    ├── jvm_options.rs     the JVM options a start really uses: typed flags, @argfiles,
+    │                      -XX:VMOptionsFile= and Java's environment variables
     ├── scan.rs            enumerate worlds/plugins/datapacks
     ├── items.rs           move items between active/inactive folders
     ├── world_folders.rs   where the server keeps its worlds: world container (launch flags,

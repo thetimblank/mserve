@@ -189,6 +189,86 @@ fn heap_sizes_that_beat_the_memory_setting_are_named() {
 }
 
 #[test]
+fn the_heap_size_that_beats_the_memory_setting_is_recorded() {
+    // (BUG-131) Telemetry and auto RAM used the Memory setting's size.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mine.txt"), "-Xmx3g").unwrap();
+    let mut config = manual_config();
+    for (value, gb) in [
+        ("-Xmx8G", 8.0),
+        ("-Xmx1536m", 1.5),
+        ("-XX:MaxHeapSize=1048576K", 1.0),
+        ("-Xmx536870912", 0.5),
+        ("-Xmx1t", 1024.0),
+        ("-Xmx9G -Xmx5G", 5.0),
+    ] {
+        let start = start_with(dir.path(), &config, &[("_JAVA_OPTIONS", value)]);
+        assert_eq!(start.overridden_max_gb, Some(gb), "{value}");
+    }
+
+    // The same size, a starting size, or a percentage leave the setting in force.
+    for value in ["-Xmx2048M", "-Xms1G", "-XX:MaxRAMPercentage=50", ""] {
+        let start = start_with(dir.path(), &config, &[("_JAVA_OPTIONS", value)]);
+        assert_eq!(start.overridden_max_gb, None, "{value}");
+    }
+    // Java reads this one before mserve's flags.
+    let start = start_with(dir.path(), &config, &[("JAVA_TOOL_OPTIONS", "-Xmx8G")]);
+    assert_eq!(start.overridden_max_gb, None);
+
+    config.custom_flags = Some(strings(&["@mine.txt"]));
+    let start = start_with(dir.path(), &config, &[]);
+    assert_eq!(start.overridden_max_gb, Some(3.0));
+}
+
+#[test]
+fn heap_sizes_in_a_vm_options_file_are_found() {
+    // (BUG-131) The cases match what Java 17, 21 and 25 do.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("vm opts.txt"), "-Dnote=\"a b\"\n-Xmx8G\n").unwrap();
+    fs::write(
+        dir.path().join("mine.txt"),
+        "\"-XX:VMOptionsFile=vm opts.txt\"",
+    )
+    .unwrap();
+    let mut config = manual_config();
+    let flag = "-XX:VMOptionsFile=vm opts.txt";
+
+    for (typed, from) in [
+        (flag, "-XX:VMOptionsFile=vm opts.txt"),
+        ("@mine.txt", "@mine.txt"),
+    ] {
+        config.custom_flags = Some(strings(&[typed]));
+        let start = start_with(dir.path(), &config, &[]);
+        assert_eq!(start.overridden_max_gb, Some(8.0), "{typed}");
+        assert_eq!(
+            start.notes,
+            [format!(
+                "The server's Memory setting is overridden by -Xmx8G from {from} in the extra launch flags."
+            )]
+        );
+        assert!(start.args.contains(&typed.to_string()), "{:?}", start.args);
+    }
+
+    // The JVM opens the file where the variable is read: after or before the flags.
+    config.custom_flags = None;
+    let value = "'-XX:VMOptionsFile=vm opts.txt'";
+    let start = start_with(dir.path(), &config, &[("_JAVA_OPTIONS", value)]);
+    assert_eq!(start.overridden_max_gb, Some(8.0));
+    assert!(start.notes[0].contains("the _JAVA_OPTIONS environment variable"));
+    for name in ["JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS"] {
+        let start = start_with(dir.path(), &config, &[(name, value)]);
+        assert_eq!(start.overridden_max_gb, None, "{name}");
+        assert!(start.notes.is_empty(), "{:?}", start.notes);
+    }
+
+    // Java says what is wrong with a file it can't read.
+    config.custom_flags = Some(strings(&["-XX:VMOptionsFile=missing.txt"]));
+    let start = start_with(dir.path(), &config, &[]);
+    assert_eq!(start.overridden_max_gb, None);
+    assert!(start.notes.is_empty(), "{:?}", start.notes);
+}
+
+#[test]
 fn heap_sizes_that_lose_or_match_the_memory_setting_are_not_mentioned() {
     // (BUG-094) Java reads these before mserve's flags, or they change nothing.
     let dir = tempfile::tempdir().unwrap();

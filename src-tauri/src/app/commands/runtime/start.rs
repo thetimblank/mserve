@@ -152,7 +152,8 @@ pub(in crate::app) fn start_server_internal(
         );
         let (heap, auto_plan) = resolve_heap(&config, auto_ram.as_ref(), &guard, &key);
         // The heap this run may grow to: other auto servers plan around it, and
-        // telemetry reports RAM as a percent of it.
+        // telemetry reports RAM as a percent of it. Corrected below when
+        // something overrides it.
         reservation.configured_ram = Some(heap.max_gb);
         reservation.listen_ip = listen_ip;
         reservation.java_executable = Some(java_executable.clone());
@@ -173,25 +174,40 @@ pub(in crate::app) fn start_server_internal(
     // belongs here, ahead of the RCON provisioning.
     let prepare = || -> Result<(_, _, _), String> {
         let mut heap = heap;
+        // The JVM won't start if it can't open the GC log, so its folder must exist.
+        if heap.gc_log
+            && let Err(err) = std::fs::create_dir_all(directory_path.join(GC_LOG_DIR))
+        {
+            eprintln!("[Server] No GC log this run, logs folder unavailable: {err}");
+            heap.gc_log = false;
+        }
+        let StartArgs {
+            args,
+            notes,
+            overridden_max_gb,
+        } = resolve_server_start(&directory_path, &config, &heap);
+        if overridden_max_gb.is_some()
+            && let Ok(mut guard) = processes.lock()
+            && let Some(runtime) = guard.get_mut(&key)
+            && runtime.generation == generation
+        {
+            runtime.configured_ram = overridden_max_gb;
+        }
         // Auto RAM: save what the last run taught and record this one; it
-        // removes the last run's GC log so the JVM starts a fresh one. The JVM
-        // won't start if it can't open the log, so its folder must exist.
+        // removes the last run's GC log so the JVM starts a fresh one.
         match &auto_ram {
             Some(inputs) => {
-                if heap.gc_log
-                    && let Err(err) = std::fs::create_dir_all(directory_path.join(GC_LOG_DIR))
-                {
-                    eprintln!("[Server] No GC log this run, logs folder unavailable: {err}");
-                    heap.gc_log = false;
-                }
-                let this_run = AutoRun::new(heap.max_gb, heap.gc_log);
+                // A run with someone else's heap size says nothing about the
+                // size auto RAM picked, so nothing is learned from it.
+                let this_run = overridden_max_gb
+                    .is_none()
+                    .then(|| AutoRun::new(heap.max_gb, heap.gc_log));
                 if let Some(line) = commit_lesson(&directory_path, &inputs.lesson, this_run) {
                     emit_system_line(&app, &directory, line);
                 }
             }
             None => forget_auto_run(&directory_path),
         }
-        let StartArgs { args, notes } = resolve_server_start(&directory_path, &config, &heap);
         let command_str =
             build_server_start_command(&directory_path, &config, &java_executable, &heap);
         eprintln!("[Server] Executing: {command_str}");
