@@ -22,7 +22,7 @@
 //! }
 //! ```
 
-use crate::app::support::{replace_file, replace_file_with};
+use crate::app::support::{read_user_config_file, replace_file, replace_file_with};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -402,7 +402,7 @@ pub(in crate::app) fn apply_pending_file(
     file: &PendingFile,
 ) -> Result<(usize, Option<String>), String> {
     let path = directory.join(name);
-    let existing = match fs::read(&path) {
+    let existing = match read_user_config_file(directory, name) {
         Ok(bytes) => Some(bytes),
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,
         Err(err) => return Err(format!("Could not read {name}: {err}")),

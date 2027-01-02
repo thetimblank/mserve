@@ -3,9 +3,10 @@
 //! server.properties merges key by key instead (`merge_edited_properties`).
 
 use super::player_lists::merge_edited_rows;
-use crate::app::support::{PendingFile, PlayerList, file_read_error, keep_as_backup};
+use crate::app::support::{
+    PendingFile, PlayerList, file_read_error, keep_as_backup, read_user_config_file,
+};
 use std::borrow::Cow;
-use std::fs;
 use std::io;
 use std::path::Path;
 
@@ -42,7 +43,7 @@ pub(in crate::app::commands) fn keep_disk_changes(
     let Some(loaded) = loaded else {
         return Ok((content, None));
     };
-    let bytes = match fs::read(directory.join(file_name)) {
+    let bytes = match read_user_config_file(directory, file_name) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok((content, None)),
         Err(err) => return Err(file_read_error(file_name, &err)),
