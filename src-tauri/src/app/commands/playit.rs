@@ -23,8 +23,10 @@ pub(in crate::app) fn start_playit_claim(app: tauri::AppHandle) -> Result<String
     Ok(url)
 }
 
-/// Forgets the stored playit.gg secret so the install can be re-claimed.
+/// Forgets the stored playit.gg secret so the install can be re-claimed. Local only:
+/// it works offline, and the account and its tunnels stay at playit.gg.
 #[tauri::command]
 pub(in crate::app) fn disconnect_playit_account(app: tauri::AppHandle) -> Result<(), String> {
+    playit::cancel_pending_claims();
     playit::clear_secret(&app)
 }

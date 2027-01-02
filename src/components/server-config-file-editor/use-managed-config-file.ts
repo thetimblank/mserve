@@ -61,7 +61,8 @@ export const useManagedConfigFile = ({
 	const snapshotRef = React.useRef(snapshot);
 	snapshotRef.current = snapshot;
 
-	// The file's text as the editor last got it.
+	// The file's text the editor's state came from, so the backend can tell the
+	// user's edits from what changed on disk since.
 	const loadedContentRef = React.useRef<string | null>(null);
 
 	// Saving doesn't lock the fields: that would take the focus from the one being typed in.
@@ -105,11 +106,14 @@ export const useManagedConfigFile = ({
 
 		try {
 			const result = await writeManagedConfigFile(serverDirectory, fileName, content, loadedContentRef.current);
-			loadedContentRef.current = result.content;
 			if (Object.is(snapshotRef.current, sentSnapshot)) {
+				loadedContentRef.current = result.content;
 				setNeedsResave(false);
 				callbacksRef.current.applyContent(result.content, 'save');
 			} else {
+				// The editor keeps its state, which doesn't have what the result
+				// picked up from disk.
+				loadedContentRef.current = content;
 				setNeedsResave(true);
 			}
 			if (result.warning) toast.warning(result.warning);

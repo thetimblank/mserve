@@ -233,7 +233,7 @@ pub(in crate::app) fn write_eula(directory: &Path) -> Result<(), String> {
     ]
     .join("\n");
 
-    fs::write(directory.join("eula.txt"), content).map_err(|err| err.to_string())
+    replace_file(&directory.join("eula.txt"), content.as_bytes()).map_err(|err| err.to_string())
 }
 
 pub(in crate::app) fn server_key(directory: &str) -> String {
@@ -292,6 +292,7 @@ pub(in crate::app) fn open_path_in_file_manager(path: &Path) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::support::testkit::assert_a_refused_write_keeps;
 
     fn file_names(directory: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(directory)
@@ -353,6 +354,34 @@ mod tests {
         assert_eq!(bytes.len(), 4096);
         assert!(bytes.iter().all(|byte| *byte == bytes[0]));
         assert_eq!(file_names(dir.path()), ["config.yml"]);
+    }
+
+    #[test]
+    fn writing_the_eula_never_writes_into_the_existing_file() {
+        // (BUG-090) A second name for the file shows what an in-place write,
+        // which a crash can cut off, would do to it.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("eula.txt");
+        fs::write(&path, "eula=false\n").unwrap();
+        fs::hard_link(&path, dir.path().join("original")).unwrap();
+
+        write_eula(dir.path()).unwrap();
+
+        assert!(fs::read_to_string(&path).unwrap().contains("eula=true"));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("original")).unwrap(),
+            "eula=false\n"
+        );
+    }
+
+    #[test]
+    fn a_refused_eula_write_keeps_the_file() {
+        // (BUG-090)
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("eula.txt");
+        fs::write(&path, "eula=false\n").unwrap();
+
+        assert_a_refused_write_keeps(&path, || write_eula(dir.path()));
     }
 
     #[cfg(windows)]

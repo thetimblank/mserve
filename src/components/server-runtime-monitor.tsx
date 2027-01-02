@@ -172,9 +172,18 @@ export const ServerRuntimeMonitor: React.FC = () => {
 			// Waits for `online`: the sync may rewrite mserve.json, and the start
 			// itself writes it until the spawn.
 			if (state === 'online') void reloadServerConfig(server.id).catch(() => {});
-			if (isServerRuntimeClaimed(server.id)) return;
 			// Newer than any snapshot still in flight for this server.
 			stateEventSeenRef.current.add(server.id);
+			if (isServerRuntimeClaimed(server.id)) {
+				// The page handles this run, but the record must still match it for
+				// when the page closes: a run it saw end can't count as running.
+				if (state === 'online' || state === 'running-external') {
+					noteRecoveryOnline(getRecovery(server), server);
+				} else if (state === 'offline' || state === 'crashed' || state === 'sleeping') {
+					recoveriesRef.current.delete(server.id);
+				}
+				return;
+			}
 			cancelBootRecovery(server.id);
 
 			// The supervisor knows the port the server is actually bound to (it may

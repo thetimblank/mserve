@@ -1,9 +1,12 @@
 //! Picks the port a start binds, around ports other servers claim.
 
-use crate::app::support::listen_ips_overlap;
+use crate::app::support::{
+    can_bind_port, default_telemetry_port, listen_ips_overlap, pids_listening_on_port,
+};
 use crate::app::{LifecycleState, ServerRuntime};
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::path::Path;
 
 const DEFAULT_MC_PORT: u16 = 25565;
 
@@ -72,4 +75,21 @@ pub(super) fn resolve_start_port(
     find_next_available_port(processes, listen_ip, DEFAULT_MC_PORT, key, can_bind).ok_or_else(
         || format!("No free port is available for this server (port {configured_port} is in use)."),
     )
+}
+
+/// Who holds the port the server is about to bind, for its supervisor to tell
+/// their answer from the server's; `None` when the port is free. Never fails a
+/// start: a holder may be about to let go, and Java reports a bind that failed.
+pub(super) fn find_port_holders(
+    directory: &Path,
+    provider_name: &str,
+    listen_ip: IpAddr,
+    port: u16,
+) -> Option<Vec<u32>> {
+    // `port` is the telemetry port. When the server's own files name another
+    // one, whatever answers here was never going to be the server itself.
+    if default_telemetry_port(directory, provider_name) != port || can_bind_port(listen_ip, port) {
+        return None;
+    }
+    Some(pids_listening_on_port(port))
 }

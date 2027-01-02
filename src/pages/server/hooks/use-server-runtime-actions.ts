@@ -1,6 +1,8 @@
 import React from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { Server, ServerStatus } from '@/data/servers';
+import { getServerRuntimeState } from '@/lib/server-controls';
+import { mapRuntimeStateToStatus } from '@/lib/server-telemetry';
 import { getErrorMessage } from '@/lib/utils';
 import { cancelBootRecovery, createStartRecovery } from '@/lib/server-start-recovery';
 import { isStopCommand } from '../server-utils';
@@ -202,9 +204,12 @@ export const useServerRuntimeActions = ({
 			const message = await invoke<string>('force_kill_server', { directory: serverDirectory });
 			appendTerminalLine(`[system] ${message}`);
 		} catch (err) {
-			setOfflineState();
 			const message = showError(err, 'Failed to force kill server process.');
 			appendTerminalLine(`[system] ${message}`);
+			// The server is still there when the kill was denied.
+			const state = await getServerRuntimeState(serverDirectory).catch(() => 'offline' as const);
+			if (state === 'offline') setOfflineState();
+			else setServerStatus(serverId, mapRuntimeStateToStatus(state));
 		} finally {
 			setIsBusy(false);
 		}

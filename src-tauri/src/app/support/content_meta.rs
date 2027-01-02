@@ -1,3 +1,4 @@
+use super::replace_file;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -40,16 +41,9 @@ pub(in crate::app) fn read_content_meta(directory: &Path) -> ContentMeta {
         .unwrap_or_default()
 }
 
-/// Writes via a temp file + rename so a crash can't leave a truncated sidecar.
 fn write_content_meta(directory: &Path, meta: &ContentMeta) -> Result<(), String> {
     let text = serde_json::to_string_pretty(meta).map_err(|err| err.to_string())?;
-    let path = content_meta_path(directory);
-    let temp_path = directory.join(format!("{CONTENT_META_FILE}.tmp"));
-    fs::write(&temp_path, text).map_err(|err| err.to_string())?;
-    fs::rename(&temp_path, &path).map_err(|err| {
-        let _ = fs::remove_file(&temp_path);
-        err.to_string()
-    })
+    replace_file(&content_meta_path(directory), text.as_bytes()).map_err(|err| err.to_string())
 }
 
 pub(in crate::app) fn record_content_meta(
@@ -90,23 +84,42 @@ pub(in crate::app) fn forget_content_meta(directory: &Path, item_type: &str, fil
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::support::testkit::assert_a_refused_write_keeps;
+
+    fn item() -> ContentItemMeta {
+        ContentItemMeta {
+            name: "WorldEdit".to_string(),
+            project_id: "1u6JkXh5".to_string(),
+            version_id: "abc123".to_string(),
+            page_url: "https://modrinth.com/plugin/worldedit".to_string(),
+            source: "modrinth".to_string(),
+        }
+    }
+
+    #[test]
+    fn saving_the_sidecar_does_not_use_a_fixed_temp_name() {
+        // (BUG-090) Something else already has the old temp name.
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(".mserve-content.json.tmp")).unwrap();
+
+        record_content_meta(dir.path(), "plugin", "worldedit.jar", item()).unwrap();
+    }
+
+    #[test]
+    fn a_refused_sidecar_write_keeps_the_file() {
+        // (BUG-090)
+        let dir = tempfile::tempdir().unwrap();
+        record_content_meta(dir.path(), "plugin", "worldedit.jar", item()).unwrap();
+
+        assert_a_refused_write_keeps(&content_meta_path(dir.path()), || {
+            record_content_meta(dir.path(), "plugin", "other.jar", item())
+        });
+    }
 
     #[test]
     fn round_trips_and_forgets_entries() {
         let dir = tempfile::tempdir().unwrap();
-        record_content_meta(
-            dir.path(),
-            "plugin",
-            "worldedit.jar",
-            ContentItemMeta {
-                name: "WorldEdit".to_string(),
-                project_id: "1u6JkXh5".to_string(),
-                version_id: "abc123".to_string(),
-                page_url: "https://modrinth.com/plugin/worldedit".to_string(),
-                source: "modrinth".to_string(),
-            },
-        )
-        .unwrap();
+        record_content_meta(dir.path(), "plugin", "worldedit.jar", item()).unwrap();
 
         let meta = read_content_meta(dir.path());
         let entry = &meta.items["plugin"]["worldedit.jar"];

@@ -59,7 +59,10 @@ pub(super) use gateway::resolve_default_gateway;
 pub(super) use ip_bans::{forget_ip_ban_name, new_banned_ips, read_banned_ips, record_ip_ban_name};
 pub(super) use items::*;
 pub(super) use jar_downloads::*;
-pub(super) use jvm_options::effective_jvm_options;
+pub(super) use jvm_options::{
+    OPTIONS_WITH_SEPARATE_VALUE, OptionSource, collector_family, effective_jvm_options,
+    read_user_argfile, selected_collectors,
+};
 #[cfg(target_os = "linux")]
 pub(super) use linux_firewall::*;
 pub(super) use mserve_config::*;

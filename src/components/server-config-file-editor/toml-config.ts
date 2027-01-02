@@ -177,6 +177,11 @@ export const createVelocityTomlContent = ({
 
 		const currentValue = values[property.key]?.trim() ?? '';
 
+		// Velocity refuses to start with an empty bind.
+		if (property.key === 'bind' && !currentValue && values[property.key] !== table[property.key]) {
+			throw new Error(`${property.label} must be an address and port, like 0.0.0.0:25565.`);
+		}
+
 		if (property.type === 'number') {
 			setFeaturedValue(property, Number.parseInt(parsePropertyNumber(property, currentValue), 10));
 			continue;

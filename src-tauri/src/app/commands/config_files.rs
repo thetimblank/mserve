@@ -9,8 +9,9 @@ mod test_support;
 
 use super::super::support::{
     PlayerList, decode_properties, encode_properties_like_file, file_read_error, file_write_error,
-    keep_managed_properties, keep_rcon_credentials, not_utf8_text_error, read_pending_settings,
-    replace_file, server_key, update_pending_settings, user_view_of_properties, with_properties,
+    keep_managed_properties, keep_rcon_credentials, merge_edited_properties, not_utf8_text_error,
+    read_pending_settings, replace_file, server_key, update_pending_settings,
+    user_view_of_properties, with_properties,
 };
 use super::super::{Deserialize, RuntimeState, Serialize, ServerRuntime};
 use super::{
@@ -323,12 +324,13 @@ fn write_managed_server_config_file_blocking(
     if file_name == SERVER_PROPERTIES_FILE_NAME {
         let current = read_current_properties(&file_path)?;
         let directory = file_path.parent().unwrap_or(Path::new("."));
-        (content, kept_warning) = keep_mserve_rcon_keys(
-            directory,
-            &current,
-            payload.loaded_content.as_deref(),
-            content,
-        );
+        let loaded = payload.loaded_content.as_deref();
+        // Only the user's edits: a start, the server or another save may have
+        // changed other keys since the editor loaded the file.
+        if let Some(loaded) = loaded {
+            content = merge_edited_properties(&current, loaded, &content);
+        }
+        (content, kept_warning) = keep_mserve_rcon_keys(directory, &current, loaded, content);
     }
     // Save server.properties in the encoding it already has, so a Latin-1 file
     // edited here still reads the same on servers that read it as Latin-1.
@@ -786,6 +788,32 @@ mod tests {
             save_properties(dir.path(), before, &processes);
             assert!(read_pending_settings(dir.path()).unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn a_staged_save_leaves_out_what_changed_on_disk_since_the_editor_loaded() {
+        // BUG-088: the start moved the port while the editor was open.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("mserve.json"), r#"{"rcon_enabled": false}"#).unwrap();
+        std::fs::write(
+            dir.path().join(SERVER_PROPERTIES_FILE_NAME),
+            "motd=x \nserver-port=25566\npvp=true\n",
+        )
+        .unwrap();
+        let online = tracked(dir.path(), LifecycleState::Online, None, None);
+
+        let saved = save_file(
+            dir.path(),
+            SERVER_PROPERTIES_FILE_NAME,
+            "motd=x \npvp=false\nserver-port=25565\n",
+            Some("motd=x \nserver-port=25565\npvp=true\n"),
+            &online,
+        );
+
+        assert!(saved.staged);
+        assert_eq!(saved.content, "motd=x \nserver-port=25566\npvp=false\n");
+        let pending = read_pending_settings(dir.path()).unwrap();
+        assert_eq!(pending.property_updates(), [("pvp", "false".to_string())]);
     }
 
     #[test]

@@ -107,7 +107,8 @@ const MotdEditor: React.FC<MotdEditorProps> = ({
 		(alignment: MotdAlignment) => {
 			if (isLocked) return;
 			// Only the row being edited moves. No caret yet means the first row.
-			onChange(applyMotdAlignment(value, format, alignment, sourceMode ? activeSourceLine : activeLine));
+			const line = sourceMode ? activeSourceLine : activeLine;
+			onChange(applyMotdAlignment(value, format, alignment, line, sourceMode));
 		},
 		[activeLine, activeSourceLine, format, isLocked, onChange, sourceMode, value],
 	);

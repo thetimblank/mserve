@@ -21,7 +21,8 @@ type Section = {
 
 const BARE_KEY = /^[A-Za-z0-9_-]+$/;
 const KEY_LINE = /^(\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)\s*=\s*(.*)$/;
-const TABLE_HEADER = /^\s*\[\s*([A-Za-z0-9_-]+)\s*\]\s*(?:#.*)?$/;
+/** `[table]` or `[table.sub]` with bare names. Quoted headers and arrays of tables don't match. */
+const TABLE_HEADER = /^\s*\[\s*([A-Za-z0-9_-]+(?:\s*\.\s*[A-Za-z0-9_-]+)*)\s*\]\s*(?:#.*)?$/;
 
 const isTable = (value: unknown): value is TomlTable =>
 	Boolean(value) && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date);
@@ -65,7 +66,7 @@ const splitTrailingComment = (rest: string) => {
 	return { value: rest.trimEnd(), comment: '' };
 };
 
-/** Maps each top-level and one-level-table key to its lines. `null` for layouts we don't patch. */
+/** Maps each top-level and table key to its lines. `null` for layouts we don't patch. */
 const indexDocument = (lines: string[]) => {
 	const sections = new Map<string, Section>([['', { header: -1, lastEntry: -1, keys: new Map() }]]);
 	let current: Section | null = sections.get('') ?? null;
@@ -77,10 +78,12 @@ const indexDocument = (lines: string[]) => {
 
 		if (trimmed.startsWith('[')) {
 			const header = TABLE_HEADER.exec(line);
-			// Arrays of tables and dotted/quoted headers: leave those sections alone.
-			if (!header || sections.has(header[1])) return null;
+			// Arrays of tables and quoted headers: leave the whole file alone.
+			const name = header?.[1].replace(/\s/g, '');
+			if (!name || sections.has(name)) return null;
+			// A `[table.sub]` section is indexed too, though only root tables are edited.
 			current = { header: index, lastEntry: index, keys: new Map() };
-			sections.set(header[1], current);
+			sections.set(name, current);
 			continue;
 		}
 

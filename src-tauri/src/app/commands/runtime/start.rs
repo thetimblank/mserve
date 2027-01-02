@@ -2,7 +2,7 @@
 
 use super::heap::{describe_auto_heap, read_auto_ram_inputs, resolve_heap};
 use super::launch_args::{
-    build_server_start_command, describe_ignored_heap_flags, resolve_server_start_args,
+    StartArgs, build_server_start_command, describe_ignored_heap_flags, resolve_server_start,
     split_config_flags,
 };
 use super::relay_start::{RelayStart, start_relay};
@@ -10,7 +10,7 @@ use super::reservation::{
     REAP_WAIT, StartClaim, WakeHandoff, check_start_claim, new_runtime, release_reservation,
     wait_for_supervisor_reap,
 };
-use super::start_ports::resolve_start_port;
+use super::start_ports::{find_port_holders, resolve_start_port};
 use super::tunnel::launch_tunnel;
 use super::{
     Processes, ensure_java_executable_exists, provider_is_proxy, resolve_java_executable,
@@ -19,13 +19,14 @@ use super::{
 use crate::app::commands::{apply_pending_before_launch, launch_upnp, run_blocking};
 use crate::app::support::refuse_while_quitting;
 use crate::app::support::{
-    AutoRun, GC_LOG_DIR, RconSession, can_bind_port, commit_lesson, emit_output_reader,
-    emit_system_line, ensure_rcon_enabled, estimated_start_secs, forget_auto_run,
-    get_runtime_config, isolate_in_own_process_group, kill_child_process_group, next_generation,
-    no_window_command, patch_mserve_json, plan_server_files, release_child_from_app_lifetime,
-    resolve_bind_host, resolve_listen_ip, resolve_telemetry_target, restore_leftover_server_files,
-    server_key, set_server_port, spawn_supervisor, tie_child_to_app_lifetime, wait_for_auto_backup,
-    wait_for_port_release, wants_wake_relay,
+    AutoRun, GC_LOG_DIR, RconSession, can_bind_port, clean_properties_for_start, commit_lesson,
+    emit_output_reader, emit_system_line, ensure_rcon_enabled, estimated_start_secs,
+    forget_auto_run, get_runtime_config, isolate_in_own_process_group, kill_child_process_group,
+    next_generation, no_window_command, patch_mserve_json, plan_server_files,
+    release_child_from_app_lifetime, resolve_bind_host, resolve_listen_ip,
+    resolve_telemetry_target, restore_leftover_server_files, server_key, set_server_port,
+    spawn_supervisor, tie_child_to_app_lifetime, wait_for_auto_backup, wait_for_port_release,
+    wants_wake_relay,
 };
 use crate::app::{LifecycleState, RuntimeState, ServerRuntimeStateEvent};
 use std::path::PathBuf;
@@ -86,8 +87,8 @@ pub(in crate::app) fn start_server_internal(
     // below, and server.properties is read by the port checks and the launch.
     apply_pending_before_launch(&app, &directory, &processes);
     let config = get_runtime_config(&directory_path)?;
-    let requested_java = java_executable;
-    let java_executable = resolve_java_executable(&config, requested_java.as_deref())?;
+    let requested_java = java_executable.clone();
+    let java_executable = resolve_java_executable(&config, java_executable.as_deref())?;
     ensure_java_executable_exists(&java_executable)?;
     let (host, configured_port) = resolve_telemetry_target(&config, &directory_path);
     let is_proxy = provider_is_proxy(&config);
@@ -185,7 +186,7 @@ pub(in crate::app) fn start_server_internal(
             }
             None => forget_auto_run(&directory_path),
         }
-        let args = resolve_server_start_args(&directory_path, &config, &heap);
+        let StartArgs { args, notes } = resolve_server_start(&directory_path, &config, &heap);
         let command_str =
             build_server_start_command(&directory_path, &config, &java_executable, &heap);
         eprintln!("[Server] Executing: {command_str}");
@@ -194,6 +195,14 @@ pub(in crate::app) fn start_server_internal(
         }
         if let Some(line) = describe_ignored_heap_flags(&split_config_flags(&config).ignored_heap) {
             emit_system_line(&app, &directory, line);
+        }
+        for line in notes {
+            emit_system_line(&app, &directory, line);
+        }
+
+        // The server has to read the file the way mserve did above.
+        if !is_proxy && let Err(err) = clean_properties_for_start(&directory_path) {
+            emit_system_line(&app, &directory, err);
         }
 
         // Persist a reassigned port so future starts and the frontend stay in sync.
@@ -312,6 +321,18 @@ pub(in crate::app) fn start_server_internal(
             (access.has_tunnel(), access.has_upnp())
         });
 
+        // The relay picked the server's internal port free itself.
+        let port_holders = if relay_run.is_none() {
+            find_port_holders(
+                &directory_path,
+                config.provider_name(),
+                listen_ip,
+                server_port,
+            )
+        } else {
+            None
+        };
+
         let mut command = no_window_command(&java_executable);
         command
             .args(args)
@@ -353,6 +374,7 @@ pub(in crate::app) fn start_server_internal(
             }
             runtime.rcon = rcon.map(|config| RconSession::new(runtime.host.clone(), config));
             runtime.server_port = server_port;
+            runtime.port_holders = port_holders;
             if let Some(access) = public_access.take() {
                 access.attach(runtime);
             }

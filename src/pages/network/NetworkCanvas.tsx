@@ -26,6 +26,8 @@ import {
 } from '@/lib/network-schema';
 import type { NetworkDiagnostic } from '@/lib/network-config-engine';
 
+import { getNetworkMemberRows } from '@/pages/server/network-members';
+
 import { networkNodeTypes, type BackendNodeData, type ProxyNodeData } from './nodes';
 
 interface NetworkCanvasProps {
@@ -68,6 +70,10 @@ const buildNodes = (
 	const proxy = network.proxyServerId ? byId.get(network.proxyServerId) : undefined;
 	const aliasMap = buildNetworkAliasMap(network.members, byId);
 
+	const tryPositions = new Map(
+		getNetworkMemberRows(network, [...byId.values()]).map((row) => [row.server.id, row.tryPosition]),
+	);
+
 	network.members.forEach((member, index) => {
 		const server = byId.get(member.serverId);
 		if (!server) return;
@@ -76,6 +82,7 @@ const buildNodes = (
 		const data: BackendNodeData = {
 			server,
 			member,
+			tryPosition: tryPositions.get(server.id) ?? null,
 			alias: aliasMap.get(server.id) ?? server.id,
 			kind: resolveProviderKind(server.provider),
 			warning: warningByServer.get(server.id),

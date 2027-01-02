@@ -109,6 +109,49 @@ describe('patchTomlText', () => {
 		expect(patched).toContain('[query]\nenabled = false\n');
 	});
 
+	const withAdvanced = (original: string) => ({
+		...TOML.parse(original),
+		advanced: { 'log-command-executions': true },
+	});
+	const appendedTable = '[advanced]\nlog-command-executions = true\n';
+
+	it('appends a missing table to a file without a final newline, or with CRLF (BUG-089)', () => {
+		const bare = '# Proxy\nbind = "0.0.0.0:25565" # here';
+		expect(patchTomlText(bare, withAdvanced(bare))).toBe(`${bare}\n\n${appendedTable}`);
+
+		const toCrlf = (text: string) => text.replace(/\n/g, '\r\n');
+		const crlf = toCrlf(`${bare}\n`);
+		expect(patchTomlText(crlf, withAdvanced(crlf))).toBe(`${crlf}\r\n${toCrlf(appendedTable)}`);
+	});
+
+	it('appends a missing table to a file that has nested [a.b] tables (BUG-089)', () => {
+		const nested = '# Proxy\nmotd = "Hi"\n\n[query.extra]\n# Port of the query listener\nport = 25577\n';
+		const patched = patchTomlText(nested, withAdvanced(nested));
+
+		expect(patched).toBe(`${nested}\n${appendedTable}`);
+		expect(TOML.parse(patched as string)).toEqual({
+			motd: 'Hi',
+			query: { extra: { port: 25577 } },
+			advanced: { 'log-command-executions': true },
+		});
+		// A new root key still goes above the first table, nested or not.
+		const headerFirst = '[query.extra]\nport = 25577\n';
+		expect(patchTomlText(headerFirst, { ...TOML.parse(headerFirst), motd: 'Hi' })).toBe(`motd = "Hi"\n${headerFirst}`);
+	});
+
+	it('never adds a second header for a table written inline or as dotted keys (BUG-089)', () => {
+		for (const original of [
+			'advanced = { compression-threshold = 256 }\n',
+			'advanced.compression-threshold = 256\n',
+			'[advanced.extra]\nport = 1\n',
+		]) {
+			const next = TOML.parse(original) as Record<string, Record<string, unknown>>;
+			next.advanced['log-command-executions'] = true;
+
+			expect(patchTomlText(original, next), original).toBeNull();
+		}
+	});
+
 	it('gives up on edits it cannot place, so the caller rewrites the file', () => {
 		expect(
 			patchTomlText(
