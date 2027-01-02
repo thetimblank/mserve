@@ -152,29 +152,18 @@ pub(in crate::app) fn kill_process_tree(pid: u32) -> Result<(), String> {
 
     #[cfg(unix)]
     {
-        let target = i32::try_from(pid).map_err(|_| format!("PID {pid} is out of range."))?;
-
         // Collect descendants before killing anything — a dead parent reparents
         // its children to init and they'd escape the walk.
         let descendants = descendant_pids(pid);
 
-        unsafe {
-            // The group first (covers everything we spawned; pgid == pid), then
-            // each process individually for adopted trees that aren't their own
-            // group leader.
-            libc::kill(-target, libc::SIGKILL);
-            for descendant in descendants {
-                if let Ok(descendant) = i32::try_from(descendant) {
-                    libc::kill(descendant, libc::SIGKILL);
-                }
-            }
-            libc::kill(target, libc::SIGKILL);
-        }
-
         // SIGKILL cannot be blocked; a target that still shows up afterwards is
-        // an unreaped zombie, which no longer holds the port. Treat delivery as
-        // success — this mirrors the "best-effort" contract of the doc comment.
-        Ok(())
+        // an unreaped zombie, which no longer holds the port. So delivery is
+        // success, and so is a target that is already gone (ESRCH).
+        signal_tree(pid, &descendants, |target| {
+            // SAFETY: kill(2) takes no pointers.
+            let sent = unsafe { libc::kill(target, libc::SIGKILL) } == 0;
+            !sent && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        })
     }
 
     #[cfg(not(any(windows, unix)))]
@@ -182,6 +171,42 @@ pub(in crate::app) fn kill_process_tree(pid: u32) -> Result<(), String> {
         let _ = pid;
         Err("Killing a process tree is not supported on this platform.".to_string())
     }
+}
+
+/// Signals `pid`'s tree through `refused`, which sends one SIGKILL (a negative
+/// target is a process group) and says whether the system refused it. A refusal
+/// doesn't keep the other signals from going out.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn signal_tree(
+    pid: u32,
+    descendants: &[u32],
+    mut refused: impl FnMut(i32) -> bool,
+) -> Result<(), String> {
+    let target = i32::try_from(pid).map_err(|_| format!("PID {pid} is out of range."))?;
+    let mut denied: Vec<i32> = Vec::new();
+
+    // The group first (covers everything we spawned; pgid == pid), then each
+    // process individually for adopted trees that aren't their own group leader.
+    if refused(-target) {
+        denied.push(target);
+    }
+    let descendants = descendants
+        .iter()
+        .filter_map(|&pid| i32::try_from(pid).ok());
+    for process in descendants.chain([target]) {
+        if refused(process) && !denied.contains(&process) {
+            denied.push(process);
+        }
+    }
+
+    if denied.is_empty() {
+        return Ok(());
+    }
+    let denied: Vec<String> = denied.iter().map(ToString::to_string).collect();
+    Err(format!(
+        "Not allowed to kill PID {}, which may belong to another user. Any other process in its tree was killed.",
+        denied.join(", ")
+    ))
 }
 
 /// PIDs of every (transitive) child of `pid`.
@@ -332,7 +357,7 @@ mod linux_proc {
 
 #[cfg(test)]
 mod tests {
-    use super::{listening_pids_in_netstat, pids_listening_on_port};
+    use super::{listening_pids_in_netstat, pids_listening_on_port, signal_tree};
 
     fn find_listening_pid_in_netstat(stdout: &str, port: u16) -> Option<u32> {
         listening_pids_in_netstat(stdout, port).next()
@@ -374,6 +399,43 @@ Aktive Verbindungen
         assert_eq!(find_listening_pid_in_netstat(NETSTAT_EN, 25570), None);
         // Port 5565 must not match ":25565".
         assert_eq!(find_listening_pid_in_netstat(NETSTAT_EN, 5565), None);
+    }
+
+    #[test]
+    fn a_refused_signal_is_an_error_and_the_rest_are_still_sent() {
+        // BUG-135. The signals are faked: a real refusal needs another user's
+        // process, and root is never refused.
+        let mut sent = Vec::new();
+        let err = signal_tree(40, &[41, 42], |target| {
+            sent.push(target);
+            target == 41
+        })
+        .unwrap_err();
+        assert_eq!(sent, [-40, 41, 42, 40]);
+        assert!(err.contains("PID 41,"), "{err}");
+
+        // The group and then the process itself: named once.
+        let err = signal_tree(40, &[], |_| true).unwrap_err();
+        assert!(err.contains("PID 40,"), "{err}");
+
+        assert_eq!(signal_tree(40, &[41], |_| false), Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn killing_a_tree_succeeds_also_once_it_is_gone() {
+        // BUG-135: a process that is already gone is not a refused kill.
+        use super::{isolate_in_own_process_group, kill_process_tree};
+
+        let mut command = std::process::Command::new("sleep");
+        command.arg("60");
+        isolate_in_own_process_group(&mut command);
+        let mut child = command.spawn().expect("spawn a long-lived process");
+        let pid = child.id();
+
+        assert_eq!(kill_process_tree(pid), Ok(()));
+        assert!(!child.wait().unwrap().success());
+        assert_eq!(kill_process_tree(pid), Ok(()));
     }
 
     #[test]
