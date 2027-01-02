@@ -46,6 +46,7 @@ updating, so write what a server owner notices, in plain words.
 - Paper, Folia and Velocity builds marked as recommended count as stable.
 - The right Java is picked, and Forge and NeoForge start their newest installed version.
 - Update checks, downloads and firewall setup report problems instead of claiming success.
+- A crash, a full disk or a dropped connection no longer leaves a damaged server jar, restored config file or playit.gg key behind, and a failed download keeps the file it was replacing.
 - The server.properties editor saves only the settings you change. Comments, order and anything the server changed in the meantime stay.
 - A server.properties saved as "UTF-8 with BOM", or with a space after the port, is read by Minecraft the way MSERVE shows it.
 - When a config change can't be saved, the reason stays in view. Clearing an operator's level or Velocity's bind address is refused instead of saved.
