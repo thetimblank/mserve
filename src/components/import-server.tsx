@@ -16,7 +16,11 @@ import { Field, FieldGroup } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useServers } from '@/data/servers';
-import { buildImportedServer, getServerNameFromDirectory } from '@/lib/mserve-server-mapper';
+import {
+	buildImportedServer,
+	getServerNameFromDirectory,
+	mapSyncedConfigToServer,
+} from '@/lib/mserve-server-mapper';
 import { type InitServerResult, syncMserveJsonWithRepair } from '@/lib/mserve-sync';
 import { createProvider } from '@/lib/server-provider';
 import { examplePaths, isWindows } from '@/lib/platform';
@@ -37,7 +41,7 @@ const normalizeDirectoryPath = (value: string) => {
 
 const ImportServer: React.FC<React.HTMLAttributes<HTMLButtonElement>> = ({ ...props }) => {
 	const navigate = useNavigate();
-	const { servers, addServer } = useServers();
+	const { servers, addServer, updateServer } = useServers();
 	const [open, setOpen] = React.useState(false);
 	const [form, setForm] = React.useState(defaultData);
 	const [isSubmitting, setIsSubmitting] = React.useState(false);
@@ -96,7 +100,11 @@ const ImportServer: React.FC<React.HTMLAttributes<HTMLButtonElement>> = ({ ...pr
 		setIsSubmitting(true);
 		try {
 			const importPromise = (async () => {
-				const res = await invoke<InitServerResult>('import_server', { directory });
+				const res = await invoke<InitServerResult>('import_server', {
+					directory,
+					// A copied folder carries a listed server's id, and gets its own.
+					listed: servers.map((server) => ({ id: server.id, directory: server.directory })),
+				});
 				if (!res.ok) {
 					throw new Error(res.message || 'Failed to import server.');
 				}
@@ -114,8 +122,19 @@ const ImportServer: React.FC<React.HTMLAttributes<HTMLButtonElement>> = ({ ...pr
 					throw new Error('Import cancelled because mserve.json rebuild was not completed.');
 				}
 
-				addServer(buildImportedServer(result, synced.config));
+				// An id that is still listed means that server's folder moved.
+				const moved = servers.find((server) => server.id === synced.config.id);
+				if (moved) {
+					updateServer(moved.id, {
+						...mapSyncedConfigToServer(synced.config),
+						directory: result.directory,
+					});
+				} else {
+					addServer(buildImportedServer(result, synced.config));
+				}
+				if (result.notice) toast.info(result.notice);
 				return {
+					movedName: moved?.name,
 					usedRepairDialog: synced.repaired,
 					autoRepaired: synced.updated,
 				};
@@ -126,11 +145,13 @@ const ImportServer: React.FC<React.HTMLAttributes<HTMLButtonElement>> = ({ ...pr
 				.promise(importAndSyncPromise, {
 					loading: 'Importing server...',
 					success: (result) =>
-						result.usedRepairDialog
-							? `Server "${getServerNameFromDirectory(directory)}" was imported and rebuilt mserve.json`
-							: result.autoRepaired
-								? `Server "${getServerNameFromDirectory(directory)}" was imported and automatically repaired mserve.json`
-								: `Server "${getServerNameFromDirectory(directory)}" has been imported`,
+						result.movedName
+							? `Server "${result.movedName}" now uses this folder`
+							: result.usedRepairDialog
+								? `Server "${getServerNameFromDirectory(directory)}" was imported and rebuilt mserve.json`
+								: result.autoRepaired
+									? `Server "${getServerNameFromDirectory(directory)}" was imported and automatically repaired mserve.json`
+									: `Server "${getServerNameFromDirectory(directory)}" has been imported`,
 					error: (err) => getErrorMessage(err, 'Failed to import server.'),
 				})
 				.unwrap();

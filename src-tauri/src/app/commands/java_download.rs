@@ -10,7 +10,7 @@ use super::providers::fetch_text;
 use super::run_blocking;
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::Emitter;
@@ -316,6 +316,44 @@ fn keep_runtime_folder_name(staging_dir: &Path, install_dir: &Path) -> Result<()
         .map_err(|err| format!("Could not prepare the downloaded Java runtime: {err}"))
 }
 
+/// The `java` that replaces a pin into one of mserve's own downloads when a
+/// later download renamed the folder it names (BUG-045): the one runtime now in
+/// the same `temurin-<major>` folder. `None` for any path to keep as it is.
+fn find_renamed_managed_java(managed_root: &Path, java: &Path) -> Option<PathBuf> {
+    if java.is_file() {
+        return None;
+    }
+    // Detected pins are canonical, which the app data path need not be.
+    let relative = java.strip_prefix(managed_root).ok().or_else(|| {
+        java.strip_prefix(dunce::canonicalize(managed_root).ok()?)
+            .ok()
+    })?;
+    let mut parts = relative.components();
+    let Component::Normal(install) = parts.next()? else {
+        return None;
+    };
+    install
+        .to_str()?
+        .strip_prefix("temurin-")?
+        .parse::<u32>()
+        .ok()?;
+    if !parts.all(|part| matches!(part, Component::Normal(_))) {
+        return None;
+    }
+    find_java_executable(&runtime_folder(&managed_root.join(install))?, 2)
+}
+
+/// `java_executable`, or the runtime that took its place (see
+/// [`find_renamed_managed_java`]).
+pub(in crate::app) fn follow_renamed_java(
+    app: &tauri::AppHandle,
+    java_executable: String,
+) -> String {
+    managed_java_root(app)
+        .and_then(|root| find_renamed_managed_java(&root, Path::new(&java_executable)))
+        .map_or(java_executable, |found| found.to_string_lossy().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,6 +395,57 @@ mod tests {
 
         assert_eq!(fs::read_to_string(&pinned).unwrap(), "new");
         assert!(!install_dir.join("jdk-21.0.8+9-jre").exists());
+    }
+
+    #[test]
+    fn a_pin_into_a_renamed_runtime_folder_finds_the_runtime() {
+        // BUG-045
+        let root = tempfile::tempdir().unwrap();
+        let java = write_runtime(&root.path().join("temurin-21"), "jdk-21.0.8+9-jre", "new");
+        let pin = |major: &str| {
+            root.path()
+                .join(major)
+                .join("jdk-21.0.5+11-jre")
+                .join("bin")
+                .join(java_executable_name())
+        };
+
+        assert_eq!(
+            find_renamed_managed_java(root.path(), &pin("temurin-21")),
+            Some(java.clone())
+        );
+        // A pin that works is left alone, and so is one for another major.
+        assert_eq!(find_renamed_managed_java(root.path(), &java), None);
+        assert_eq!(
+            find_renamed_managed_java(root.path(), &pin("temurin-17")),
+            None
+        );
+        // Two runtimes: no telling which one the pin meant.
+        write_runtime(&root.path().join("temurin-21"), "jdk-21.0.9+10-jre", "x");
+        assert_eq!(
+            find_renamed_managed_java(root.path(), &pin("temurin-21")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_missing_pin_outside_mserves_downloads_is_kept() {
+        // BUG-045: it stays the hard error it was.
+        let root = tempfile::tempdir().unwrap();
+        let managed = root.path().join("java");
+        write_runtime(&managed.join("temurin-21"), "jdk-21.0.8+9-jre", "new");
+        for elsewhere in [
+            root.path().join("temurin-21"),
+            managed.join("other"),
+            managed.join("temurin-21.old"),
+            managed.join("temurin-21").join("..").join("temurin-21"),
+        ] {
+            let pin = elsewhere
+                .join("jdk-21.0.5+11-jre")
+                .join("bin")
+                .join(java_executable_name());
+            assert_eq!(find_renamed_managed_java(&managed, &pin), None, "{pin:?}");
+        }
     }
 
     #[test]

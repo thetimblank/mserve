@@ -16,8 +16,9 @@ use super::{
     Processes, ensure_java_executable_exists, provider_is_proxy, resolve_java_executable,
     resolve_server_id,
 };
-use crate::app::commands::{apply_pending_before_launch, launch_upnp, run_blocking};
-use crate::app::support::refuse_while_quitting;
+use crate::app::commands::{
+    apply_pending_before_launch, follow_renamed_java, launch_upnp, run_blocking,
+};
 use crate::app::support::{
     AutoRun, GC_LOG_DIR, RconSession, can_bind_port, clean_properties_for_start, commit_lesson,
     emit_output_reader, emit_system_line, ensure_rcon_enabled, estimated_start_secs,
@@ -28,6 +29,7 @@ use crate::app::support::{
     spawn_supervisor, tie_child_to_app_lifetime, wait_for_auto_backup, wait_for_port_release,
     wants_wake_relay,
 };
+use crate::app::support::{follow_generated_proxy_port, refuse_while_quitting};
 use crate::app::{LifecycleState, RuntimeState, ServerRuntimeStateEvent};
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -81,8 +83,11 @@ pub(in crate::app) fn start_server_internal(
     // that reads them: mserve.json drives the Java, heap, port and RCON choices
     // below, and server.properties is read by the port checks and the launch.
     apply_pending_before_launch(&app, &directory, &processes);
+    // A proxy that was closed before its first run could follow velocity.toml.
+    follow_generated_proxy_port(&directory_path);
     let config = get_runtime_config(&directory_path)?;
     let java_executable = resolve_java_executable(&config, java_executable.as_deref())?;
+    let java_executable = follow_renamed_java(&app, java_executable);
     ensure_java_executable_exists(&java_executable)?;
     let (host, configured_port) = resolve_telemetry_target(&config, &directory_path);
     let is_proxy = provider_is_proxy(&config);
@@ -472,6 +477,7 @@ pub(in crate::app) async fn get_server_start_command(
     directory: String,
     java_executable: Option<String>,
     state: State<'_, RuntimeState>,
+    app: tauri::AppHandle,
 ) -> Result<String, String> {
     let processes = state.processes.clone();
     run_blocking(move || {
@@ -482,6 +488,7 @@ pub(in crate::app) async fn get_server_start_command(
 
         let config = get_runtime_config(&directory_path)?;
         let java_executable = resolve_java_executable(&config, java_executable.as_deref())?;
+        let java_executable = follow_renamed_java(&app, java_executable);
         let auto_ram = read_auto_ram_inputs(&directory_path, &config, &java_executable);
         let (heap, _) = {
             let guard = processes.lock().map_err(|_| "Runtime lock failed.")?;

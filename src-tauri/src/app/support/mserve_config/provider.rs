@@ -98,6 +98,17 @@ fn infer_velocity_build(file_name: &str) -> Option<String> {
         .then(|| full_version.to_string())
 }
 
+/// The build in a Paper, Folia or Purpur download's name: `paper-1.20.1-196.jar`
+/// → `196`. `None` for any other shape, so a `rc1` or a hash is never a build.
+fn infer_build(file_name: &str, provider_name: &str) -> Option<String> {
+    let version = infer_version_from_jar_file(file_name)?;
+    let normalized = file_name.trim().to_lowercase();
+    let build = normalized
+        .strip_suffix(".jar")?
+        .strip_prefix(&format!("{provider_name}-{version}-"))?;
+    (!build.is_empty() && build.chars().all(|ch| ch.is_ascii_digit())).then(|| build.to_string())
+}
+
 pub(in crate::app) fn default_provider_for_file(file_name: &str) -> MserveProvider {
     let provider_name =
         infer_provider_from_jar_file(file_name).unwrap_or_else(|| "vanilla".to_string());
@@ -111,10 +122,12 @@ pub(in crate::app) fn default_provider_for_file(file_name: &str) -> MserveProvid
     } else {
         inferred_version.clone()
     };
-    let provider_version = (provider_name == "velocity")
-        .then(|| infer_velocity_build(file_name))
-        .flatten()
-        .unwrap_or(inferred_version);
+    let provider_version = match provider_name.as_str() {
+        "velocity" => infer_velocity_build(file_name),
+        "paper" | "folia" | "purpur" => infer_build(file_name, &provider_name),
+        _ => None,
+    }
+    .unwrap_or(inferred_version);
 
     MserveProvider {
         name: provider_name.clone(),
@@ -174,12 +187,19 @@ pub(in crate::app) fn normalize_provider(
         .filter(|value| !value.is_empty())
         .map(std::string::ToString::to_string);
 
+    // Imports used to store the Minecraft version where the build goes.
+    let lost_build = matches!(name.as_str(), "paper" | "folia" | "purpur")
+        && name == fallback.name
+        && provider_version == fallback.minecraft_version
+        && minecraft_version == fallback.minecraft_version;
+
     MserveProvider {
         name,
         file,
         download_url,
         // Imports used to store only the `3.4.0` of `3.4.0-SNAPSHOT-500`.
         provider_version: if provider_version.is_empty()
+            || lost_build
             || fallback
                 .provider_version
                 .starts_with(&format!("{provider_version}-"))
@@ -422,9 +442,47 @@ mod tests {
         }
         let unversioned = default_provider_for_file("velocity-500.jar");
         assert_eq!(unversioned.provider_version, "");
-        // Other providers store the Minecraft version.
-        let paper = default_provider_for_file("paper-1.20.1-196.jar");
-        assert_eq!(paper.provider_version, "1.20.1");
+    }
+
+    #[test]
+    fn a_paper_family_jar_keeps_its_build() {
+        // BUG-092: import kept only `1.20.1`, which the update check can't compare.
+        for (file, build, version) in [
+            ("paper-1.20.1-196.jar", "196", "1.20.1"),
+            ("folia-1.20.4-15.jar", "15", "1.20.4"),
+            ("Purpur-1.21.8-2497.jar", "2497", "1.21.8"),
+            ("paper-26.2-7.jar", "7", "26.2"),
+            // Any other shape keeps the version it gave before.
+            ("paper-1.20.1.jar", "1.20.1", "1.20.1"),
+            ("paper-1.21.11-rc3.jar", "1.21.11", "1.21.11"),
+            ("paper-1.21.11-rc3-5.jar", "1.21.11", "1.21.11"),
+            ("purpur-1.21.1-a1b2c3d.jar", "1.21.1", "1.21.1"),
+            ("paper-1.20.1-SNAPSHOT.jar", "1.20.1", "1.20.1"),
+            ("my paper 1.20.1-2.jar", "1.20.1", "1.20.1"),
+            ("spigot-1.19.4-2.jar", "1.19.4", "1.19.4"),
+        ] {
+            let provider = default_provider_for_file(file);
+            assert_eq!(provider.provider_version, build, "{file}");
+            assert_eq!(provider.minecraft_version, version, "{file}");
+        }
+    }
+
+    #[test]
+    fn an_already_imported_paper_server_gets_its_build_back() {
+        // BUG-092: servers imported before the fix have `1.20.1` stored.
+        let version_for = |stored: &str, minecraft: &str| {
+            let raw = json!({
+                "name": "paper",
+                "provider_version": stored,
+                "minecraft_version": minecraft,
+            });
+            sanitize_provider(Some(&raw), "paper-1.20.1-196.jar").provider_version
+        };
+        assert_eq!(version_for("1.20.1", "1.20.1"), "196");
+        // An update keeps the jar's old name, so a stored build always wins.
+        assert_eq!(version_for("210", "1.20.1"), "210");
+        assert_eq!(version_for("210", "1.21"), "210");
+        assert_eq!(version_for("1.21", "1.21"), "1.21");
     }
 
     #[test]

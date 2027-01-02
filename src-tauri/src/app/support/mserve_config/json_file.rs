@@ -1,6 +1,6 @@
 //! Writing, patching and repairing the mserve.json file.
 
-use super::find_first_jar_file_name;
+use super::{PORT_ASSUMED_KEY, find_first_jar_file_name};
 use crate::app::SyncedMserveConfig;
 use crate::app::support::{copy_jar_to_server_directory, replace_file};
 use serde::de::{MapAccess, Visitor};
@@ -16,6 +16,13 @@ use std::sync::Mutex;
 /// concurrent `patch_mserve_json` can still overwrite the patched fields.
 static MSERVE_JSON_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
+/// A port saved with another value is someone's choice (BUG-084).
+fn forget_assumed_port(object: &mut Map<String, Value>) {
+    if let Some(assumed) = object.get_mut(PORT_ASSUMED_KEY) {
+        *assumed = Value::Bool(false);
+    }
+}
+
 /// Sets individual top-level fields in an existing `mserve.json`, leaving every
 /// other field untouched (read → patch → atomic write, under the write lock).
 pub(in crate::app) fn patch_mserve_json(
@@ -30,8 +37,12 @@ pub(in crate::app) fn patch_mserve_json(
     let object = value
         .as_object_mut()
         .ok_or_else(|| "mserve.json is not a JSON object.".to_string())?;
+    let old_port = object.get("telemetry_port").cloned();
     for (key, update) in updates {
         object.insert((*key).to_string(), update.clone());
+    }
+    if object.get("telemetry_port") != old_port.as_ref() {
+        forget_assumed_port(object);
     }
     let out = serde_json::to_vec_pretty(&value).map_err(|err| err.to_string())?;
     replace_file(&directory.join("mserve.json"), &out).map_err(|err| err.to_string())
@@ -191,7 +202,13 @@ pub(in crate::app) fn write_synced_mserve_json(
     let unknown = fs::read_to_string(directory.join("mserve.json"))
         .ok()
         .and_then(|raw| parse_mserve_top_level_object(&raw).ok())
-        .map(|object| unknown_mserve_json_entries(&object))
+        .map(|object| {
+            let mut unknown = unknown_mserve_json_entries(&object);
+            if object.get("telemetry_port") != Some(&serde_json::json!(config.telemetry_port)) {
+                forget_assumed_port(&mut unknown);
+            }
+            unknown
+        })
         .unwrap_or_default();
     let bytes = serde_json::to_vec_pretty(&mserve_json_value_with_unknown(config, &unknown))
         .map_err(|err| err.to_string())?;

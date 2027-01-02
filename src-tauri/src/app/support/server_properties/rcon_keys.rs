@@ -164,6 +164,24 @@ pub(in crate::app) fn ensure_rcon_enabled(directory: &Path) -> Result<RconConfig
     Ok(RconConfig { port, password })
 }
 
+/// Gives a copied server its own RCON port and password: with the original's,
+/// mserve could reach the original while both run. A file without them is left
+/// for the next start to fill in.
+pub(in crate::app) fn renew_rcon_credentials(directory: &Path) -> Result<(), String> {
+    if read_untrimmed_property(directory, "rcon.port").is_none()
+        && read_untrimmed_property(directory, "rcon.password").is_none()
+    {
+        return Ok(());
+    }
+    apply_properties(
+        directory,
+        &[
+            ("rcon.port", free_loopback_port().to_string()),
+            ("rcon.password", generate_password()),
+        ],
+    )
+}
+
 /// Asks the OS for a free loopback TCP port by binding to port 0 and reading the
 /// assignment back. There is a tiny race before the server claims it, which is
 /// acceptable here.

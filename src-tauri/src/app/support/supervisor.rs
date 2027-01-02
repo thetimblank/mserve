@@ -21,6 +21,7 @@ use super::super::{
     LifecycleState, ServerRuntime, ServerRuntimeStateEvent, ServerTelemetryEvent, TelemetrySample,
 };
 use super::auto_backup::{AutoBackupReason, AutoBackupSettings, spawn_auto_backup};
+use super::mserve_config::follow_generated_proxy_port;
 use super::process::pids_listening_on_port;
 use super::quit_state::track_run_end;
 use super::runtime_io::{emit_system_line, stop_request};
@@ -101,7 +102,7 @@ pub(in crate::app) fn spawn_supervisor(
                 (phase, run_end)
             };
 
-            let snapshot = match phase1 {
+            let mut snapshot = match phase1 {
                 Phase1::Stop => return,
                 Phase1::Terminal(outcome) => {
                     finish_exit(outcome, &key, &processes, &app);
@@ -115,6 +116,18 @@ pub(in crate::app) fn spawn_supervisor(
             };
             if snapshot.slow_stop {
                 emit_system_line(&app, &snapshot.directory, SLOW_STOP_LINE);
+            }
+
+            // A new proxy writes its config file while it boots, and only then
+            // is the port it listens on known. A proxy is never behind the relay.
+            if snapshot.is_proxy
+                && snapshot.has_child
+                && let Some(port) =
+                    follow_generated_proxy_port(std::path::Path::new(&snapshot.directory))
+                && let Some(event) = move_run_to_port(&processes, &key, generation, port)
+            {
+                snapshot.backend_port = port;
+                let _ = app.emit("server-runtime-state", event);
             }
 
             // Phase 2: slow work without the lock — probe + sample. Behind the
@@ -405,6 +418,23 @@ pub(in crate::app) fn spawn_supervisor(
             });
         }
     });
+}
+
+/// Points a run at `port`. The event tells the app, or `None` when the run is
+/// gone or already there.
+fn move_run_to_port(
+    processes: &Mutex<HashMap<String, ServerRuntime>>,
+    key: &str,
+    generation: u64,
+    port: u16,
+) -> Option<ServerRuntimeStateEvent> {
+    let mut guard = processes.lock().ok()?;
+    let runtime = guard.get_mut(key)?;
+    if runtime.generation != generation || runtime.server_port == port {
+        return None;
+    }
+    runtime.server_port = port;
+    Some(state_event(runtime))
 }
 
 #[cfg(test)]
