@@ -61,23 +61,66 @@ pub(in crate::app) fn write_file_creating_dirs(path: &Path, content: &str) -> Re
 /// refused, its owner and permissions are kept (Unix), and a symlink is written
 /// through (its target is replaced, not the link).
 pub(in crate::app) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let target = follow_symlinks(path);
-    let mut temp_name = target.file_name().unwrap_or_default().to_os_string();
-    temp_name.push(format!(".{:08x}.tmp", rand::random::<u32>()));
-    let temp_path = target.with_file_name(temp_name);
+    replace_file_with(path, None, |temp| temp.write_all(bytes))
+}
 
-    let mut temp = File::options()
-        .write(true)
-        .create_new(true)
-        .open(&temp_path)?;
-    let written = fill_temp_file(&mut temp, &target, bytes);
+/// [`replace_file`] for contents `write` produces piece by piece, such as a jar
+/// that is too big to hold in memory. An error from `write` counts like any other.
+///
+/// `permissions` (Unix only) are given to the file instead of the ones it has.
+/// The temp file never has wider ones either, so they can protect a secret.
+pub(in crate::app) fn replace_file_with<T>(
+    path: &Path,
+    permissions: Option<fs::Permissions>,
+    write: impl FnOnce(&mut File) -> io::Result<T>,
+) -> io::Result<T> {
+    let target = follow_symlinks(path);
+    let temp_path = target.with_file_name(format!(
+        "{TEMP_FILE_PREFIX}{:08x}{TEMP_FILE_SUFFIX}",
+        rand::random::<u32>()
+    ));
+
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if permissions.is_some() {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut temp = options.open(&temp_path)?;
+    let written = fill_temp_file(&mut temp, &target, permissions, write);
     // Windows can't rename a file that is still open.
     drop(temp);
-    let replaced = written.and_then(|()| rename_over(&temp_path, &target));
+    let replaced = written.and_then(|value| rename_over(&temp_path, &target).map(|()| value));
     if replaced.is_err() {
         let _ = fs::remove_file(&temp_path);
     }
     replaced
+}
+
+/// Copies the file `source` to `target` the way [`replace_file`] writes: `target`
+/// is the old file or the whole new one, never a cut-off copy. Like `fs::copy`, it
+/// gets the permissions of `source` (Unix).
+pub(in crate::app) fn copy_over(source: &Path, target: &Path) -> io::Result<()> {
+    let mut source = File::open(source)?;
+    let permissions = source.metadata()?.permissions();
+    replace_file_with(target, Some(permissions), |temp| {
+        io::copy(&mut source, temp).map(|_| ())
+    })
+}
+
+// Not the target's name and extension, so nothing takes a temp file left by a
+// crash for a jar or a config file.
+const TEMP_FILE_PREFIX: &str = ".mserve-";
+const TEMP_FILE_SUFFIX: &str = ".tmp";
+
+/// Whether `name` is a temp file of [`replace_file`], which only outlives the
+/// write when mserve was killed during it.
+pub(in crate::app) fn is_temp_file_name(name: &OsStr) -> bool {
+    name.to_str()
+        .and_then(|name| name.strip_prefix(TEMP_FILE_PREFIX))
+        .and_then(|name| name.strip_suffix(TEMP_FILE_SUFFIX))
+        .is_some_and(|id| id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 /// The file `path` leads to, which may not exist yet. `fs::canonicalize` can't
@@ -96,19 +139,31 @@ fn follow_symlinks(path: &Path) -> PathBuf {
 }
 
 #[cfg_attr(not(unix), allow(unused_variables))]
-fn fill_temp_file(temp: &mut File, target: &Path, bytes: &[u8]) -> io::Result<()> {
+fn fill_temp_file<T>(
+    temp: &mut File,
+    target: &Path,
+    permissions: Option<fs::Permissions>,
+    write: impl FnOnce(&mut File) -> io::Result<T>,
+) -> io::Result<T> {
     // Before the contents, which can hold passwords. Best effort: only root can
     // give a file away, and some filesystems have no permissions.
     #[cfg(unix)]
-    if let Ok(existing) = fs::metadata(target) {
-        use std::os::unix::fs::{MetadataExt, fchown};
-        let _ = fchown(&*temp, None, Some(existing.gid()));
-        let _ = fchown(&*temp, Some(existing.uid()), None);
-        let _ = temp.set_permissions(existing.permissions());
+    {
+        let existing = fs::metadata(target).ok();
+        if let Some(existing) = &existing {
+            use std::os::unix::fs::{MetadataExt, fchown};
+            let _ = fchown(&*temp, None, Some(existing.gid()));
+            let _ = fchown(&*temp, Some(existing.uid()), None);
+        }
+        let permissions = permissions.or_else(|| existing.map(|existing| existing.permissions()));
+        if let Some(permissions) = permissions {
+            let _ = temp.set_permissions(permissions);
+        }
     }
-    temp.write_all(bytes)?;
+    let value = write(temp)?;
     // Without this, a power loss can keep the rename but lose the contents.
-    temp.sync_all()
+    temp.sync_all()?;
+    Ok(value)
 }
 
 /// Renames `temp_path` over `target`, waiting briefly for a program that holds
@@ -169,7 +224,7 @@ pub(in crate::app) fn move_file_with_fallback(src: &Path, dest: &Path) -> Result
     }
 
     if let Err(rename_err) = fs::rename(src, dest) {
-        fs::copy(src, dest)
+        copy_over(src, dest)
             .map_err(|copy_err| format!("rename: {rename_err}; copy: {copy_err}"))?;
         fs::remove_file(src).ok();
     }
@@ -216,7 +271,7 @@ pub(in crate::app) fn copy_jar_to_server_directory(
         ));
     }
 
-    fs::copy(&source_path, &destination)
+    copy_over(&source_path, &destination)
         .map_err(|err| format!("Failed to copy jar file to server directory: {err}"))?;
 
     Ok((
@@ -384,6 +439,134 @@ mod tests {
         assert_a_refused_write_keeps(&path, || write_eula(dir.path()));
     }
 
+    #[test]
+    fn a_write_that_fails_halfway_leaves_the_old_file_or_none() {
+        // (BUG-126)
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.jar");
+        let write_half = || {
+            replace_file_with(&path, None, |temp| {
+                temp.write_all(b"half")?;
+                assert_eq!(
+                    fs::read_dir(dir.path())
+                        .unwrap()
+                        .filter(|entry| is_temp_file_name(&entry.as_ref().unwrap().file_name()))
+                        .count(),
+                    1
+                );
+                Err::<(), _>(io::Error::from(io::ErrorKind::StorageFull))
+            })
+        };
+
+        assert_eq!(write_half().unwrap_err().kind(), io::ErrorKind::StorageFull);
+        assert!(file_names(dir.path()).is_empty());
+
+        fs::write(&path, "old jar").unwrap();
+        write_half().unwrap_err();
+        assert_eq!(fs::read(&path).unwrap(), b"old jar");
+        assert_eq!(file_names(dir.path()), ["server.jar"]);
+    }
+
+    #[test]
+    fn only_our_own_temp_files_are_recognized() {
+        assert!(is_temp_file_name(OsStr::new(".mserve-0a1b2c3d.tmp")));
+        for name in [
+            ".mserve-pending.json",
+            ".mserve-swap.tmp",
+            "0a1b2c3d.tmp",
+            ".mserve-0a1b2c3d.jar",
+        ] {
+            assert!(!is_temp_file_name(OsStr::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn copy_over_never_writes_into_the_existing_file() {
+        // (BUG-126) The second name shows what an in-place copy would do to it.
+        let dir = tempfile::tempdir().unwrap();
+        let (source, target) = (dir.path().join("new"), dir.path().join("target"));
+        fs::write(&source, "new").unwrap();
+        fs::write(&target, "old contents").unwrap();
+        fs::hard_link(&target, dir.path().join("original")).unwrap();
+
+        copy_over(&source, &target).unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert_eq!(
+            fs::read(dir.path().join("original")).unwrap(),
+            b"old contents"
+        );
+        assert_eq!(file_names(dir.path()), ["new", "original", "target"]);
+    }
+
+    #[test]
+    fn a_jar_appears_in_the_server_folder_only_once_it_is_whole() {
+        // (BUG-126) A crash during the copy leaves what is there at that moment.
+        use std::io::{Read, Seek, SeekFrom};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        const SIZE: usize = 32 * 1024 * 1024;
+        let wizard = tempfile::tempdir().unwrap();
+        let source = wizard.path().join("paper.jar");
+        fs::write(&source, vec![b'x'; SIZE]).unwrap();
+        let server = tempfile::tempdir().unwrap();
+        let jar = server.path().join("paper.jar");
+        let is_whole = || {
+            let Ok(mut file) = File::open(&jar) else {
+                return false;
+            };
+            let mut last = [0];
+            file.seek(SeekFrom::Start(SIZE as u64 - 1)).is_ok()
+                && file.read_exact(&mut last).is_ok()
+                && last == *b"x"
+        };
+
+        let copied = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let watcher = scope.spawn(|| {
+                while !copied.load(Ordering::Relaxed) {
+                    if jar.exists() && !is_whole() {
+                        return false;
+                    }
+                }
+                true
+            });
+            let result = copy_jar_to_server_directory(server.path(), source.to_str().unwrap());
+            copied.store(true, Ordering::Relaxed);
+            result.unwrap();
+            assert!(watcher.join().unwrap(), "a cut-off jar was visible");
+        });
+
+        assert!(is_whole());
+        assert_eq!(file_names(server.path()), ["paper.jar"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_move_that_has_to_copy_never_writes_into_the_existing_file() {
+        // (BUG-126) Another drive is the usual reason; a file that can be read but
+        // not renamed takes the same path.
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let dir = tempfile::tempdir().unwrap();
+        let (source, target) = (dir.path().join("new.part"), dir.path().join("plugin.jar"));
+        fs::write(&source, "new").unwrap();
+        fs::write(&target, "old contents").unwrap();
+        fs::hard_link(&target, dir.path().join("original")).unwrap();
+        let _holder = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&source)
+            .unwrap();
+
+        move_file_with_fallback(&source, &target).unwrap();
+
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert_eq!(
+            fs::read(dir.path().join("original")).unwrap(),
+            b"old contents"
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn replace_file_waits_for_a_program_that_briefly_holds_the_file() {
@@ -423,6 +606,38 @@ mod tests {
                 fs::metadata(&path).unwrap().permissions().mode() & 0o777,
                 mode
             );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn given_permissions_replace_the_files_own_and_hold_while_writing() {
+        // (BUG-126)
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |metadata: fs::Metadata| metadata.permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secret.key");
+        fs::write(&path, "before").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let owner_only = fs::Permissions::from_mode(0o600);
+        let while_writing = replace_file_with(&path, Some(owner_only), |temp| {
+            temp.write_all(b"after")?;
+            temp.metadata().map(mode)
+        })
+        .unwrap();
+        assert_eq!(while_writing, 0o600);
+        assert_eq!(mode(fs::metadata(&path).unwrap()), 0o600);
+
+        // A copy takes them from its source, also for a file that wasn't there.
+        for copy in ["existing", "missing"] {
+            let copy = dir.path().join(copy);
+            if copy.ends_with("existing") {
+                fs::write(&copy, "before").unwrap();
+                fs::set_permissions(&copy, fs::Permissions::from_mode(0o644)).unwrap();
+            }
+            copy_over(&path, &copy).unwrap();
+            assert_eq!(mode(fs::metadata(&copy).unwrap()), 0o600);
         }
     }
 
