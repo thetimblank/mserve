@@ -24,6 +24,8 @@ export interface ProxyNodeData extends Record<string, unknown> {
 export interface BackendNodeData extends Record<string, unknown> {
 	server: Server;
 	member: NetworkMember;
+	/** 1-based position in the proxy's try list, or null when not in it. */
+	tryPosition: number | null;
 	alias: string;
 	kind: ProviderKind;
 	warning?: string;
@@ -115,7 +117,7 @@ const ProxyNode = ({ data }: NodeProps) => {
 };
 
 const BackendNode = ({ data }: NodeProps) => {
-	const { server, member, alias, kind, warning, selected, onRemove } = data as BackendNodeData;
+	const { server, member, tryPosition, alias, kind, warning, selected, onRemove } = data as BackendNodeData;
 
 	return (
 		<ServerNodeMenu server={server} role='backend' onRemove={onRemove}>
@@ -152,9 +154,9 @@ const BackendNode = ({ data }: NodeProps) => {
 					<span className='rounded-md bg-primary/10 px-2 py-0.5 font-mono text-[11px] text-primary'>
 						{alias}
 					</span>
-					{member.inTry && (
+					{tryPosition !== null && (
 						<span className='rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground'>
-							try #{member.tryIndex + 1}
+							try #{tryPosition}
 						</span>
 					)}
 					{kind !== 'plugin' && (
