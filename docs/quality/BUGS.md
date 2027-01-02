@@ -1115,13 +1115,13 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Suggested test: both show the status the backend reports.
 - Status: open
 
-## BUG-140 [low] [likely] An interrupted world export leaves a cut-off zip under its final name
+## BUG-140 [low] [confirmed] An interrupted world export leaves a cut-off zip under its final name
 - Where: src-tauri/src/app/commands/items/world_export.rs (write_world_zip)
 - What happens: the zip is written straight to the chosen name, so after a crash it looks like a finished export.
 - Trigger: a crash or power loss during an export.
-- How to confirm: not run. Found by reading while fixing BUG-126, which added `replace_file_with`.
+- How to confirm: reproduced with tests on the unfixed code: the zip was visible under its final name while cut off, a failed export deleted an earlier one of the same name, and an export into the world folder zipped itself. An ordinary error was already cleaned up. Found by reading while fixing BUG-126, which added `replace_file_with`.
 - Suggested test: a failed export leaves no file under the final name.
-- Status: open
+- Status: fixed in fix/export-and-java-download. A crash can still leave a `.mserve-….tmp` file in the export folder (tests marked BUG-140 in items/world_export.rs).
 
 ## BUG-141 [low] [confirmed] A garbage collector set in a `-XX:VMOptionsFile=` still gets Auto RAM's G1 flags
 - Where: src-tauri/src/app/commands/runtime/launch_args.rs (the collector check), support/jvm_options.rs (expand_vm_options_files, from fix/memory-override-figures)
@@ -1159,6 +1159,6 @@ results in common use), `medium` (edge cases, error paths), `low` (rare and harm
 - Where: src-tauri/src/app/commands/java_download.rs
 - What happens: both extract into the same staging folder, so they can mix.
 - Trigger: start the same Java download twice at once. Check whether the UI already prevents that.
-- How to confirm: not run. Found by reading while fixing BUG-126.
+- How to confirm: can't happen within one mserve. `DownloadClaim` (added before this entry) refuses a second download of the same major and is held through download, extraction and swap; every UI path uses that one command, and nothing else writes the staging folder. A second running mserve would not share the claim (nothing limits mserve to one instance); that was not tried. Found by reading while fixing BUG-126.
 - Suggested test: a second download of the same version is refused, or uses its own folder.
-- Status: open
+- Status: cannot-reproduce (test: `a_second_download_of_the_same_major_is_refused_until_the_first_ends`).

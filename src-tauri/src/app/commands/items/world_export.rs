@@ -2,11 +2,12 @@
 
 use crate::app::commands::run_blocking;
 use crate::app::support::{
-    add_path_to_zip, is_simple_relative_name, nested_world_folder, resolve_item_locations,
+    add_path_to_zip, is_simple_relative_name, is_temp_file_name, nested_world_folder,
+    replace_file_with, resolve_item_locations,
 };
 use crate::app::{ExportWorldResult, ItemActionPayload};
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 use tauri::Manager;
 use walkdir::WalkDir;
 use zip::CompressionMethod;
@@ -101,26 +102,33 @@ fn export_server_world_blocking(
     // `maps/survival` exports as `survival-<time>.zip`.
     let name = file.rsplit('/').next().unwrap_or(file);
     let zip_path = target_dir.join(format!("{name}-{timestamp}.zip"));
-    if let Err(err) = write_world_zip(&world_path, &zip_path) {
-        let _ = fs::remove_file(&zip_path);
-        return Err(err);
-    }
+    write_world_zip(&world_path, &zip_path)?;
 
     Ok(ExportWorldResult {
         path: zip_path.to_string_lossy().to_string(),
     })
 }
 
-/// Zips `world_path` into `zip_path`. `session.lock` is skipped: it only marks
-/// the world as open, and a running server holds an OS lock on it.
+/// Zips `world_path` into `zip_path`, which appears only once the archive is
+/// whole: a crash or a quit during a long export must not leave one that looks
+/// finished.
 fn write_world_zip(world_path: &Path, zip_path: &Path) -> Result<(), String> {
-    let zip_file = fs::File::create(zip_path).map_err(|err| err.to_string())?;
+    replace_file_with(zip_path, None, |zip_file| {
+        zip_world(world_path, zip_file).map_err(io::Error::other)
+    })
+    .map_err(|err| err.to_string())
+}
+
+/// `session.lock` is skipped: it only marks the world as open, and a running
+/// server holds an OS lock on it. So are temp files, such as the zip itself when
+/// the export folder is inside the world.
+fn zip_world(world_path: &Path, zip_file: &mut fs::File) -> Result<(), String> {
     let mut zip = zip::ZipWriter::new(zip_file);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
     for entry in WalkDir::new(world_path) {
         let entry = entry.map_err(|err| err.to_string())?;
-        if entry.file_name() == "session.lock" {
+        if entry.file_name() == "session.lock" || is_temp_file_name(entry.file_name()) {
             continue;
         }
         add_path_to_zip(&mut zip, world_path, entry.path(), options)?;
@@ -133,6 +141,8 @@ fn write_world_zip(world_path: &Path, zip_path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
 
     fn no_default() -> Result<PathBuf, String> {
         Err("no default".to_string())
@@ -227,5 +237,120 @@ mod tests {
         assert!(name.starts_with("survival"), "{name}");
         let archive = zip::ZipArchive::new(fs::File::open(&zip_path).unwrap()).unwrap();
         assert!(archive.file_names().any(|name| name.ends_with("level.dat")));
+    }
+
+    /// A server folder with one world holding `level.dat`.
+    fn server_with_world(level: &[u8]) -> (tempfile::TempDir, ItemActionPayload) {
+        let server = tempfile::tempdir().unwrap();
+        fs::create_dir(server.path().join("world")).unwrap();
+        fs::write(server.path().join("world").join("level.dat"), level).unwrap();
+        let payload = ItemActionPayload {
+            directory: server.path().to_string_lossy().to_string(),
+            item_type: "world".to_string(),
+            file: "world".to_string(),
+        };
+        (server, payload)
+    }
+
+    /// Adds a world file that can't be read, so an export fails partway.
+    #[cfg(windows)]
+    fn add_unreadable_file(path: &Path) -> Option<fs::File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut options = fs::File::options();
+        options.write(true).create_new(true).share_mode(0);
+        Some(options.open(path).unwrap())
+    }
+
+    #[cfg(unix)]
+    fn add_unreadable_file(path: &Path) -> Option<fs::File> {
+        std::os::unix::fs::symlink("missing", path).unwrap();
+        None
+    }
+
+    fn file_count(dir: &Path) -> usize {
+        fs::read_dir(dir).unwrap().count()
+    }
+
+    #[test]
+    fn an_export_appears_under_its_name_only_once_it_is_whole() {
+        // (BUG-140) A crash during the export leaves what is there at that moment.
+        let (_server, payload) = server_with_world(&vec![b'x'; 16 * 1024 * 1024]);
+        let target = tempfile::tempdir().unwrap();
+        let is_cut_off = |path: &Path| {
+            path.extension().is_some_and(|extension| extension == "zip")
+                && fs::File::open(path).is_ok_and(|file| zip::ZipArchive::new(file).is_err())
+        };
+
+        let exported = AtomicBool::new(false);
+        thread::scope(|scope| {
+            let watcher = scope.spawn(|| {
+                while !exported.load(Ordering::Relaxed) {
+                    for entry in fs::read_dir(target.path()).unwrap().flatten() {
+                        if is_cut_off(&entry.path()) {
+                            return Some(entry.file_name());
+                        }
+                    }
+                }
+                None
+            });
+            let result = export_server_world_blocking(&payload, target.path());
+            exported.store(true, Ordering::Relaxed);
+            result.unwrap();
+            assert_eq!(watcher.join().unwrap(), None, "a cut-off zip was visible");
+        });
+
+        assert_eq!(file_count(target.path()), 1);
+    }
+
+    #[test]
+    fn a_failed_export_leaves_nothing_behind() {
+        // (BUG-140)
+        let (server, payload) = server_with_world(b"data");
+        let _held = add_unreadable_file(&server.path().join("world").join("region.mca"));
+        let target = tempfile::tempdir().unwrap();
+
+        assert!(export_server_world_blocking(&payload, target.path()).is_err());
+
+        assert_eq!(file_count(target.path()), 0);
+    }
+
+    #[test]
+    fn a_failed_export_keeps_an_earlier_one_with_the_same_name() {
+        // (BUG-140) Names are only unique to the second, and every server's
+        // world is usually called `world`.
+        let (server, payload) = server_with_world(b"data");
+        let _held = add_unreadable_file(&server.path().join("world").join("region.mca"));
+        let target = tempfile::tempdir().unwrap();
+        let now = chrono::Local::now();
+        let earlier: Vec<PathBuf> = (0..5)
+            .map(|seconds| {
+                let time = now + chrono::Duration::seconds(seconds);
+                let name = format!("world-{}.zip", time.format("%Y%m%d-%H%M%S"));
+                target.path().join(name)
+            })
+            .collect();
+        for path in &earlier {
+            fs::write(path, "an earlier export").unwrap();
+        }
+
+        assert!(export_server_world_blocking(&payload, target.path()).is_err());
+
+        for path in &earlier {
+            let kept = fs::read_to_string(path).ok();
+            assert_eq!(kept.as_deref(), Some("an earlier export"), "{path:?}");
+        }
+        assert_eq!(file_count(target.path()), earlier.len());
+    }
+
+    #[test]
+    fn an_export_into_the_world_folder_does_not_zip_itself() {
+        // (BUG-140)
+        let (server, payload) = server_with_world(b"data");
+        let world = server.path().join("world");
+
+        let result = export_server_world_blocking(&payload, &world).unwrap();
+
+        let archive = zip::ZipArchive::new(fs::File::open(&result.path).unwrap()).unwrap();
+        assert_eq!(archive.file_names().collect::<Vec<_>>(), ["level.dat"]);
     }
 }
